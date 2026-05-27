@@ -40,6 +40,11 @@ name = "inheritance01"
 harness = false
 
 [[test]]
+name = "mutex_try_lock"
+harness = false
+required-features = ["priority-inheritance", "raii-locks"]
+
+[[test]]
 name = "locking01"
 harness = false
 

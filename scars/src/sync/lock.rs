@@ -36,6 +36,7 @@ pub use preempt_lock::{CorePreemptLock, PreemptLock, PreemptLockKey};
 pub type LockResult<Guard> = Result<Guard, ()>;
 pub type TryLockResult<Guard> = Result<Guard, TryLockError>;
 
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum TryLockError {
     WouldBlock,
 }
