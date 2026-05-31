@@ -91,13 +91,18 @@ impl InheritanceLock {
             crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
         };
 
-        PreemptLock::with(|pkey| unsafe {
-            current_thread.inheritance_lock_released(pkey, self);
+        PreemptLock::with(|pkey| {
+            // Validate ownership before touching the lock list. A free
+            // lock is a guard that was unlocked and is now being
+            // dropped; nothing left to release.
+            if !self.owner.owned_by_current(current_thread) {
+                return;
+            }
+
+            unsafe { current_thread.inheritance_lock_released(pkey, self) };
+            self.owner.release_ownership(current_thread);
+            self.wait_list.notify_one();
         });
-
-        self.owner.release_ownership(current_thread);
-
-        self.wait_list.notify_one();
     }
 
     pub fn lock(self: Pin<&Self>) -> InheritanceLockGuard<'_> {
@@ -322,5 +327,20 @@ impl AtomicOwner {
         let owner = self.owner.swap(core::ptr::null_mut(), Ordering::Release);
 
         unsafe { Pin::new_unchecked(&*owner) }
+    }
+
+    /// Whether `current_thread` holds the lock and may release it.
+    /// `false` when the lock is free. Raises `LockOwnerViolation` when
+    /// another thread holds it, ahead of `inheritance_lock_released`,
+    /// whose lock-list membership assert would otherwise fire first.
+    pub(crate) fn owned_by_current(&self, current_thread: Pin<&'static RawThread>) -> bool {
+        let owner = self.owner.load(Ordering::Relaxed);
+        if owner.is_null() {
+            return false;
+        }
+        if owner != current_thread.get_ref() as *const _ as *mut _ {
+            crate::runtime_error!(RuntimeError::LockOwnerViolation);
+        }
+        true
     }
 }
