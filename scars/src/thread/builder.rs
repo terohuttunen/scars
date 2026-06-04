@@ -96,6 +96,24 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
         }
     }
 
+    /// Monitor the thread's CPU time per window against `budget`: `events`
+    /// go to `sender` when a window reaches it. See
+    /// [`time::execution_time`](crate::time::execution_time).
+    #[cfg(feature = "execution-time-monitor")]
+    pub fn monitor(
+        self,
+        budget: crate::time::Duration,
+        sender: crate::events::sender::EventSender,
+        events: crate::events::Events,
+    ) -> Self {
+        self.thread.monitor = Some(super::ExecutionTimeMonitor {
+            budget,
+            sender,
+            events,
+        });
+        self
+    }
+
     pub fn name(&self) -> &'static str {
         self.thread.name
     }
