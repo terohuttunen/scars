@@ -73,6 +73,11 @@ pub enum RuntimeError {
     /// Attempt to access a thread or lock from a core other than the one
     /// it was bound to via its `CORE` const-generic parameter.
     WrongCore,
+
+    /// Attempt to use an executor-bound async primitive from an executor
+    /// other than the one it is bound to.
+    #[cfg(feature = "async")]
+    WrongExecutor,
 }
 
 #[track_caller]

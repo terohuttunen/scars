@@ -1,92 +1,145 @@
-use crate::kernel::list::LinkedList;
-use crate::kernel::waiter::{WaitObject, WaitQueueTag};
-use crate::task::TaskControlBlock;
-use core::cell::{RefCell, UnsafeCell};
-use core::future::{poll_fn, Future};
+//! Async mutex for tasks running on a single executor.
+//!
+//! The mutex binds to the executor whose task first acquires it, for the
+//! rest of the program; an acquisition from any other executor raises
+//! `RuntimeError::WrongExecutor`. A contended `lock()` self-requeues the
+//! task; releasing the guard wakes the executor so a waiter re-polls.
+//!
+//! An `AsyncMutex` is a plain `static`. For cross-executor / thread / interrupt
+//! messaging use the synchronous [`Channel`](crate::sync::channel).
+
+use crate::runtime_error;
+use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use crate::task::{ExecutorHandle, LocalExecutor, task_and_executor};
+use core::cell::UnsafeCell;
+use core::future::poll_fn;
+use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
-use core::pin::Pin;
-use core::task::{Context, Poll};
+use core::task::Poll;
 
-pub(crate) struct AsyncLock {
-    locked: bool,
-    waiters: LinkedList<WaitObject, WaitQueueTag>,
+pub struct AsyncMutex<T> {
+    /// Null while unbound, else the bound executor's identity. Written
+    /// once, by the compare-exchange of the first acquisition.
+    executor: AtomicPtr<()>,
+    /// `true` while a guard lives. Set by the acquiring `swap` in the
+    /// bound executor's context; cleared by the guard's drop in any
+    /// context. The drop's `Release` store pairs with the `Acquire` swap
+    /// of the next acquisition.
+    held: AtomicBool,
+    /// The guarded value. Referenced through the guard alone while `held`
+    /// is set; `new` writes it.
+    value: UnsafeCell<T>,
 }
 
-pub(crate) struct AsyncMutexLock {
-    lock: RefCell<AsyncLock>,
-}
-
-impl AsyncMutexLock {
-    pub const fn new() -> AsyncMutexLock {
-        AsyncMutexLock {
-            lock: RefCell::new(AsyncLock {
-                locked: false,
-                waiters: LinkedList::new(),
-            }),
-        }
-    }
-}
-
-pub struct AsyncMutex<T: ?Sized> {
-    lock: AsyncMutexLock,
-    data: UnsafeCell<T>,
-}
+// SAFETY: `held` admits one guard at a time, so at most one reference to
+// `value` is live. A guard may drop in another context, as a task output
+// read through `join`, hence `T: Send`.
+unsafe impl<T: Send> Sync for AsyncMutex<T> {}
 
 impl<T> AsyncMutex<T> {
-    pub const fn new(t: T) -> AsyncMutex<T> {
+    pub const fn new(value: T) -> AsyncMutex<T> {
         AsyncMutex {
-            lock: AsyncMutexLock::new(),
-            data: UnsafeCell::new(t),
+            executor: AtomicPtr::new(core::ptr::null_mut()),
+            held: AtomicBool::new(false),
+            value: UnsafeCell::new(value),
         }
     }
-}
 
-impl<T: ?Sized> AsyncMutex<T> {
+    /// Acquire the mutex, parking the task until it is free. Polled by a
+    /// SCARS executor only; binds to it while unbound.
+    ///
+    /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
+    /// if the mutex is bound to a different executor.
     pub async fn lock(&self) -> AsyncMutexGuard<'_, T> {
         poll_fn(|cx| {
-            let mut lock = self.lock.borrow_mut();
-            if lock.locked {
-                let task = unsafe { &*(cx.waker().as_raw().data() as *const TaskControlBlock) };
-                lock.waiters.push_back(&task.waiter);
-                Poll::Pending
-            } else {
-                lock.locked = true;
-                Poll::Ready(AsyncMutexGuard { mutex: self })
+            let (task, executor) = task_and_executor(cx);
+            match self.try_acquire(executor) {
+                Some(guard) => Poll::Ready(guard),
+                None => {
+                    executor.resume_task(task);
+                    Poll::Pending
+                }
             }
         })
         .await
     }
+
+    /// Acquire the mutex without waiting; `None` while a guard lives.
+    /// Binds to the calling context's executor while unbound.
+    ///
+    /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
+    /// if the mutex is bound to a different executor.
+    pub fn try_lock(&self) -> Option<AsyncMutexGuard<'_, T>> {
+        self.try_acquire(*LocalExecutor::get())
+    }
+
+    /// One acquisition attempt for `executor`, which binds the mutex while
+    /// it is unbound. Raises `WrongExecutor` if the mutex is bound to a
+    /// different executor.
+    fn try_acquire(&self, executor: ExecutorHandle) -> Option<AsyncMutexGuard<'_, T>> {
+        self.admit(executor);
+        if self.held.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        Some(AsyncMutexGuard {
+            mutex: self,
+            executor,
+            _value: PhantomData,
+        })
+    }
+
+    /// Bind to `executor` while unbound. Raises `WrongExecutor` if bound
+    /// to a different executor. `Relaxed`: the word identifies an executor
+    /// and orders no other access; `held` orders the value.
+    fn admit(&self, executor: ExecutorHandle) {
+        let id = executor.executor_ptr() as *mut ();
+        let bound = match self.executor.compare_exchange(
+            core::ptr::null_mut(),
+            id,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => true,
+            Err(bound) => bound == id,
+        };
+        if !bound {
+            runtime_error!(RuntimeError::WrongExecutor);
+        }
+    }
 }
 
-#[inline(always)]
-pub(crate) fn guard_lock<'a, T: ?Sized>(guard: &AsyncMutexGuard<'a, T>) -> &'a AsyncMutexLock {
-    &guard.mutex.lock
-}
-
-pub struct AsyncMutexGuard<'a, T: ?Sized> {
+/// Exclusive access to an [`AsyncMutex`]'s value; releases the mutex when
+/// dropped. A task may hold it across an `.await`.
+pub struct AsyncMutexGuard<'a, T> {
+    /// The mutex this guard locks; [`AsyncCondvar`](crate::sync::AsyncCondvar)
+    /// re-acquires it after waiting.
     pub(crate) mutex: &'a AsyncMutex<T>,
+    /// The bound executor; the release notifies it so a waiting task
+    /// re-polls.
+    pub(crate) executor: ExecutorHandle,
+    /// The guard is `Sync` only for `T: Sync`: `deref` hands out `&T`.
+    _value: PhantomData<&'a mut T>,
 }
 
-impl<'a, T: ?Sized> Deref for AsyncMutexGuard<'a, T> {
+impl<T> Deref for AsyncMutexGuard<'_, T> {
     type Target = T;
 
-    fn deref(&self) -> &Self::Target {
-        unsafe { &*self.mutex.data.get() }
+    fn deref(&self) -> &T {
+        // SAFETY: `held` is set for this guard alone.
+        unsafe { &*self.mutex.value.get() }
     }
 }
 
-impl<'a, T: ?Sized> DerefMut for AsyncMutexGuard<'a, T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        unsafe { &mut *self.mutex.data.get() }
+impl<T> DerefMut for AsyncMutexGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: `held` is set for this guard alone.
+        unsafe { &mut *self.mutex.value.get() }
     }
 }
 
-impl<'a, T: ?Sized> Drop for AsyncMutexGuard<'a, T> {
+impl<T> Drop for AsyncMutexGuard<'_, T> {
     fn drop(&mut self) {
-        let mut lock = self.mutex.lock.borrow_mut();
-        lock.locked = false;
-        if let Some(waiter) = lock.waiters.pop_front() {
-            waiter.wake();
-        }
+        self.mutex.held.store(false, Ordering::Release);
+        self.executor.notify();
     }
 }
