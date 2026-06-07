@@ -172,6 +172,12 @@ impl ExecutorHandle {
         (self.vtable.raw)(self.executor)
     }
 
+    /// Stable per-executor identity; the executor-confined async
+    /// primitives bind to it.
+    pub(crate) fn executor_ptr(&self) -> *const () {
+        self.executor
+    }
+
     pub fn notify(&self) {
         (self.vtable.notify)(self.executor);
     }
