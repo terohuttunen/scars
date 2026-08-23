@@ -144,7 +144,7 @@ impl RawScheduler {
         // then-current priority.
         if let Some(handle) = thread.wait_queue.get(pkey) {
             let entry = thread.get_wait_entry();
-            if unsafe { handle.try_reinsert(pkey, entry) }.is_err() {
+            if unsafe { handle.try_reinsert(thread.waiting_priority(pkey), entry) }.is_err() {
                 thread.schedule_deferred_op(RawThread::OP_REINSERT_WAIT_QUEUE);
             }
         }

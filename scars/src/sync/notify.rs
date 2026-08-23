@@ -36,6 +36,7 @@
 //! });
 //! ```
 
+use crate::Priority;
 use crate::kernel::scheduler::{ExecutionContext, RESCHEDULE_KIND_BLOCK_CURRENT, Scheduler};
 use crate::kernel::waiter::{WaitList, WaitQueueEntry, WaitQueueHandle, WaitQueueVTable};
 use crate::runtime_error;
@@ -76,7 +77,7 @@ impl<L: NestingLock> Notify<L> {
             .with_pin_key(key, |_, list: Pin<&mut WaitList>| {
                 PreemptLock::with(|pkey| {
                     let entry = thread.get_wait_entry();
-                    list.push_priority(pkey, entry);
+                    list.push_priority(thread.waiting_priority(pkey), entry);
                     let handle = unsafe {
                         WaitQueueHandle::from_raw(
                             &self.wait_list as *const Protected<WaitList, L> as *const (),
@@ -197,9 +198,7 @@ impl<L: NestingLock> Notify<L> {
                         // SAFETY: `task.waiter` is pinned in the task,
                         // which itself is pinned for its lifetime.
                         let entry = unsafe { Pin::new_unchecked(&task.waiter) };
-                        PreemptLock::with(|pkey| {
-                            list.as_mut().push_priority(pkey, entry);
-                        });
+                        list.as_mut().push_priority(task.wait_priority(), entry);
                         waiter_queued = true;
                         core::task::Poll::Pending
                     } else if !task.waiter.wait_queue_link.in_list() {
@@ -273,7 +272,7 @@ impl<L: NestingLock> Notify<L> {
 
     unsafe fn vt_try_reinsert(
         queue: *const (),
-        pkey: PreemptLockKey<'_>,
+        priority: Priority,
         entry: *const WaitQueueEntry,
     ) -> Result<(), ()> {
         let entry = unsafe { Pin::new_unchecked(&*entry) };

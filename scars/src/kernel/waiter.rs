@@ -5,6 +5,7 @@ use crate::in_interrupt;
 use crate::kernel::atomic_queue::{AtomicNode, impl_atomic_linked};
 use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, Node, impl_linked};
 use crate::kernel::scheduler::{ExecStateTag, ExecutionContext, Scheduler};
+use crate::priority::AtomicPriority;
 use crate::sync::atomic::{AtomicU32, Ordering};
 use crate::sync::lock::preempt_lock::CorePreemptLockKey;
 use crate::sync::{CeilingLock, CorePreemptLock, NestingLock, PreemptLock, PreemptLockKey};
@@ -21,10 +22,15 @@ pub struct WaitQueueTag {}
 impl LinkedListTag for WaitQueueTag {}
 
 pub struct WaitQueueEntry {
-    priority: Priority,
-
     /// Link for the WaitQueue.
     pub(crate) wait_queue_link: Node<Self, WaitQueueTag>,
+
+    /// Priority this entry is ordered by, written at insert and
+    /// reinsert. Stored rather than read back through the owner so the
+    /// ordering scan needs no lock key: a task's priority is its
+    /// executor's and never moves, and a thread's changes only on
+    /// paths that already reinsert (priority inheritance).
+    priority: AtomicPriority,
 
     on_resume: fn(*const ()),
     arg: *const (),
@@ -33,8 +39,8 @@ pub struct WaitQueueEntry {
 impl WaitQueueEntry {
     pub const fn new() -> WaitQueueEntry {
         WaitQueueEntry {
-            priority: Priority::MIN,
             wait_queue_link: Node::new(),
+            priority: AtomicPriority::new(Priority::MIN),
             on_resume: |_| {},
             arg: core::ptr::null(),
         }
@@ -51,8 +57,13 @@ impl WaitQueueEntry {
         (self.on_resume)(self.arg);
     }
 
-    pub fn priority(&self, _pkey: PreemptLockKey<'_>) -> Priority {
-        self.priority
+    /// Priority this entry is currently ordered by.
+    pub fn priority(&self) -> Priority {
+        self.priority.load(Ordering::Relaxed)
+    }
+
+    fn set_priority(&self, priority: Priority) {
+        self.priority.store(priority, Ordering::Relaxed);
     }
 }
 
@@ -79,24 +90,24 @@ pub(crate) struct WaitQueueHandle {
 
 #[allow(dead_code)]
 impl WaitQueueHandle {
-    /// Remove `suspendable` from the wait queue. `Ok(true)` if this
+    /// Remove `entry` from the wait queue. `Ok(true)` if this
     /// call unlinked the entry, `Ok(false)` if it was no longer
     /// queued (a notifier already popped it), `Err(())` if the
     /// queue's lock could not be taken from this context.
     pub unsafe fn try_remove(
         &self,
         pkey: PreemptLockKey<'_>,
-        suspendable: Pin<&WaitQueueEntry>,
+        entry: Pin<&WaitQueueEntry>,
     ) -> Result<bool, ()> {
-        unsafe { (self.vtable.try_remove)(self.queue, pkey, suspendable.get_ref()) }
+        unsafe { (self.vtable.try_remove)(self.queue, pkey, entry.get_ref()) }
     }
 
     pub unsafe fn try_reinsert(
         &self,
-        pkey: PreemptLockKey<'_>,
-        suspendable: Pin<&WaitQueueEntry>,
+        priority: Priority,
+        entry: Pin<&WaitQueueEntry>,
     ) -> Result<(), ()> {
-        unsafe { (self.vtable.try_reinsert)(self.queue, pkey, suspendable.get_ref()) }
+        unsafe { (self.vtable.try_reinsert)(self.queue, priority, entry.get_ref()) }
     }
 
     pub fn to_raw(&self) -> (*const (), *const WaitQueueVTable) {
@@ -116,7 +127,7 @@ pub(crate) struct WaitQueueVTable {
     pub(crate) try_remove:
         unsafe fn(*const (), PreemptLockKey<'_>, *const WaitQueueEntry) -> Result<bool, ()>,
     pub(crate) try_reinsert:
-        unsafe fn(*const (), PreemptLockKey<'_>, *const WaitQueueEntry) -> Result<(), ()>,
+        unsafe fn(*const (), Priority, *const WaitQueueEntry) -> Result<(), ()>,
 }
 
 /// Priority-ordered wait list of [`WaitQueueEntry`] without an owning
@@ -143,14 +154,10 @@ impl WaitList {
     /// Insert `entry` in priority order. Higher-priority entries come
     /// first; ties insert after existing same-priority entries (FIFO
     /// within a priority).
-    pub fn push_priority(
-        self: Pin<&mut Self>,
-        pkey: PreemptLockKey<'_>,
-        entry: Pin<&WaitQueueEntry>,
-    ) {
-        let priority = entry.priority(pkey);
+    pub fn push_priority(self: Pin<&mut Self>, priority: Priority, entry: Pin<&WaitQueueEntry>) {
+        entry.set_priority(priority);
         let list = unsafe { self.map_unchecked_mut(|s| &mut s.list) };
-        list.insert_after(entry, |s| s.priority(pkey) >= priority);
+        list.insert_after(entry, |s| s.priority() >= priority);
     }
 
     pub fn pop_front<'item>(self: Pin<&mut Self>) -> Option<Pin<&'item WaitQueueEntry>> {
@@ -164,12 +171,12 @@ impl WaitList {
     }
 
     /// Remove `entry` (assumed currently in the list) and re-insert at
-    /// its current priority. Used by the priority-inheritance reinsert
-    /// path when a waiter's priority changes.
-    pub fn reinsert(self: Pin<&mut Self>, pkey: PreemptLockKey<'_>, entry: Pin<&WaitQueueEntry>) {
-        let priority = entry.priority(pkey);
+    /// `priority`. Used by the priority-inheritance reinsert path when
+    /// a waiter's priority changes.
+    pub fn reinsert(self: Pin<&mut Self>, priority: Priority, entry: Pin<&WaitQueueEntry>) {
+        entry.set_priority(priority);
         let mut list = unsafe { self.map_unchecked_mut(|s| &mut s.list) };
         list.as_mut().remove(entry);
-        list.insert_after(entry, |s| s.priority(pkey) >= priority);
+        list.insert_after(entry, |s| s.priority() >= priority);
     }
 }

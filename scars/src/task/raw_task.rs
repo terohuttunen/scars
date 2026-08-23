@@ -1,4 +1,5 @@
 use super::ExecutorHandle;
+use crate::Priority;
 use crate::kernel::atomic_queue::*;
 use crate::kernel::list::{LinkedListTag, Node, impl_linked};
 use crate::kernel::waiter::{WaitQueueEntry, WaitQueueTag};
@@ -101,6 +102,15 @@ impl RawTask {
     /// Whether the task is currently in the sleep queue
     pub(crate) fn is_sleep_queued(&self) -> bool {
         self.sleep_list_link.in_list()
+    }
+
+    /// Priority this task's wait-queue entries are ordered by: the
+    /// priority of the executor that polls it.
+    pub(crate) fn wait_priority(&self) -> Priority {
+        self.executor
+            .as_ref()
+            .expect("task polled before it was spawned")
+            .priority()
     }
 }
 
