@@ -99,15 +99,17 @@ impl InheritanceLock {
             runtime_error!(RuntimeError::InterruptHandlerViolation)
         };
 
-        match self.owner.take_ownership(current_thread) {
+        // Ownership and the owner's lock list move together, as in
+        // `acquire_lock_unchecked`.
+        PreemptLock::with(|pkey| match self.owner.take_ownership(current_thread) {
             Ok(_) => {
-                PreemptLock::with(|pkey| unsafe {
+                unsafe {
                     current_thread.inheritance_lock_acquired(pkey, self);
-                });
+                }
                 Ok(())
             }
             Err(_) => Err(TryLockError::WouldBlock),
-        }
+        })
     }
 
     fn release_lock(self: Pin<&Self>) {
