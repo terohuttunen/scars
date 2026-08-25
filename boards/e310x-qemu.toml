@@ -16,6 +16,8 @@ script = "khal/scars-khal-e310x/default.lds"
 
 [env]
 MTIME_FREQ_HZ = "10_000_000"
+# CLINT msip, at the CLINT base on this chip.
+MSIP_ADDR = "0x0200_0000"
 
 [runner]
 program = "qemu-system-riscv32"

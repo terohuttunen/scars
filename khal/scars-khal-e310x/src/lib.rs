@@ -285,17 +285,11 @@ impl CoreController for E310x {
     }
 
     fn pend_service_call() {
-        // Use E310x CLINT for machine software interrupt
-        unsafe {
-            Self::instance().clint.msip.write(|w| w.bits(1));
-        }
+        RISCV32::pend_service_call()
     }
 
     fn clear_service_call() {
-        // Clear E310x CLINT machine software interrupt
-        unsafe {
-            Self::instance().clint.msip.write(|w| w.bits(0));
-        }
+        RISCV32::clear_service_call()
     }
 }
 

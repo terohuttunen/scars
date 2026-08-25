@@ -1,5 +1,6 @@
 #![no_std]
 use bit_field::BitField;
+use const_env::from_env;
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicPtr, Ordering};
 use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
@@ -190,6 +191,24 @@ unsafe extern "C" {
     unsafe fn _start_first_thread(idle_context: *mut ()) -> !;
 }
 
+/// Absolute address of the CLINT `msip` register, which the service
+/// call is raised through. Chip-specific in both base and offset — the
+/// E310x CLINT places `msip` at its base, the ESP32-C6 at base +
+/// 0x1800 — so every RISC-V board supplies it from the `[env]` block
+/// of its manifest.
+#[from_env]
+const MSIP_ADDR: usize = 0;
+
+const _: () = assert!(
+    MSIP_ADDR != 0,
+    "RISC-V boards must set MSIP_ADDR in the board manifest's [env] block"
+);
+
+#[inline(always)]
+fn msip() -> *mut u32 {
+    MSIP_ADDR as *mut u32
+}
+
 pub struct RISCV32 {}
 
 fn on_abort() -> ! {
@@ -307,26 +326,17 @@ impl CoreController for RISCV32 {
     }
 
     fn pend_service_call() {
-        // Use CLINT machine software interrupt for service calls
-        // MSIP register address is at CLINT base
-        const CLINT_BASE: usize = 0x0200_0000;
-        const MSIP_OFFSET: usize = 0x0000;
-        let msip_addr = (CLINT_BASE + MSIP_OFFSET) as *mut u32;
         unsafe {
             // Enable machine software interrupt if not already enabled
             riscv::register::mie::set_msoft();
             // Trigger the software interrupt
-            msip_addr.write_volatile(1);
+            msip().write_volatile(1);
         }
     }
 
     fn clear_service_call() {
-        // Clear CLINT machine software interrupt
-        const CLINT_BASE: usize = 0x0200_0000;
-        const MSIP_OFFSET: usize = 0x0000;
-        let msip_addr = (CLINT_BASE + MSIP_OFFSET) as *mut u32;
         unsafe {
-            msip_addr.write_volatile(0);
+            msip().write_volatile(0);
         }
     }
 }
