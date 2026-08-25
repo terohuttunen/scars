@@ -358,17 +358,13 @@ impl AtomicOwner {
             })
     }
 
-    pub(crate) fn release_ownership(
-        &self,
-        current_thread: Pin<&'static RawThread>,
-    ) -> Pin<&'static RawThread> {
-        if self.owner.load(Ordering::Relaxed) != current_thread.get_ref() as *const _ as *mut _ {
+    pub(crate) fn release_ownership(&self, current_thread: Pin<&'static RawThread>) {
+        let current_thread = current_thread.get_ref() as *const _ as *mut _;
+        if self.owner.load(Ordering::Relaxed) != current_thread {
             crate::runtime_error!(RuntimeError::LockOwnerViolation);
         }
 
-        let owner = self.owner.swap(core::ptr::null_mut(), Ordering::Release);
-
-        unsafe { Pin::new_unchecked(&*owner) }
+        self.owner.store(core::ptr::null_mut(), Ordering::Release);
     }
 
     /// Whether `current_thread` holds the lock and may release it.
