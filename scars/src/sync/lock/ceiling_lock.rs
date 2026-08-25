@@ -3,7 +3,9 @@ use super::{LockOps, ScopedLock, TryLockResult, Unlock};
 use super::{NestingLock, PreemptLock, TryLockError};
 #[cfg(feature = "raii-locks")]
 use crate::interrupt::RawInterruptHandler;
-use crate::kernel::hal::{self, CoreId, CoreToken};
+#[cfg(feature = "raii-locks")]
+use crate::kernel::hal;
+use crate::kernel::hal::{CoreId, CoreToken};
 #[cfg(feature = "raii-locks")]
 use crate::kernel::list::{Node, impl_linked};
 use crate::kernel::{

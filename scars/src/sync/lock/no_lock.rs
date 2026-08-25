@@ -22,13 +22,6 @@ impl NoLock {
     ) -> Result<R, TryLockError> {
         Ok(Self::with(f))
     }
-
-    #[inline(always)]
-    pub fn new_key() -> NoLockKey<'static> {
-        NoLockKey {
-            _private: PhantomData,
-        }
-    }
 }
 
 pub struct NoLockGuard<'lock> {

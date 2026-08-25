@@ -170,10 +170,6 @@ mod sealed {
     }
 
     impl PreemptLockRestoreState {
-        pub fn is_interrupt(&self) -> bool {
-            matches!(self, PreemptLockRestoreState::Interrupt { .. })
-        }
-
         pub fn is_null(&self) -> bool {
             match self {
                 PreemptLockRestoreState::Interrupt { prev, .. } => prev.is_null(),
