@@ -562,7 +562,7 @@ impl<'lock, const CEILING: Priority> Unlock for CeilingLockGuard<'lock, CEILING>
     }
 
     fn relock(&mut self) {
-        self.raw.lock();
+        self.raw.relock();
     }
 }
 
