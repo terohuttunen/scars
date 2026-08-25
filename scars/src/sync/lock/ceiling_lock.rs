@@ -211,6 +211,13 @@ impl RawCeilingLock {
             return;
         }
 
+        // Held by someone else. Fault here, before
+        // `ceiling_lock_released` reaches that owner's lock list,
+        // whose membership assert would fire first.
+        if owner != current_interrupt_ptr {
+            runtime_error!(RuntimeError::LockOwnerViolation);
+        }
+
         // Update internal state (remove from lock list, calculate new priority)
         // This must happen before clearing ownership to maintain consistency
         unsafe {
@@ -251,6 +258,13 @@ impl RawCeilingLock {
             // used to unlock the lock, and then the guard is dropped.
             if owner.is_null() {
                 return;
+            }
+
+            // Held by someone else. Fault here, before
+            // `ceiling_lock_released` reaches that owner's lock list,
+            // whose membership assert would fire first.
+            if owner != current_thread_ptr {
+                runtime_error!(RuntimeError::LockOwnerViolation);
             }
 
             // Update internal state (remove from lock list, calculate new priority)
