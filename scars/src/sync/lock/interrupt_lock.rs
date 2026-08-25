@@ -7,6 +7,11 @@ use core::pin::Pin;
 static INTERRUPT_LOCK_NESTING: [AtomicUsize; NUM_CORES] =
     [const { AtomicUsize::new(0) }; NUM_CORES];
 
+/// Interrupt-enable state from the outermost acquire on each core,
+/// restored when nesting drops to zero.
+static INTERRUPT_LOCK_SAVED: [AtomicBool; NUM_CORES] =
+    [const { AtomicBool::new(false) }; NUM_CORES];
+
 /// CORE-erased interrupt-lock primitive. Mirrors
 /// [`CoreInterruptLock<CORE>`] but stores the core affinity at
 /// runtime (`pub core: u8`) instead of as a const generic.
@@ -39,9 +44,7 @@ impl InterruptLock {
 
     // SAFETY: caller must pair with `release_scoped_lock`.
     unsafe fn acquire_scoped_lock(self: Pin<&Self>) {
-        acquire();
-        let core = CoreId::current().as_usize();
-        INTERRUPT_LOCK_NESTING[core].fetch_add(1, Ordering::Acquire);
+        unsafe { acquire_interrupt_lock_inner() };
         if self.owned.swap(true, Ordering::Relaxed) {
             crate::runtime_error!(RuntimeError::RecursiveLock);
         }
@@ -49,10 +52,7 @@ impl InterruptLock {
 
     unsafe fn release_scoped_lock(self: Pin<&Self>) {
         if self.owned.swap(false, Ordering::Relaxed) {
-            let core = CoreId::current().as_usize();
-            if INTERRUPT_LOCK_NESTING[core].fetch_sub(1, Ordering::Release) == 1 {
-                restore(true);
-            }
+            unsafe { release_interrupt_lock_inner() };
         }
     }
 
@@ -71,10 +71,10 @@ impl InterruptLock {
     }
 
     pub fn with<R>(f: impl FnOnce(InterruptLockKey<'_>) -> R) -> R {
-        let saved = unsafe { acquire_interrupt_lock_inner() };
+        unsafe { acquire_interrupt_lock_inner() };
         let key = unsafe { InterruptLockKey::new(CoreId::current()) };
         let result = f(key);
-        unsafe { release_interrupt_lock_inner(saved) };
+        unsafe { release_interrupt_lock_inner() };
         result
     }
 
@@ -251,10 +251,10 @@ impl<const CORE: CoreId> CoreInterruptLock<CORE> {
         _core: &'k CoreToken<'_, CORE>,
         f: impl FnOnce(CoreInterruptLockKey<'k, CORE>) -> R,
     ) -> R {
-        let saved = unsafe { acquire_interrupt_lock_inner() };
+        unsafe { acquire_interrupt_lock_inner() };
         let key = unsafe { CoreInterruptLockKey::new() };
         let result = f(key);
-        unsafe { release_interrupt_lock_inner(saved) };
+        unsafe { release_interrupt_lock_inner() };
         result
     }
 
@@ -270,18 +270,19 @@ impl<const CORE: CoreId> CoreInterruptLock<CORE> {
 // one copy of the body regardless of NUM_CORES.
 
 #[inline(always)]
-unsafe fn acquire_interrupt_lock_inner() -> bool {
-    acquire();
+unsafe fn acquire_interrupt_lock_inner() {
+    let was_enabled = acquire();
     let core = CoreId::current().as_usize();
-    INTERRUPT_LOCK_NESTING[core].fetch_add(1, Ordering::Acquire);
-    true
+    if INTERRUPT_LOCK_NESTING[core].fetch_add(1, Ordering::Acquire) == 0 {
+        INTERRUPT_LOCK_SAVED[core].store(was_enabled, Ordering::Relaxed);
+    }
 }
 
 #[inline(always)]
-unsafe fn release_interrupt_lock_inner(_saved: bool) {
+unsafe fn release_interrupt_lock_inner() {
     let core = CoreId::current().as_usize();
     if INTERRUPT_LOCK_NESTING[core].fetch_sub(1, Ordering::Release) == 1 {
-        restore(true);
+        restore(INTERRUPT_LOCK_SAVED[core].load(Ordering::Relaxed));
     }
 }
 
@@ -362,5 +363,54 @@ impl<'lock, const CORE: CoreId> CoreInterruptLockKey<'lock, CORE> {
             core: CORE,
             _private: PhantomData,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::hal::interrupt_status;
+
+    /// A lock taken inside an already-masked region leaves it masked.
+    #[test_case]
+    fn release_restores_masked_state() {
+        let outer = acquire();
+        assert!(!interrupt_status());
+
+        InterruptLock::with(|_| {
+            assert!(!interrupt_status());
+        });
+
+        assert!(!interrupt_status(), "release unmasked a masked region");
+        restore(outer);
+    }
+
+    #[test_case]
+    fn release_restores_unmasked_state() {
+        restore(true);
+        assert!(interrupt_status());
+
+        InterruptLock::with(|_| {
+            assert!(!interrupt_status(), "lock must mask interrupts");
+        });
+
+        assert!(interrupt_status(), "release must unmask again");
+        let _ = acquire();
+    }
+
+    /// Only the release that drops nesting to zero restores.
+    #[test_case]
+    fn nested_release_restores_at_depth_zero() {
+        let outer = acquire();
+
+        InterruptLock::with(|_| {
+            InterruptLock::with(|_| {
+                assert!(!interrupt_status());
+            });
+            assert!(!interrupt_status(), "inner release unmasked");
+        });
+
+        assert!(!interrupt_status(), "release unmasked a masked region");
+        restore(outer);
     }
 }
