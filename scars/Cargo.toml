@@ -191,6 +191,11 @@ harness = false
 required-features = ["raii-locks"]
 
 [[test]]
+name = "fault_lock_owner"
+harness = false
+required-features = ["raii-locks"]
+
+[[test]]
 name = "notify"
 harness = false
 required-features = ["multithreading"]

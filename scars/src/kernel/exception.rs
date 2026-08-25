@@ -3,6 +3,7 @@ use crate::kernel::fault_context::{BootstrapContext, InterruptContext, ThreadCon
 use crate::kernel::hal::{self, Context, HardwareFault};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::printkln;
+use crate::sync::atomic::{AtomicPtr, Ordering};
 use core::panic::{Location, PanicInfo};
 use scars_fault::{Fault, FaultContextNode, FaultInfo, fault_handler};
 use scars_khal::CoreController;
@@ -110,6 +111,34 @@ pub unsafe fn _hardware_exception_handler(error: &HardwareFault) -> ! {
     dispatch_fault(&info)
 }
 
+/// Handler invoked in place of the platform fault entry. Diverges:
+/// a fault is not resumable, so the hook must terminate.
+pub type FaultHook = fn(&FaultInfo) -> !;
+
+static FAULT_HOOK: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Route faults to `hook` instead of the platform fault entry.
+///
+/// The hook runs before any running-context frame is attached, so it
+/// sees `error` and `location` but not the thread/interrupt frame.
+/// Intended for a test that asserts a path faults, and for
+/// application-level safe-state handling. Installing a hook that
+/// itself faults recurses.
+pub fn set_fault_hook(hook: FaultHook) {
+    FAULT_HOOK.store(hook as *mut (), Ordering::Relaxed);
+}
+
+fn fault_hook() -> Option<FaultHook> {
+    let hook = FAULT_HOOK.load(Ordering::Relaxed);
+    if hook.is_null() {
+        None
+    } else {
+        // SAFETY: only ever written by `set_fault_hook` from a
+        // `FaultHook` fn pointer.
+        Some(unsafe { core::mem::transmute::<*mut (), FaultHook>(hook) })
+    }
+}
+
 /// Build the running-context frame for the current execution context
 /// (thread / interrupt / pre-scheduler), prepend it to `info`, and
 /// hand off to the platform fault entry.
@@ -119,6 +148,10 @@ pub unsafe fn _hardware_exception_handler(error: &HardwareFault) -> ! {
 /// `CorePreemptLock`, but here we are heading to `-> !` and a torn read is
 /// preferable to a deadlock.
 fn dispatch_fault(info: &FaultInfo) -> ! {
+    if let Some(hook) = fault_hook() {
+        hook(info)
+    }
+
     if !Scheduler::is_initialized() {
         let ctx = BootstrapContext;
         let node = FaultContextNode {
