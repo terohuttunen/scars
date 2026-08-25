@@ -344,13 +344,14 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
 
     pub fn set(&self, key: L::Key<'_>, value: T) -> Result<(), T> {
         let mut value = Some(value);
-        self.once.call_once(|| {
+        let stored = self.once.call_once(|| {
             let value = MaybeUninit::new(value.take().unwrap());
             self.value.set(key, value);
         });
-        match value {
-            None => Ok(()),
-            Some(value) => Err(value),
+        if stored {
+            Ok(())
+        } else {
+            Err(value.take().unwrap())
         }
     }
 
@@ -359,8 +360,13 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
             let value = init();
             let _ = self.set(key, value);
         }
-        let value = unsafe { (&*self.value.as_ptr()).assume_init_ref() };
-        value
+        match self.get() {
+            Some(value) => value,
+            // `set` lost to a context still inside its `call_once`, so
+            // the value is not readable yet. `L` excludes that on a
+            // single core; `NoLock` does not.
+            None => panic!("OnceLock init raced with a concurrent initializer"),
+        }
     }
 
     pub fn into_inner(self) -> Option<T> {
