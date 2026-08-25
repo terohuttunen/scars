@@ -2,7 +2,7 @@ use super::ExecutorHandle;
 use crate::Priority;
 use crate::kernel::atomic_queue::*;
 use crate::kernel::list::{LinkedListTag, Node, impl_linked};
-use crate::kernel::waiter::{WaitQueueEntry, WaitQueueTag};
+use crate::kernel::waiter::{WaitQueueEntry, WaitQueueEntryHandler, WaitQueueTag};
 use crate::sync::atomic::{AtomicU32, Ordering};
 use crate::time::Instant;
 use core::future::Future;
@@ -114,6 +114,18 @@ impl RawTask {
     }
 }
 
+impl WaitQueueEntryHandler for RawTask {
+    fn on_resume(this: &'static Self) {
+        // Queue the task for polling, then wake the executor so it
+        // drains the pending-ready queue. The push is lock-free, so
+        // this runs from a notifier in any context.
+        if let Some(executor) = this.get_executor() {
+            executor.resume_task(Pin::static_ref(this));
+            executor.notify();
+        }
+    }
+}
+
 impl Drop for RawTask {
     fn drop(&mut self) {
         // If the task was spawned, drain its pending-ready list so the
@@ -194,6 +206,11 @@ impl<F: Future> Task<F> {
                 on_result_waker: None,
                 _pinned: core::marker::PhantomPinned,
             });
+
+            // Bind the wait entry's receiver now that the `RawTask` is
+            // at its final address, so a notifier can resume the task.
+            let raw_ptr = task.raw.as_mut_ptr();
+            (*raw_ptr).waiter.init_for::<RawTask>(&*raw_ptr);
 
             task.future.write(future);
             task.state

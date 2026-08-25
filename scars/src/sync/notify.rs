@@ -189,17 +189,20 @@ impl<L: NestingLock> Notify<L> {
     /// [`notify_all`](Self::notify_all) wakes it. The async
     /// counterpart of [`wait`](Self::wait).
     pub async fn async_wait(&'static self) {
-        let mut waiter_queued: bool = false;
+        let mut dequeue = DequeueOnDrop {
+            notify: self,
+            entry: None,
+        };
         poll_fn(|cx| {
             self.wait_list_pinned()
                 .with_pin(|_, mut list: Pin<&mut WaitList>| {
                     let task = unsafe { &*(cx.waker().data() as *const RawTask) };
-                    if !waiter_queued {
+                    if dequeue.entry.is_none() {
                         // SAFETY: `task.waiter` is pinned in the task,
                         // which itself is pinned for its lifetime.
                         let entry = unsafe { Pin::new_unchecked(&task.waiter) };
                         list.as_mut().push_priority(task.wait_priority(), entry);
-                        waiter_queued = true;
+                        dequeue.entry = Some(&task.waiter as *const WaitQueueEntry);
                         core::task::Poll::Pending
                     } else if !task.waiter.wait_queue_link.in_list() {
                         core::task::Poll::Ready(())
@@ -288,10 +291,39 @@ impl<L: NestingLock> Notify<L> {
                 // unlinked the entry; reinserting it would corrupt
                 // the list.
                 if entry.wait_queue_link.in_list() {
-                    list.reinsert(pkey, entry);
+                    list.reinsert(priority, entry);
                 }
             })
             .map_err(|_| ())
+    }
+}
+
+/// Unlinks a task's wait entry when an [`Notify::async_wait`] future
+/// is dropped before completing. A completed wait was already unlinked
+/// by the notifier, so the fast path takes no lock.
+struct DequeueOnDrop<L: NestingLock + 'static> {
+    notify: &'static Notify<L>,
+    entry: Option<*const WaitQueueEntry>,
+}
+
+impl<L: NestingLock> Drop for DequeueOnDrop<L> {
+    fn drop(&mut self) {
+        let Some(entry) = self.entry else { return };
+        // SAFETY: the entry lives in the `RawTask`, which outlives the
+        // future being dropped here.
+        let entry = unsafe { Pin::new_unchecked(&*entry) };
+        if !entry.wait_queue_link.in_list() {
+            return;
+        }
+        self.notify
+            .wait_list_pinned()
+            .with_pin(|_, mut list: Pin<&mut WaitList>| {
+                // Re-check under `L`: a notifier may have popped the
+                // entry since the fast-path read.
+                if entry.wait_queue_link.in_list() {
+                    list.as_mut().remove(entry);
+                }
+            });
     }
 }
 

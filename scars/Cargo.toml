@@ -71,6 +71,11 @@ harness = false
 required-features = ["async"]
 
 [[test]]
+name = "async_notify"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
 name = "event_handler01"
 harness = false
 required-features = ["multithreading"]
