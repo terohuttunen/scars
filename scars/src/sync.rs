@@ -41,13 +41,13 @@ pub use async_condvar::AsyncCondvar;
 #[cfg(feature = "async")]
 pub use async_mutex::{AsyncMutex, AsyncMutexGuard};
 #[cfg(feature = "raii-locks")]
-pub use condvar::{CeilingCondvar, Condvar};
+pub use condvar::{CeilingCondvar, Condvar, InterruptCondvar};
 #[cfg(feature = "raii-locks")]
 pub use guarded::{Guard, Guarded};
 #[cfg(all(feature = "priority-inheritance", feature = "raii-locks"))]
 pub use mutex::Mutex;
 #[cfg(feature = "raii-locks")]
-pub use mutex::{CeilingMutex, MutexGuard};
+pub use mutex::{CeilingMutex, InterruptMutex, MutexGuard};
 pub use once::Once;
 pub use once_lock::OnceLock;
 pub use protected::Protected;

@@ -1,4 +1,4 @@
-use super::{LockOps, NestingLock, ScopedLock, TryLockError};
+use super::{LockOps, NestingLock, ScopedLock, TryLockError, Unlock};
 use crate::kernel::hal::{self, CoreId, CoreToken, NUM_CORES, acquire, restore};
 use crate::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::marker::PhantomData;
@@ -146,6 +146,20 @@ impl<'lock> Drop for InterruptLockGuard<'lock> {
         unsafe {
             self.lock.release_scoped_lock();
         }
+    }
+}
+
+impl<'lock> Unlock for InterruptLockGuard<'lock> {
+    unsafe fn unlock(&mut self) {
+        unsafe {
+            self.lock.release_scoped_lock();
+        }
+    }
+
+    fn relock(&mut self) {
+        // Re-acquire in place: `Drop` still performs the release, so
+        // this must not mint a second guard.
+        unsafe { self.lock.acquire_scoped_lock() };
     }
 }
 
@@ -332,6 +346,19 @@ impl<'lock, const CORE: CoreId> Drop for CoreInterruptLockGuard<'lock, CORE> {
         unsafe {
             self.lock.release_scoped_lock();
         }
+    }
+}
+
+impl<'lock, const CORE: CoreId> Unlock for CoreInterruptLockGuard<'lock, CORE> {
+    unsafe fn unlock(&mut self) {
+        unsafe {
+            self.lock.release_scoped_lock();
+        }
+    }
+
+    fn relock(&mut self) {
+        // Re-acquire in place; see `InterruptLockGuard::relock`.
+        unsafe { self.lock.acquire_scoped_lock() };
     }
 }
 

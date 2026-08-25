@@ -186,6 +186,11 @@ harness = false
 required-features = ["raii-locks"]
 
 [[test]]
+name = "condvar_interrupt"
+harness = false
+required-features = ["raii-locks"]
+
+[[test]]
 name = "notify"
 harness = false
 required-features = ["multithreading"]
