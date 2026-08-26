@@ -11,11 +11,11 @@ PHDRS
 
 ISR_STACK_SIZE = 1024 * 4;
 
-# PLIC base address. The RISC-V trap handler references it (with the
-# PLIC-spec register offsets) to read/write hardware inline — e.g. the
-# hart-0 M-mode priority threshold at `_plic_base + 0x200000`, saved and
-# restored across context switches.
+# PLIC base address, and the absolute address of the hart-0 M-mode
+# priority threshold register the trap handler saves and restores
+# across context switches.
 PROVIDE(_plic_base = 0x0C000000);
+PROVIDE(_int_threshold_addr = 0x0C200000);
 
 SECTIONS
 {

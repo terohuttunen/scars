@@ -118,10 +118,10 @@ save_context_to_thread:
 	csrr 	t5, mstatus
 	sw 		t5, (30*4)(t6)
 
-	# Save the PLIC priority threshold into the thread context. The
-	# hart-0 M-mode threshold register is at `_plic_base + 0x200000`,
-	# with `_plic_base` from the platform linker script.
-	la		t5, _plic_base + 0x200000
+	# Save the interrupt priority threshold into the thread context.
+	# The threshold register's absolute address comes from the platform
+	# linker script: its offset is not the same on every controller.
+	la		t5, _int_threshold_addr
 	lw		t5, 0(t5)
 	sw		t5, (31*4)(t6)
 
@@ -209,7 +209,7 @@ return_to_thread:
 	# context (t6). t0/t1 are scratch; t5 (pre-handler context) and t6
 	# (incoming context) hold the switch operands used below.
 	lw		t0, (31*4)(t6)
-	la		t1, _plic_base + 0x200000
+	la		t1, _int_threshold_addr
 	sw		t0, 0(t1)
 
 	# Returning to thread from the outermost interrupt, set mscratch
