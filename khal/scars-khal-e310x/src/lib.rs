@@ -295,6 +295,21 @@ impl CoreController for E310x {
 
 unsafe impl Sync for E310x {}
 
+/// Trap entry from `trap.S`. This core reports the architectural
+/// interrupt causes, so the standard dispatch applies.
+#[unsafe(no_mangle)]
+extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize) {
+    let (is_interrupt, code) = scars_arch_riscv::split_cause(mcause);
+    // SAFETY: entered from the trap handler with interrupts disabled.
+    unsafe {
+        if is_interrupt {
+            scars_arch_riscv::dispatch_standard_interrupt(code)
+        } else {
+            scars_arch_riscv::dispatch_exception(mepc, mtval, code)
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn init() {
     unsafe {

@@ -70,59 +70,66 @@ impl ContextInfo for RISCVTrapFrame {
     }
 }
 
-#[unsafe(no_mangle)]
-// 'a not 'static because we might have context in stack from nested interrupt
-extern "C" fn kernel_trap_handler<'a>(mepc: usize, mtval: usize, mcause: usize) {
-    let is_async: bool = (mcause >> 31) & 1 == 1;
-    let exception_code: usize = mcause & ((1 << 30) - 1);
-    if is_async {
-        // Interrupt
-        match exception_code {
-            // Machine software interrupt - used for service calls
-            3 => {
-                // Clear the software interrupt first
-                RISCV32::clear_service_call();
-                // SAFETY: Called from interrupt handler with interrupts disabled
-                unsafe {
-                    use scars_khal::callbacks::KernelCallbacks;
-                    RISCV32::kernel_service_call_handler();
-                }
-            }
-            // Machine timer interrupt
-            // SAFETY: Called from interrupt handler with interrupts disabled
-            7 => unsafe { RISCV32::kernel_wakeup_handler() },
-            // Machine external interrupt
-            // SAFETY: Called from interrupt handler with interrupts disabled
-            11 => unsafe { RISCV32::kernel_interrupt_handler() },
-            _ => RISCV32::on_exit(1),
+/// Split `mcause` into its interrupt flag and its cause code.
+#[inline(always)]
+pub const fn split_cause(mcause: usize) -> (bool, usize) {
+    ((mcause >> 31) & 1 == 1, mcause & ((1 << 31) - 1))
+}
+
+/// Dispatch the standard machine interrupt causes: software (3) for
+/// service calls, timer (7) for alarm wakeups and external (11) for
+/// peripherals.
+///
+/// Chips that number their interrupt lines into the same cause space
+/// cannot use this, and dispatch in their own `kernel_trap_handler`.
+///
+/// # Safety
+/// Must be called from the trap handler, with interrupts disabled.
+pub unsafe fn dispatch_standard_interrupt(code: usize) {
+    use scars_khal::callbacks::KernelCallbacks;
+    match code {
+        3 => {
+            // Clear the software interrupt first
+            RISCV32::clear_service_call();
+            unsafe { RISCV32::kernel_service_call_handler() }
         }
-    } else {
-        // Exception
-        match exception_code {
-            // Environment call from U|S|M-mode
-            8 | 9 | 11 => {
-                let context = unsafe { &mut *CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
-                context.pc = mepc + 4;
-                // SAFETY: Called from interrupt handler with interrupts disabled
-                let rval = unsafe {
-                    RISCV32::kernel_syscall_handler(
-                        context.gp_regs[14], // a7
-                        context.gp_regs[7],  // a0
-                        context.gp_regs[8],  // a1
-                        context.gp_regs[9],  // a2
-                    )
-                };
-                // The syscall stub reads the return value from a0.
-                context.gp_regs[7] = rval;
-            }
-            code => {
-                let kind = FaultKind::try_from(code).unwrap_or(FaultKind::Unknown);
-                let context = unsafe { &mut *CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
-                let exception = RISCFault::new(kind, mtval, context);
-                RISCV32::kernel_exception_handler(&exception);
-            }
+        7 => unsafe { RISCV32::kernel_wakeup_handler() },
+        11 => unsafe { RISCV32::kernel_interrupt_handler() },
+        _ => RISCV32::on_exit(1),
+    }
+}
+
+/// Dispatch the synchronous half of a trap: environment calls and
+/// faults. The cause encoding here is architectural, so every chip
+/// shares it.
+///
+/// # Safety
+/// Must be called from the trap handler, with interrupts disabled.
+pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
+    use scars_khal::callbacks::KernelCallbacks;
+    match code {
+        // Environment call from U|S|M-mode
+        8 | 9 | 11 => {
+            let context = unsafe { &mut *CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
+            context.pc = mepc + 4;
+            let rval = unsafe {
+                RISCV32::kernel_syscall_handler(
+                    context.gp_regs[14], // a7
+                    context.gp_regs[7],  // a0
+                    context.gp_regs[8],  // a1
+                    context.gp_regs[9],  // a2
+                )
+            };
+            // The syscall stub reads the return value from a0.
+            context.gp_regs[7] = rval;
         }
-    };
+        code => {
+            let kind = FaultKind::try_from(code).unwrap_or(FaultKind::Unknown);
+            let context = unsafe { &mut *CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
+            let exception = RISCFault::new(kind, mtval, context);
+            RISCV32::kernel_exception_handler(&exception);
+        }
+    }
 }
 
 #[derive(PartialEq, Eq, Copy, Clone, Debug, defmt::Format)]
