@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "khal/scars-khal-e310x",
+    "khal/scars-khal-esp32c6",
     "khal/scars-khal-stm32f0",
     "khal/scars-khal-stm32f1",
     "khal/scars-khal-stm32f4",

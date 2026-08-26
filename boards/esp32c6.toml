@@ -1,0 +1,26 @@
+name = "esp32c6"
+target = "riscv32imac-unknown-none-elf"
+package = "scars"
+features = ["khal-esp32c6"]
+default-features = false
+kernel_features = ["multithreading", "async", "raii-locks"]
+test_runner = "probe-rs"
+examples_dirs = []
+
+[linker]
+script = "khal/scars-khal-esp32c6/default.lds"
+
+[env]
+# CLINT msip, at CLINT base 0x20000000 + 0x1800.
+MSIP_ADDR = "0x20001800"
+# SYSTIMER_TARGET0_INTR source index into the interrupt matrix.
+SYSTIMER_TARGET0_SOURCE = "57"
+SYSTIMER_FREQ_HZ = "16_000_000"
+
+[runner]
+program = "probe-rs"
+args = [
+    "run",
+    "--chip", "esp32c6",
+    "--probe", "303a:1001:58:E6:C5:20:48:80",
+]

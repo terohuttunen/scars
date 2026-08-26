@@ -1,0 +1,29 @@
+[package]
+name = "scars-khal-esp32c6"
+version = "0.1.0"
+authors = ["Tero Huttunen <tero.huttunen@ultic.io>"]
+edition = "2024"
+build = "build.rs"
+license = "MIT/Apache-2.0"
+repository = "https://github.com/terohuttunen/scars/"
+
+[lib]
+bench = false
+doctest = false
+test = false
+
+[dependencies]
+defmt = "1.0.1"
+defmt-rtt = "1.0.0"
+riscv = { version = "0.10.1", features = ["critical-section-single-hart"] }
+scars-khal = { path = "../../scars-khal" }
+# `semihosting::process::exit` is how a finished test reports its status;
+# probe-rs services the call and exits with it.
+scars-arch-riscv = { path = "../../scars-arch-riscv" }
+esp32c6 = { version = "0.24.0", features = ["critical-section"] }
+static_cell = "2.1.0"
+const_env = "0.1.2"
+critical-section = { version = "1.1.1" }
+# RV32IMAC has native 32-bit atomics; 64-bit ones still need the
+# critical-section backend.
+portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }
