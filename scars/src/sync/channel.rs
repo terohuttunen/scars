@@ -67,6 +67,13 @@ pub enum TrySendError<T> {
     Full(T),
 }
 
+/// Failure of a deadlined send. The channel stayed full until the
+/// deadline; the item comes back, as with [`TrySendError`].
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub enum SendUntilError<T> {
+    TimedOut(T),
+}
+
 pub struct LockedChannel<T, const CAPACITY: usize, L: NestingLock> {
     receiver_acquired: AtomicBool,
     fifo: Protected<FIFO<T, CAPACITY>, L>,
@@ -106,15 +113,17 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
 
     pub fn send(&'static self, item: T) {
         let mut item = Some(item);
-        self.fifo.with_barrier(|key, fifo| {
-            if !fifo.is_full() {
-                fifo.push(item.take().unwrap());
-                self.receivers.notify_one();
-                BarrierResult::Done(())
-            } else {
-                BarrierResult::Wait(self.senders.arm(key))
-            }
-        });
+        self.fifo
+            .with_barrier(|key, fifo| match fifo.push(item.take().unwrap()) {
+                Ok(()) => {
+                    self.receivers.notify_one();
+                    BarrierResult::Done(())
+                }
+                Err(returned) => {
+                    item = Some(returned);
+                    BarrierResult::Wait(self.senders.arm(key))
+                }
+            });
     }
 
     /// Like [`recv`](Self::recv), but bounded by `deadline`.
@@ -132,38 +141,38 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
     }
 
     /// Like [`send`](Self::send), but bounded by `deadline`.
-    /// Returns `Err((TimedOut, item))` if the deadline elapses before
-    /// a slot becomes free, handing the item back as
+    /// Returns [`SendUntilError::TimedOut`] if the deadline elapses
+    /// before a slot becomes free, handing the item back as
     /// [`try_send`](Self::try_send) does.
-    pub fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), (TimedOut, T)> {
+    pub fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
         let mut item = Some(item);
         let outcome = self.fifo.with_barrier_until(deadline, |key, fifo| {
-            if !fifo.is_full() {
-                fifo.push(item.take().unwrap());
-                self.receivers.notify_one();
-                BarrierResult::Done(())
-            } else {
-                BarrierResult::Wait(self.senders.arm(key))
+            match fifo.push(item.take().unwrap()) {
+                Ok(()) => {
+                    self.receivers.notify_one();
+                    BarrierResult::Done(())
+                }
+                Err(returned) => {
+                    item = Some(returned);
+                    BarrierResult::Wait(self.senders.arm(key))
+                }
             }
         });
         match outcome {
             Ok(()) => Ok(()),
-            // The closure takes `item` only on the path that returns
-            // `Done`, so a timeout leaves it in place.
-            Err(timed_out) => Err((timed_out, item.take().unwrap())),
+            // A full ring hands the item straight back, so the last
+            // closure run before a timeout restored it.
+            Err(TimedOut) => Err(SendUntilError::TimedOut(item.take().unwrap())),
         }
     }
 
     pub fn try_send(&'static self, item: T) -> Result<(), TrySendError<T>> {
-        let mut item = Some(item);
-        self.fifo.with(|_, fifo| {
-            if fifo.is_full() {
-                Err(TrySendError::Full(item.take().unwrap()))
-            } else {
-                fifo.push(item.take().unwrap());
+        self.fifo.with(|_, fifo| match fifo.push(item) {
+            Ok(()) => {
                 self.receivers.notify_one();
                 Ok(())
             }
+            Err(returned) => Err(TrySendError::Full(returned)),
         })
     }
 
@@ -211,7 +220,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
         self.channel.send(t)
     }
 
-    pub fn send_until(&self, item: T, deadline: Instant) -> Result<(), (TimedOut, T)> {
+    pub fn send_until(&self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
         self.channel.send_until(item, deadline)
     }
 

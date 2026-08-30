@@ -31,7 +31,7 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
     pub async fn send(&self, item: T) {
         let guard = self.buf.lock().await;
         let mut guard = self.cond.wait_while(guard, |fifo| fifo.is_full()).await;
-        guard.push(item);
+        guard.push(item).ok().expect("channel non-full after wait");
         drop(guard);
         self.cond.notify_all();
     }
@@ -53,10 +53,7 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
             Some(guard) => guard,
             None => return Err(item),
         };
-        if guard.is_full() {
-            return Err(item);
-        }
-        guard.push(item);
+        guard.push(item)?;
         drop(guard);
         self.cond.notify_all();
         Ok(())

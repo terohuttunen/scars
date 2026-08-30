@@ -5,6 +5,7 @@
 use scars::Stack;
 use scars::prelude::*;
 use scars::sync::TimedOut;
+use scars::sync::channel::SendUntilError;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test;
@@ -64,7 +65,7 @@ fn init() {
             let deadline = Instant::now() + Duration::from_millis(10);
             let r3 = send_tx.send_until(100, deadline);
             // The item is handed back, not dropped.
-            assert_eq!(r3, Err((TimedOut, 100)));
+            assert_eq!(r3, Err(SendUntilError::TimedOut(100)));
             done_tx.send(2);
 
             // 4) send_until succeeds — producer drains the leftover

@@ -27,10 +27,10 @@ fn push_to_slice<T>(
     used: &mut usize,
     fifo: &mut [MaybeUninit<T>],
     item: T,
-) -> bool {
-    // Make sure there is a free slot; if not, return `false`.
+) -> Result<(), T> {
+    // Make sure there is a free slot; if not, hand the item back.
     if *used == fifo.len() {
-        return false;
+        return Err(item);
     }
 
     // Write value to a free slot pointed by `head`
@@ -41,7 +41,7 @@ fn push_to_slice<T>(
 
     *used += 1;
 
-    true
+    Ok(())
 }
 
 // Function to pop from slice, in order to avoid monomorphization
@@ -71,8 +71,9 @@ impl<T, const CAPACITY: usize> FIFO<T, CAPACITY> {
         }
     }
 
+    /// Append `item`. Returns it in `Err` if the ring is full.
     #[inline]
-    pub fn push(&mut self, item: T) -> bool {
+    pub fn push(&mut self, item: T) -> Result<(), T> {
         push_to_slice(&mut self.head, &mut self.used, &mut self.fifo[..], item)
     }
 
