@@ -189,12 +189,29 @@ impl<L: NestingLock> Notify<L> {
     /// [`notify_all`](Self::notify_all) wakes it. The async
     /// counterpart of [`wait`](Self::wait).
     pub async fn async_wait(&'static self) {
+        self.async_wait_with(|| {}).await
+    }
+
+    /// Enqueue the current async task on this notify, run `between`,
+    /// then park until [`notify_one`](Self::notify_one) /
+    /// [`notify_all`](Self::notify_all) wakes it. The async
+    /// counterpart of [`wait_with`](Self::wait_with).
+    ///
+    /// `between` runs *after* the task is queued and *before* the poll
+    /// reports `Pending`, with the wait list's `L` released. An async
+    /// condvar passes `|| guard.unlock()` here: releasing the mutex
+    /// only after arming closes the lost-wakeup window. A task has no
+    /// drain gate to absorb a notify delivered before it is queued, so
+    /// the arm must precede `between`.
+    pub async fn async_wait_with(&'static self, between: impl FnOnce()) {
         let mut dequeue = DequeueOnDrop {
             notify: self,
             entry: None,
         };
+        let mut between = Some(between);
         poll_fn(|cx| {
-            self.wait_list_pinned()
+            let poll = self
+                .wait_list_pinned()
                 .with_pin(|_, mut list: Pin<&mut WaitList>| {
                     let task = unsafe { &*(cx.waker().data() as *const RawTask) };
                     if dequeue.entry.is_none() {
@@ -209,7 +226,13 @@ impl<L: NestingLock> Notify<L> {
                     } else {
                         core::task::Poll::Pending
                     }
-                })
+                });
+            // The first poll queues the task, so `between` runs armed
+            // and with `L` released.
+            if let Some(between) = between.take() {
+                between();
+            }
+            poll
         })
         .await
     }

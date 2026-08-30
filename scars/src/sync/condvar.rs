@@ -145,11 +145,13 @@ impl<L: NestingLock> LockedCondvar<L> {
     {
         let raw = guard_raw(&mut guard);
 
-        unsafe {
-            raw.unlock();
-        }
-
-        self.notifier.async_wait().await;
+        // Release the mutex only once queued on the notify; see
+        // `wait_lock`. A cancellation at the await drops `guard` with
+        // the mutex already released, which the `Unlock` contract
+        // permits.
+        self.notifier
+            .async_wait_with(|| unsafe { raw.unlock() })
+            .await;
 
         raw.relock();
 
