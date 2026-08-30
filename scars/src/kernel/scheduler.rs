@@ -681,6 +681,27 @@ impl Scheduler {
         });
     }
 
+    /// Unlink the current thread from the wait list it armed on and
+    /// clear the arm. For an arm that is abandoned instead of committed
+    /// to a block; the wake paths disarm themselves.
+    pub(crate) fn disarm_current_wait() {
+        PreemptLock::with(|pkey| {
+            let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
+                return;
+            };
+            let Some(handle) = thread.wait_queue.get(pkey) else {
+                return;
+            };
+            let entry = thread.get_wait_entry();
+            // SAFETY: `handle` was written by the arm that this call
+            // undoes, so it still refers to a live wait list.
+            if unsafe { handle.try_remove(pkey, entry) }.is_err() {
+                panic!("Cannot disarm an abandoned wait");
+            }
+            thread.disarm_wait(pkey);
+        });
+    }
+
     pub(crate) fn take_last_wait_timed_out() -> Result<(), TimedOut> {
         PreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => {

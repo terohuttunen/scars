@@ -211,6 +211,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "notify_arm_abandon"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "semaphore_timeout"
 harness = false
 required-features = ["multithreading"]

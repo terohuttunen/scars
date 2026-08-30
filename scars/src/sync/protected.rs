@@ -186,10 +186,11 @@ impl<T, L: NestingLock> Protected<T, L> {
         loop {
             match self.with(|key, t| f(key, t)) {
                 BarrierResult::Done(r) => return r,
-                BarrierResult::Wait(_marker) => {
+                BarrierResult::Wait(marker) => {
                     // L is released here. Pend the block *outside* the
                     // closure so the lock's ceiling threshold (if any)
                     // drops before `block_current` runs.
+                    marker.commit();
                     Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
                 }
             }
@@ -211,9 +212,10 @@ impl<T, L: NestingLock> Protected<T, L> {
         loop {
             match self.with(|key, t| f(key, t)) {
                 BarrierResult::Done(r) => return Ok(r),
-                BarrierResult::Wait(_marker) => {
+                BarrierResult::Wait(marker) => {
                     // L released; write the deadline + pend the kind
                     // outside the closure.
+                    marker.commit();
                     Scheduler::set_current_pending_block_deadline(Some(deadline));
                     Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
                 }
@@ -227,9 +229,16 @@ impl<T, L: NestingLock> Protected<T, L> {
 /// `Protected::with_barrier{,_until}` closure. Only constructible
 /// inside this crate, so user code cannot fabricate
 /// [`BarrierResult::Wait`] without going through a primitive like
-/// [`Notify::wait`](crate::sync::Notify::wait) that pairs construction
+/// [`Notify::arm`](crate::sync::Notify::arm) that pairs construction
 /// with enqueueing the thread.
+///
+/// The marker owns the arm until the barrier loop takes it over with
+/// `commit`. Dropping it any other way undoes the arm,
+/// so an [`arm`](crate::sync::Notify::arm) whose marker never reaches a
+/// barrier cannot leave the thread queued on a wait list it will never
+/// block on.
 #[cfg(feature = "multithreading")]
+#[must_use = "dropping the marker undoes the arm; return it as BarrierResult::Wait"]
 pub struct WaitMarker {
     _seal: (),
 }
@@ -239,6 +248,21 @@ impl WaitMarker {
     #[inline]
     pub(crate) fn new() -> Self {
         WaitMarker { _seal: () }
+    }
+
+    /// Hand the arm to the barrier loop, which commits the block. Skips
+    /// the disarm that `Drop` would otherwise perform.
+    #[inline]
+    pub(crate) fn commit(self) {
+        core::mem::forget(self);
+    }
+}
+
+#[cfg(feature = "multithreading")]
+impl Drop for WaitMarker {
+    fn drop(&mut self) {
+        // Not committed: the caller armed a wait and abandoned it.
+        Scheduler::disarm_current_wait();
     }
 }
 
