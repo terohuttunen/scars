@@ -58,7 +58,10 @@ impl InterruptLock {
 
     pub fn lock(&self) -> InterruptLockGuard<'_> {
         hal::check_core(self.core);
-        let this = unsafe { Pin::new_unchecked(self) };
+        // `InterruptLock` is `Unpin`: it holds no address-sensitive
+        // state, so the pinned receiver its internals take needs no
+        // immovability proof.
+        let this = Pin::new(self);
         unsafe { this.acquire_scoped_lock() };
         InterruptLockGuard {
             lock: this,

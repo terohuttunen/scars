@@ -587,6 +587,10 @@ impl<const CEILING: Priority> LockOps for CeilingLock<CEILING> {
     type Guard<'guard> = CeilingLockGuard<'guard, CEILING>;
 
     fn lock(&self) -> Self::Guard<'_> {
+        // SAFETY: the lock is linked into the owner's ceiling-lock list
+        // only while held, and the returned guard carries this borrow
+        // for exactly that long, so it cannot move while the list
+        // points at it.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }
@@ -765,6 +769,7 @@ impl<const CEILING: Priority, const CORE: CoreId> LockOps for CoreCeilingLock<CE
     type Guard<'guard> = CoreCeilingLockGuard<'guard, CEILING, CORE>;
 
     fn lock(&self) -> Self::Guard<'_> {
+        // SAFETY: as in `LockOps for CeilingLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }

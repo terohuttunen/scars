@@ -188,11 +188,19 @@ impl LockOps for InheritanceLock {
     type Guard<'lock> = InheritanceLockGuard<'lock>;
 
     fn lock(&self) -> Self::Guard<'_> {
+        // SAFETY: the returned guard carries this borrow for as long
+        // as the lock is held. A contended acquire also queues the
+        // caller on the lock's wait list, but only from within this
+        // call, and only when another thread already owns the lock —
+        // which a non-`'static` lock cannot arrange, because thread
+        // closures are `'static` and so cannot reach it.
+        // SAFETY: as in `LockOps for InheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }
 
     fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
+        // SAFETY: as in `LockOps for InheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.try_lock()
     }
@@ -289,11 +297,13 @@ impl<const CORE: CoreId> LockOps for CoreInheritanceLock<CORE> {
     type Guard<'lock> = CoreInheritanceLockGuard<'lock, CORE>;
 
     fn lock(&self) -> Self::Guard<'_> {
+        // SAFETY: as in `LockOps for InheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }
 
     fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
+        // SAFETY: as in `LockOps for InheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.try_lock()
     }
