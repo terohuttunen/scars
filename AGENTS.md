@@ -174,13 +174,22 @@ mod tests {
 - No `format!()` macro - avoid string formatting in tests
 
 **Running Unit Tests**:
-```bash
-# Run all unit tests in a package
-cargo test --package=scars --lib --features=khal-sim --target=x86_64-unknown-linux-gnu
 
-# Run specific test module
-cargo test --package=scars --lib module_name::tests --features=khal-sim --target=x86_64-unknown-linux-gnu
+Unit tests run on the `test` board, whose khal is a synchronous mock with
+no defmt (see `khal/scars-khal-test/README.md`). Its manifest sets
+`lib_only`, so the command runs the crate's unit tests and not the
+thread-driven integration tests.
+
+```bash
+cargo xtask test --board test
 ```
+
+The custom `#[test_case]` runner takes no name filter: a filter argument
+selects an integration test binary (`--test NAME`) and is dropped for a
+`lib_only` board, so the unit tests always run as a whole.
+
+Going through the `sim` board instead links defmt, which a bare
+`cargo test --lib` cannot satisfy (`undefined symbol: _defmt_timestamp`).
 
 **Example Unit Test**:
 ```rust
