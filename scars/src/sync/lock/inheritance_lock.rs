@@ -10,6 +10,7 @@ use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::thread::{InheritanceLockListTag, RawThread};
 use core::marker::PhantomData;
 use core::pin::Pin;
+use pin_project::pin_project;
 
 /// Lock primitive with single-hop priority inheritance (Basic Priority
 /// Inheritance Protocol).
@@ -23,11 +24,13 @@ use core::pin::Pin;
 /// [`CeilingLock`](super::CeilingLock), which prevents deadlock by design
 /// through static ceiling assignment, `InheritanceLock` permits arbitrary
 /// acquisition order and therefore arbitrary deadlock.
+#[pin_project]
 pub struct InheritanceLock {
     // The current owner of the lock
     owner: AtomicOwner,
 
     // Threads waiting for the lock
+    #[pin]
     wait_list: Notify<PreemptLock>,
 
     pub core: CoreId,
@@ -76,7 +79,7 @@ impl InheritanceLock {
                         // thread blocked on a free lock).
                         let current_priority = current_thread.priority(pkey);
                         owner.inherit_priority(pkey, current_priority);
-                        self.wait_list.arm_current();
+                        self.project_ref().wait_list.arm_current();
                         false
                     }
                 }
@@ -128,7 +131,7 @@ impl InheritanceLock {
 
             unsafe { current_thread.inheritance_lock_released(pkey, self) };
             self.owner.release_ownership(current_thread);
-            self.wait_list.notify_one();
+            self.project_ref().wait_list.notify_one_pinned();
             // The release may have dropped this thread's effective
             // priority (inherited boost reset). Yield to any ready
             // thread that now outranks it; the woken waiter's resume

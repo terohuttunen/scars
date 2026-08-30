@@ -46,12 +46,25 @@ use crate::sync::{NestingLock, PreemptLock, Protected, TimedOut};
 use crate::task::raw_task::RawTask;
 use crate::time::Instant;
 use core::future::poll_fn;
+use core::marker::PhantomPinned;
 use core::pin::Pin;
+use pin_project::{pin_project, pinned_drop};
 
 /// Wait queue with notify-one / notify-all wake semantics. See the
 /// [module docs](self) for the integration patterns.
+#[pin_project(PinnedDrop)]
 pub struct Notify<L: NestingLock> {
+    #[pin]
     wait_list: Protected<WaitList, L>,
+
+    /// Queued entries are intrusive: the waiter's `wait_queue` handle
+    /// points at `wait_list`, and the entry's own back pointer points
+    /// into it. The arming call returns while the waiter is still
+    /// queued whenever a held lock defers the block, so no borrow spans
+    /// the queued period and the `Notify` must not move for as long as
+    /// it lives.
+    #[pin]
+    _pin: PhantomPinned,
 }
 
 impl<L: NestingLock> Notify<L> {
@@ -59,34 +72,31 @@ impl<L: NestingLock> Notify<L> {
     pub const fn new() -> Notify<L> {
         Notify {
             wait_list: Protected::new(WaitList::new()),
+            _pin: PhantomPinned,
         }
-    }
-
-    /// Pin-project `&self.wait_list`. Sound because `Notify` lives in
-    /// a static (immovable) by construction.
-    #[inline]
-    fn wait_list_pinned(&self) -> Pin<&Protected<WaitList, L>> {
-        // SAFETY: see fn comment.
-        unsafe { Pin::new_unchecked(&self.wait_list) }
     }
 
     /// Push the thread's wait entry into the wait list and write its
     /// `wait_queue` handle. Caller commits the suspend.
-    fn arm_current_thread(&self, key: L::Key<'_>, thread: Pin<&'static crate::thread::RawThread>) {
-        self.wait_list_pinned()
-            .with_pin_key(key, |_, list: Pin<&mut WaitList>| {
-                PreemptLock::with(|pkey| {
-                    let entry = thread.get_wait_entry();
-                    list.push_priority(thread.waiting_priority(pkey), entry);
-                    let handle = unsafe {
-                        WaitQueueHandle::from_raw(
-                            &self.wait_list as *const Protected<WaitList, L> as *const (),
-                            Self::VTABLE as *const _,
-                        )
-                    };
-                    thread.arm_wait(pkey, handle);
-                });
+    fn arm_current_thread(
+        self: Pin<&Self>,
+        key: L::Key<'_>,
+        thread: Pin<&'static crate::thread::RawThread>,
+    ) {
+        let wait_list = self.project_ref().wait_list;
+        wait_list.with_pin_key(key, |_, list: Pin<&mut WaitList>| {
+            PreemptLock::with(|pkey| {
+                let entry = thread.get_wait_entry();
+                list.push_priority(thread.waiting_priority(pkey), entry);
+                let handle = unsafe {
+                    WaitQueueHandle::from_raw(
+                        &self.get_ref().wait_list as *const Protected<WaitList, L> as *const (),
+                        Self::VTABLE as *const _,
+                    )
+                };
+                thread.arm_wait(pkey, handle);
             });
+        });
     }
 
     /// Enqueue the current thread on this notify. The returned
@@ -107,7 +117,7 @@ impl<L: NestingLock> Notify<L> {
                 runtime_error!(RuntimeError::InterruptHandlerViolation);
             }
         };
-        self.arm_current_thread(key, thread);
+        Pin::static_ref(self).arm_current_thread(key, thread);
         WaitMarker::new()
     }
 
@@ -119,7 +129,7 @@ impl<L: NestingLock> Notify<L> {
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
-    pub(crate) fn arm_current(&self) {
+    pub(crate) fn arm_current(self: Pin<&Self>) {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t,
             ExecutionContext::Interrupt(_) => {
@@ -144,8 +154,8 @@ impl<L: NestingLock> Notify<L> {
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
-    pub fn wait_with(&self, between: impl FnOnce()) {
-        self.arm_current();
+    pub fn wait_with(&'static self, between: impl FnOnce()) {
+        Pin::static_ref(self).arm_current();
         between();
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
     }
@@ -154,11 +164,11 @@ impl<L: NestingLock> Notify<L> {
     /// Returns `Ok(())` on notifier wake or `Err(TimedOut)` if the
     /// deadline elapses first.
     pub fn wait_until_with(
-        &self,
+        &'static self,
         deadline: Instant,
         between: impl FnOnce(),
     ) -> Result<(), TimedOut> {
-        self.arm_current();
+        Pin::static_ref(self).arm_current();
         between();
         Scheduler::set_current_pending_block_deadline(Some(deadline));
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
@@ -173,14 +183,14 @@ impl<L: NestingLock> Notify<L> {
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
-    pub fn wait(&self) {
+    pub fn wait(&'static self) {
         self.wait_with(|| {});
     }
 
     /// Like [`wait`](Self::wait), but bounded by `deadline`. Returns
     /// `Ok(())` on notifier wake or `Err(TimedOut)` if the deadline
     /// elapses first.
-    pub fn wait_until(&self, deadline: Instant) -> Result<(), TimedOut> {
+    pub fn wait_until(&'static self, deadline: Instant) -> Result<(), TimedOut> {
         self.wait_until_with(deadline, || {})
     }
 
@@ -210,23 +220,22 @@ impl<L: NestingLock> Notify<L> {
         };
         let mut between = Some(between);
         poll_fn(|cx| {
-            let poll = self
-                .wait_list_pinned()
-                .with_pin(|_, mut list: Pin<&mut WaitList>| {
-                    let task = unsafe { &*(cx.waker().data() as *const RawTask) };
-                    if dequeue.entry.is_none() {
-                        // SAFETY: `task.waiter` is pinned in the task,
-                        // which itself is pinned for its lifetime.
-                        let entry = unsafe { Pin::new_unchecked(&task.waiter) };
-                        list.as_mut().push_priority(task.wait_priority(), entry);
-                        dequeue.entry = Some(&task.waiter as *const WaitQueueEntry);
-                        core::task::Poll::Pending
-                    } else if !task.waiter.wait_queue_link.in_list() {
-                        core::task::Poll::Ready(())
-                    } else {
-                        core::task::Poll::Pending
-                    }
-                });
+            let wait_list = Pin::static_ref(&self.wait_list);
+            let poll = wait_list.with_pin(|_, mut list: Pin<&mut WaitList>| {
+                let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+                if dequeue.entry.is_none() {
+                    // SAFETY: `task.waiter` is pinned in the task,
+                    // which itself is pinned for its lifetime.
+                    let entry = unsafe { Pin::new_unchecked(&task.waiter) };
+                    list.as_mut().push_priority(task.wait_priority(), entry);
+                    dequeue.entry = Some(&task.waiter as *const WaitQueueEntry);
+                    core::task::Poll::Pending
+                } else if !task.waiter.wait_queue_link.in_list() {
+                    core::task::Poll::Ready(())
+                } else {
+                    core::task::Poll::Pending
+                }
+            });
             // The first poll queues the task, so `between` runs armed
             // and with `L` released.
             if let Some(between) = between.take() {
@@ -239,8 +248,16 @@ impl<L: NestingLock> Notify<L> {
 
     /// Wake the highest-priority waiter, if any. No-op if no waiter
     /// is enqueued.
-    pub fn notify_one(&self) {
-        self.wait_list_pinned().with_pin(|_, mut list| {
+    pub fn notify_one(&'static self) {
+        Pin::static_ref(self).notify_one_pinned()
+    }
+
+    /// [`notify_one`](Self::notify_one) for a pinned, non-`'static`
+    /// notify: the composite primitives reach their wait list by pin
+    /// projection rather than through a `'static` reference.
+    pub(crate) fn notify_one_pinned(self: Pin<&Self>) {
+        let wait_list = self.project_ref().wait_list;
+        wait_list.with_pin(|_, mut list| {
             if let Some(entry) = list.as_mut().pop_front() {
                 entry.notify();
             }
@@ -248,8 +265,15 @@ impl<L: NestingLock> Notify<L> {
     }
 
     /// Wake every waiter currently enqueued.
-    pub fn notify_all(&self) {
-        self.wait_list_pinned().with_pin(|_, mut list| {
+    pub fn notify_all(&'static self) {
+        Pin::static_ref(self).notify_all_pinned()
+    }
+
+    /// [`notify_all`](Self::notify_all) for a pinned, non-`'static`
+    /// notify; see [`notify_one_pinned`](Self::notify_one_pinned).
+    pub(crate) fn notify_all_pinned(self: Pin<&Self>) {
+        let wait_list = self.project_ref().wait_list;
+        wait_list.with_pin(|_, mut list| {
             while let Some(entry) = list.as_mut().pop_front() {
                 entry.notify();
             }
@@ -278,8 +302,8 @@ impl<L: NestingLock> Notify<L> {
             return Ok(false);
         }
         // SAFETY: vtable is invoked only while the owning `Notify` is
-        // alive; the queue pointer is therefore valid. Notify is
-        // pinned-by-construction, so the pin lift is sound.
+        // alive; the queue pointer is therefore valid. The pin lift is
+        // sound because arming requires a pinned `Notify`.
         let wait_list = unsafe { Pin::new_unchecked(&*(queue as *const Protected<WaitList, L>)) };
         wait_list
             .kernel_try_with_pin(|_, mut list: Pin<&mut WaitList>| {
@@ -321,6 +345,24 @@ impl<L: NestingLock> Notify<L> {
     }
 }
 
+#[pinned_drop]
+impl<L: NestingLock> PinnedDrop for Notify<L> {
+    fn drop(self: Pin<&mut Self>) {
+        // A queued waiter's `wait_queue` handle points into this wait
+        // list, and its entry's back pointer points at the list head.
+        // Releasing the storage here would leave both dangling, so a
+        // non-empty list at drop is a use error rather than a state the
+        // kernel can recover from.
+        let this = self.project();
+        // SAFETY: `Drop` has exclusive access to the wait list, and the
+        // notify is pinned, so the read needs no lock.
+        let list = unsafe { Pin::new_unchecked(&*this.wait_list.as_ptr()) };
+        if !list.is_empty() {
+            panic!("Notify dropped while a waiter is still queued on it");
+        }
+    }
+}
+
 /// Unlinks a task's wait entry when an [`Notify::async_wait`] future
 /// is dropped before completing. A completed wait was already unlinked
 /// by the notifier, so the fast path takes no lock.
@@ -338,15 +380,14 @@ impl<L: NestingLock> Drop for DequeueOnDrop<L> {
         if !entry.wait_queue_link.in_list() {
             return;
         }
-        self.notify
-            .wait_list_pinned()
-            .with_pin(|_, mut list: Pin<&mut WaitList>| {
-                // Re-check under `L`: a notifier may have popped the
-                // entry since the fast-path read.
-                if entry.wait_queue_link.in_list() {
-                    list.as_mut().remove(entry);
-                }
-            });
+        let wait_list = Pin::static_ref(&self.notify.wait_list);
+        wait_list.with_pin(|_, mut list: Pin<&mut WaitList>| {
+            // Re-check under `L`: a notifier may have popped the
+            // entry since the fast-path read.
+            if entry.wait_queue_link.in_list() {
+                list.as_mut().remove(entry);
+            }
+        });
     }
 }
 

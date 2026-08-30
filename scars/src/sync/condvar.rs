@@ -27,7 +27,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     }
 
     #[inline(never)]
-    fn wait_lock<G: LockOps>(&self, guard: &mut G::Guard<'_>)
+    fn wait_lock<G: LockOps>(&'static self, guard: &mut G::Guard<'_>)
     where
         for<'a> G::Guard<'a>: Unlock,
     {
@@ -39,7 +39,10 @@ impl<L: NestingLock> LockedCondvar<L> {
     }
 
     #[inline(always)]
-    pub fn wait<'a, T, G: LockOps>(&self, mut guard: MutexGuard<'a, T, G>) -> MutexGuard<'a, T, G>
+    pub fn wait<'a, T, G: LockOps>(
+        &'static self,
+        mut guard: MutexGuard<'a, T, G>,
+    ) -> MutexGuard<'a, T, G>
     where
         for<'b> G::Guard<'b>: Unlock,
     {
@@ -55,7 +58,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     }
 
     pub fn wait_while<'a, T, G: LockOps, F>(
-        &self,
+        &'static self,
         mut guard: MutexGuard<'a, T, G>,
         mut condition: F,
     ) -> MutexGuard<'a, T, G>
@@ -76,7 +79,7 @@ impl<L: NestingLock> LockedCondvar<L> {
 
     #[inline(never)]
     fn wait_lock_until<G: LockOps>(
-        &self,
+        &'static self,
         guard: &mut G::Guard<'_>,
         deadline: Instant,
     ) -> Result<(), TimedOut>
@@ -97,7 +100,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     /// deadline expiry.
     #[inline(always)]
     pub fn wait_until<'a, T, G: LockOps>(
-        &self,
+        &'static self,
         mut guard: MutexGuard<'a, T, G>,
         deadline: Instant,
     ) -> Result<MutexGuard<'a, T, G>, TimedOut>
@@ -117,7 +120,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     /// `deadline` elapses. On timeout, drops the guard (releasing the
     /// mutex) and returns `Err(TimedOut)`.
     pub fn wait_while_until<'a, T, G: LockOps, F>(
-        &self,
+        &'static self,
         mut guard: MutexGuard<'a, T, G>,
         mut condition: F,
         deadline: Instant,
@@ -173,11 +176,11 @@ impl<L: NestingLock> LockedCondvar<L> {
         guard
     }
 
-    pub fn notify_one(&self) {
+    pub fn notify_one(&'static self) {
         self.notifier.notify_one()
     }
 
-    pub fn notify_all(&self) {
+    pub fn notify_all(&'static self) {
         self.notifier.notify_all()
     }
 }
