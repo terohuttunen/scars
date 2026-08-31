@@ -17,6 +17,11 @@ harness = false
 required-features = ["raii-locks"]
 
 [[test]]
+name = "block_under_preempt_lock"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "event_executor_no_threads"
 harness = false
 

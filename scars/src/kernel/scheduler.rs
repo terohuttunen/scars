@@ -486,6 +486,16 @@ impl Scheduler {
     pub(crate) fn cond_reschedule(_pkey: PreemptLockKey<'_>) {}
 
     pub(crate) fn set_pending_reschedule(kind: usize) {
+        // The service call cannot run while the preempt lock is held, so
+        // a drain-driven block never commits: the caller returns still
+        // armed. A looping caller then re-arms an entry that is already
+        // linked, and the rest return without having waited. Reject it
+        // here, as the delay and event-wait paths do.
+        #[cfg(feature = "multithreading")]
+        if (kind & RESCHEDULE_KIND_BLOCK_CURRENT) != 0 && !is_preempt_allowed() {
+            crate::runtime_error!(RuntimeError::BlockingForbidden);
+        }
+
         let scheduler = Scheduler::instance();
         scheduler
             .pending_reschedule_kind
