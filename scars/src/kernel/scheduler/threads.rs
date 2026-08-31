@@ -39,6 +39,27 @@ impl RawScheduler {
     }
 
     // Queue operations.
+    /// Insert `thread` into the ready queue at its priority. A thread
+    /// holding a lock goes to the front of its priority band so it can
+    /// finish its critical section; one holding none goes to the back,
+    /// so equal priorities take turns.
+    fn insert_by_priority(
+        self: Pin<&mut Self>,
+        pkey: PreemptLockKey<'_>,
+        thread: Pin<&'static RawThread>,
+    ) {
+        let thread_priority = thread.priority(pkey);
+        if thread.ceiling_lock_priority(pkey).is_none() {
+            self.ready_queue_mut().insert_after(thread, |queue_thread| {
+                queue_thread.priority.get(pkey) >= thread_priority
+            });
+        } else {
+            self.ready_queue_mut().insert_after(thread, |queue_thread| {
+                queue_thread.priority.get(pkey) > thread_priority
+            });
+        }
+    }
+
     fn insert_to_ready_queue(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -50,18 +71,7 @@ impl RawScheduler {
             return;
         }
         tracing::thread_ready_begin(thread.as_thread_ref());
-        let thread_priority = thread.priority(pkey);
-        if thread.ceiling_lock_priority(pkey).is_none() {
-            // If thread is not holding any locks, then thread goes to the back of its priority queue
-            self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) >= thread_priority
-            });
-        } else {
-            // If thread is holding any locks, then it goes to the front of its priority queue
-            self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) > thread_priority
-            });
-        }
+        self.insert_by_priority(pkey, thread);
     }
 
     // Reinsert when priority changes
@@ -73,18 +83,7 @@ impl RawScheduler {
     ) {
         // Reinsert to ready queue
         self.as_mut().ready_queue_mut().remove(thread);
-        let thread_priority = thread.priority(pkey);
-        if thread.ceiling_lock_priority(pkey).is_none() {
-            // If thread is not holding any locks, then thread goes to the back of its priority queue
-            self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) >= thread_priority
-            });
-        } else {
-            // If thread is holding any locks, then it goes to the front of its priority queue
-            self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) > thread_priority
-            });
-        }
+        self.insert_by_priority(pkey, thread);
     }
 
     fn blocked_list_order(
@@ -97,12 +96,10 @@ impl RawScheduler {
 
         if queue_thread_priority.is_some() && thread_priority.is_some() {
             queue_thread_priority >= thread_priority
-        } else if queue_thread_priority.is_some() {
-            true
-        } else if thread_priority.is_some() {
-            false
         } else {
-            false
+            // A queued thread holding a lock sorts ahead of one holding
+            // none; two lock-free threads keep their arrival order.
+            queue_thread_priority.is_some()
         }
     }
 
@@ -317,6 +314,25 @@ impl RawScheduler {
         old
     }
 
+    /// Highest-priority ready thread that outranks every ceiling held by
+    /// the current or blocked threads, or the idle thread if none does.
+    /// A thread at or below a held ceiling must not run: it could take
+    /// the same lock and violate the immediate-ceiling protocol.
+    fn pop_next_eligible(
+        mut self: Pin<&mut Self>,
+        pkey: PreemptLockKey<'_>,
+    ) -> Pin<&'static RawThread> {
+        let locks_ceiling = self
+            .as_ref()
+            .locks_priority_ceiling(pkey)
+            .unwrap_or_default(Priority::MIN);
+
+        self.as_mut()
+            .ready_queue_mut()
+            .pop_front_if(|ready| ready.priority.get(pkey) > locks_ceiling)
+            .unwrap_or(self.idle_thread)
+    }
+
     fn locks_priority_ceiling(self: Pin<&Self>, pkey: PreemptLockKey<'_>) -> PriorityOpt {
         if let Some(blocked_thread) = self.blocked_list().head() {
             let blocked_prio = blocked_thread.ceiling_lock_priority(pkey);
@@ -403,21 +419,7 @@ impl RawScheduler {
             panic!("Idle thread cannot block");
         }
 
-        // Highest priority of any locks held by the current or blocked threads.
-        // Any ready thread above lock ceiling can run next.
-        let locks_ceiling = self
-            .as_ref()
-            .locks_priority_ceiling(pkey)
-            .unwrap_or_default(Priority::MIN);
-
-        // Highest priority ready thread that is above the lock ceiling
-        // will be the next to run. Or if there is no ready thread above
-        // the lock ceiling, then the idle thread will be the next to run.
-        let next = self
-            .as_mut()
-            .ready_queue_mut()
-            .pop_front_if(|ready| ready.priority.get(pkey) > locks_ceiling)
-            .unwrap_or(self.idle_thread);
+        let next = self.as_mut().pop_next_eligible(pkey);
 
         let previous = self.as_mut().switch_thread(pkey, next);
         self.as_mut()
@@ -452,16 +454,7 @@ impl RawScheduler {
 
         let deadline = self.current_thread.take_pending_block_deadline(pkey);
 
-        let locks_ceiling = self
-            .as_ref()
-            .locks_priority_ceiling(pkey)
-            .unwrap_or_default(Priority::MIN);
-
-        let next = self
-            .as_mut()
-            .ready_queue_mut()
-            .pop_front_if(|ready| ready.priority.get(pkey) > locks_ceiling)
-            .unwrap_or(self.idle_thread);
+        let next = self.as_mut().pop_next_eligible(pkey);
 
         let blocked_thread = self.as_mut().switch_thread(pkey, next);
 
@@ -509,17 +502,7 @@ impl RawScheduler {
         // thread into pending resume queue, and the thread will be unblocked
         // when the preemption lock is released.
 
-        // Highest priority of any locks held by the current or blocked threads.
-        let locks_ceiling = self
-            .as_ref()
-            .locks_priority_ceiling(pkey)
-            .unwrap_or_default(Priority::MIN);
-
-        let next = self
-            .as_mut()
-            .ready_queue_mut()
-            .pop_front_if(|ready| ready.priority.get(pkey) > locks_ceiling)
-            .unwrap_or(self.idle_thread);
+        let next = self.as_mut().pop_next_eligible(pkey);
 
         let blocked_thread = self.as_mut().switch_thread(pkey, next);
         self.as_mut()
