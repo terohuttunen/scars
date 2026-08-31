@@ -53,7 +53,7 @@ pub use once_lock::OnceLock;
 pub use protected::Protected;
 #[cfg(feature = "multithreading")]
 pub use {
-    channel::{CeilingChannel, Channel},
+    channel::{CeilingChannel, Channel, SendUntilError, TryRecvError, TrySendError},
     notify::Notify,
     protected::{BarrierResult, TimedOut, WaitMarker},
     semaphore::Semaphore,

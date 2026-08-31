@@ -4,8 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::TimedOut;
-use scars::sync::channel::SendUntilError;
+use scars::sync::{SendUntilError, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test;
