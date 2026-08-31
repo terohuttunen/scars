@@ -125,20 +125,3 @@ impl Scheduler {
         hal::pend_service_call();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::events::Events;
-
-    // Test event constants
-    const EVENT_A: Events = 1 << 0;
-    const EVENT_B: Events = 1 << 1;
-    const EVENT_C: Events = 1 << 2;
-
-    // Mock handler function for testing
-    fn test_handler(_context: *const (), events: Events) -> Events {
-        // Simple rule: if EVENT_A is present, generate EVENT_B
-        if events & EVENT_A != 0 { EVENT_B } else { 0 }
-    }
-}
