@@ -271,14 +271,14 @@ impl<const CORE: CoreId> CorePreemptLock<CORE> {
         // by construction (`Self::new()` reflects CORE into the inner).
         // Hence `CoreId::current() == self.inner.core`.
         let inner = unsafe { self.inner.lock_unchecked() };
-        CorePreemptLockGuard { inner }
+        CorePreemptLockGuard { _inner: inner }
     }
 
     pub fn try_lock(&self) -> Result<CorePreemptLockGuard<'_, CORE>, TryLockError> {
         let _core = CoreToken::<CORE>::current();
         // SAFETY: same as `lock`.
         let inner = unsafe { self.inner.try_lock_unchecked() }?;
-        Ok(CorePreemptLockGuard { inner })
+        Ok(CorePreemptLockGuard { _inner: inner })
     }
 
     /// Enter a preempt-locked section, asserting the calling core matches
@@ -369,8 +369,10 @@ pub struct CorePreemptLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }>
     // Holds the bare guard directly; Drop runs through it for the
     // actual `release_nesting_lock_inner` call. The const `CORE`
     // parameter is a type-level witness that the guard came from a
-    // CORE-typed entry point.
-    inner: PreemptLockGuard<'lock>,
+    // CORE-typed entry point. Underscored because the release happens
+    // entirely in the inner guard's `Drop`: the field is never read,
+    // but removing it would leave the lock held.
+    _inner: PreemptLockGuard<'lock>,
 }
 
 // Non-generic free functions holding the actual preempt-lock logic.
