@@ -246,20 +246,6 @@ impl<'lock, const CORE: CoreId> CorePreemptLockKey<'lock, CORE> {
         // parameterisation.
         unsafe { &*(self as *const Self as *const CoreToken<'lock, CORE>) }
     }
-
-    /// Type-erase the static `CORE` into a runtime field. The returned
-    /// [`PreemptLockKey`] honestly carries `core = CORE` so
-    /// kernel-internal CORE-erased data structures (e.g.
-    /// `RawScheduler`'s thread queues, `RawTimer`'s cells) can
-    /// `debug_assert_eq!(owner.core, pkey.core)` at access without the
-    /// type system claiming a different CORE.
-    #[inline(always)]
-    pub(crate) fn erase(self) -> PreemptLockKey<'lock> {
-        PreemptLockKey {
-            core: CORE,
-            _private: PhantomData,
-        }
-    }
 }
 
 /// CORE-typed wrapper over [`PreemptLock`]. `CorePreemptLock::<CORE>::new()`

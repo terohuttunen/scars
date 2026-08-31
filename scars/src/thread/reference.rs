@@ -93,6 +93,7 @@ impl ThreadRef {
         thread.reset_monitor_wcet();
     }
 
+    #[allow(dead_code)]
     pub(crate) unsafe fn as_ref(&self) -> &'static RawThread {
         unsafe { self.0.as_ref() }
     }

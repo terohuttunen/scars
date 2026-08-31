@@ -214,12 +214,6 @@ impl<const CORE: CoreId> CoreInterruptLock<CORE> {
         }
     }
 
-    /// Pin projection to the inner [`InterruptLock`].
-    #[inline(always)]
-    fn inner(self: Pin<&Self>) -> Pin<&InterruptLock> {
-        unsafe { self.map_unchecked(|s| &s.inner) }
-    }
-
     pub fn lock(&self) -> CoreInterruptLockGuard<'_, CORE> {
         let _core = CoreToken::<CORE>::current();
         self.lock_internal()
