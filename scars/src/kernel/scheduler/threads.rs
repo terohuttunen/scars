@@ -468,11 +468,16 @@ impl RawScheduler {
         wait_events: *mut crate::WaitEvents,
         deadline: Option<u64>,
     ) {
-        if self.current_thread.thread_id == self.idle_thread.thread_id {
+        let wait_events = unsafe { &*wait_events };
+
+        // The idle thread may only issue a wait that is configured never to
+        // suspend. Whether a blocking wait finds its events already pending
+        // is a property of timing, so admitting that case would leave the
+        // rule firing on some runs and not others.
+        if !wait_events.no_wait() && self.current_thread.thread_id == self.idle_thread.thread_id {
             panic!("Idle thread cannot block");
         }
 
-        let wait_events = unsafe { &*wait_events };
         let waiting_thread = self.current_thread;
 
         // Publish the wait before reading pending events: a sender that

@@ -1078,6 +1078,29 @@ mod tests {
         assert_eq!(context.take_returned_events(), 0);
     }
 
+    /// Unit tests run in idle context. A wait configured `no_wait` never
+    /// suspends, so it must not trip the scheduler's idle-thread guard —
+    /// with or without its events pending. A blocking wait stays
+    /// forbidden there even when its events happen to be available,
+    /// which no test can cover: the guard aborts the test binary.
+    #[test_case]
+    fn test_no_wait_from_idle_does_not_block() {
+        // Bits outside the range the other tests inspect, so a failure
+        // here cannot leave state that perturbs them.
+        const PRESENT: Events = 1 << 16;
+        const ABSENT: Events = 1 << 17;
+
+        // Nothing pending: returns empty-handed instead of suspending.
+        let mut context = WaitEvents::builder().events(ABSENT).no_wait().build();
+        assert_eq!(context.wait(), 0);
+
+        // Pending: returns the events and takes them out of the set.
+        unsafe { crate::thread::ThreadRef::current() }.send_events(PRESENT);
+        let mut context = WaitEvents::builder().events(PRESENT).no_wait().build();
+        assert_eq!(context.wait(), PRESENT);
+        assert_eq!(context.peek(), 0);
+    }
+
     #[test_case]
     fn test_should_block() {
         // wait_all blocks until every waited event is pending
