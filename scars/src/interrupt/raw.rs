@@ -65,7 +65,6 @@ pub(crate) struct RawInterruptHandler {
     pub(crate) current_event_handler: Cell<*const RawEventHandler>,
 }
 
-#[allow(dead_code)]
 impl RawInterruptHandler {
     pub const fn new(prio: Priority, core: CoreId) -> RawInterruptHandler {
         RawInterruptHandler {
@@ -98,20 +97,10 @@ impl RawInterruptHandler {
         self.base_priority
     }
 
-    pub fn effective_priority(&self) -> Priority {
-        self.priority.load(Ordering::Acquire)
-    }
-
-    pub fn set_effective_priority(&self, prio: Priority) {
-        self.priority.store(prio, Ordering::Release);
-    }
-
+    /// Closure storage for this handler, written once by
+    /// [`attach`](Self::attach) and fixed thereafter.
     pub fn closure_ptr(&self) -> *const () {
         self.closure_ptr
-    }
-
-    pub fn set_closure_ptr(&mut self, ptr: *const ()) {
-        self.closure_ptr = ptr;
     }
 
     /// `LocalStorage` to use for storage dispatch in this interrupt context.
@@ -132,6 +121,7 @@ impl RawInterruptHandler {
     }
 
     // Priority and lock management methods
+    #[allow(dead_code)] // read only through `update_priority`
     pub fn nesting_lock_priority(&self) -> PriorityOpt {
         self.nesting_lock_priority.load(Ordering::Acquire)
     }
@@ -141,11 +131,13 @@ impl RawInterruptHandler {
     }
 
     #[cfg(feature = "raii-locks")]
+    #[allow(dead_code)] // read only through `update_priority`
     pub fn lock_priority(&self) -> PriorityOpt {
         self.lock_priority.load(Ordering::Acquire)
     }
 
     #[cfg(feature = "raii-locks")]
+    #[allow(dead_code)] // written only through `ceiling_lock_{acquired,released}`
     pub fn set_lock_priority(&self, prio: PriorityOpt) {
         self.lock_priority.store(prio, Ordering::Release);
     }
@@ -183,6 +175,7 @@ impl RawInterruptHandler {
     }
 
     /// Get a pointer to this interrupt handler
+    #[allow(dead_code)] // only the ceiling lock takes this, so unused without `raii-locks`
     pub fn as_ptr(&self) -> *const RawInterruptHandler {
         self as *const RawInterruptHandler
     }
