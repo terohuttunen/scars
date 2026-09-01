@@ -15,7 +15,7 @@ use crate::sync::atomic::AtomicU32;
 #[cfg(feature = "multithreading")]
 use {
     crate::kernel::scheduler::{ExecutionContext, Scheduler},
-    crate::sync::atomic::{AtomicBool, Ordering},
+    crate::sync::atomic::{AtomicU8, Ordering},
     crate::syscall,
     crate::thread::RawThread,
     crate::time::Instant,
@@ -48,6 +48,46 @@ pub enum TryWaitError {
 pub enum WaitTimeoutError {
     /// Timeout occurred. Contains the events that were received before timeout.
     Timeout(Events),
+}
+
+/// How a wait ended.
+///
+/// Reset to [`WaitOutcome::Completed`] before each wait; the kernel
+/// overwrites it on the paths that end a wait for a reason the caller
+/// has to tell apart from ordinary completion.
+#[cfg(feature = "multithreading")]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub(crate) enum WaitOutcome {
+    /// The wait was satisfied by the events it waited for.
+    Completed = 0,
+    /// The deadline passed before the wait was satisfied.
+    TimedOut = 1,
+}
+
+/// [`WaitOutcome`] in an atomic cell: the kernel writes it from the
+/// timer wake path while the waiter reads it after resuming.
+#[cfg(feature = "multithreading")]
+#[derive(Debug)]
+#[repr(transparent)]
+struct AtomicWaitOutcome(AtomicU8);
+
+#[cfg(feature = "multithreading")]
+impl AtomicWaitOutcome {
+    const fn new(outcome: WaitOutcome) -> Self {
+        Self(AtomicU8::new(outcome as u8))
+    }
+
+    fn load(&self, ordering: Ordering) -> WaitOutcome {
+        match self.0.load(ordering) {
+            0 => WaitOutcome::Completed,
+            _ => WaitOutcome::TimedOut,
+        }
+    }
+
+    fn store(&self, outcome: WaitOutcome, ordering: Ordering) {
+        self.0.store(outcome as u8, ordering)
+    }
 }
 
 /// Event synchronization primitive for thread communication.
@@ -118,7 +158,7 @@ pub struct WaitEvents {
 
     // Results (set by kernel)
     returned_events: AtomicEvents,
-    timed_out: AtomicBool,
+    outcome: AtomicWaitOutcome,
 }
 
 #[cfg(feature = "multithreading")]
@@ -128,7 +168,7 @@ impl WaitEvents {
             waited_events: AtomicEvents::new(0),
             options: EventOptions::empty(), // Default: wait for ALL, blocking, clear unwanted
             returned_events: AtomicEvents::new(0),
-            timed_out: AtomicBool::new(false),
+            outcome: AtomicWaitOutcome::new(WaitOutcome::Completed),
         }
     }
 
@@ -144,7 +184,7 @@ impl WaitEvents {
             waited_events: AtomicEvents::new(events),
             options,
             returned_events: AtomicEvents::new(0),
-            timed_out: AtomicBool::new(false),
+            outcome: AtomicWaitOutcome::new(WaitOutcome::Completed),
         }
     }
 
@@ -161,14 +201,16 @@ impl WaitEvents {
         self.waited_events.load(Ordering::Acquire)
     }
 
-    /// Check if this wait context has timed out
-    pub(crate) fn is_timed_out(&self) -> bool {
-        self.timed_out.load(Ordering::Acquire)
+    /// How the last wait ended.
+    pub(crate) fn outcome(&self) -> WaitOutcome {
+        self.outcome.load(Ordering::SeqCst)
     }
 
-    /// Set the timeout flag (called by kernel when timeout occurs)
-    pub(crate) fn set_timed_out(&self) {
-        self.timed_out.store(true, Ordering::Release);
+    /// Record how a wait ended. Called by the kernel to report an
+    /// outcome other than [`WaitOutcome::Completed`], and by each wait
+    /// entry point to reset before it starts.
+    pub(crate) fn set_outcome(&self, outcome: WaitOutcome) {
+        self.outcome.store(outcome, Ordering::SeqCst);
     }
 
     /// Get current event options
@@ -293,9 +335,8 @@ impl WaitEvents {
     pub fn wait(&mut self) -> Events {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(current_thread) => {
-                // Clear timeout flag before starting new wait operation
-                self.timed_out
-                    .store(false, crate::sync::atomic::Ordering::SeqCst);
+                // Clear the outcome of any previous wait on this context.
+                self.set_outcome(WaitOutcome::Completed);
 
                 syscall::thread_wait_event(self as *mut _);
 
@@ -403,9 +444,8 @@ impl WaitEvents {
     pub fn wait_until(&mut self, deadline: Instant) -> Result<Events, WaitTimeoutError> {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(current_thread) => {
-                // Clear timeout flag before starting new wait operation
-                self.timed_out
-                    .store(false, crate::sync::atomic::Ordering::SeqCst);
+                // Clear the outcome of any previous wait on this context.
+                self.set_outcome(WaitOutcome::Completed);
 
                 syscall::thread_wait_event_until(self as *mut _, deadline);
 
@@ -414,7 +454,7 @@ impl WaitEvents {
                 let (consumed, _available) = self.finalize_wait(current_thread);
 
                 // Check if we timed out
-                if self.is_timed_out() {
+                if self.outcome() == WaitOutcome::TimedOut {
                     Err(WaitTimeoutError::Timeout(consumed))
                 } else {
                     Ok(consumed)
@@ -539,9 +579,8 @@ impl WaitEvents {
     pub fn try_wait(&mut self) -> Result<Events, TryWaitError> {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(current_thread) => {
-                // Clear timeout flag before starting new wait operation
-                self.timed_out
-                    .store(false, crate::sync::atomic::Ordering::SeqCst);
+                // Clear the outcome of any previous wait on this context.
+                self.set_outcome(WaitOutcome::Completed);
 
                 // Make syscall with immediate deadline (try without blocking)
                 syscall::thread_wait_event_until(self as *mut _, crate::time::Instant::now());
@@ -549,7 +588,9 @@ impl WaitEvents {
                 // Check if we got events or would block
                 let (consumed, available) = self.finalize_wait(current_thread);
 
-                if self.is_timed_out() {
+                // The deadline above is already in the past, so the kernel
+                // reports the unsatisfied case as a timeout.
+                if self.outcome() == WaitOutcome::TimedOut {
                     // Would block - return what was available
                     Err(TryWaitError::WouldBlock(available))
                 } else {
@@ -704,7 +745,7 @@ impl<K, R> WaitEventsBuilder<K, R> {
             waited_events: AtomicEvents::new(self.events),
             options: self.options,
             returned_events: AtomicEvents::new(0),
-            timed_out: AtomicBool::new(false),
+            outcome: AtomicWaitOutcome::new(WaitOutcome::Completed),
         }
     }
 }

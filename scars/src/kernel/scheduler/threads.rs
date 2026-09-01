@@ -185,7 +185,7 @@ impl RawScheduler {
             .load(crate::sync::atomic::Ordering::SeqCst);
         if !wait_events_ptr.is_null() {
             let wait_events = unsafe { &*wait_events_ptr };
-            wait_events.set_timed_out();
+            wait_events.set_outcome(crate::events::WaitOutcome::TimedOut);
         }
 
         match thread.state.get(pkey) {
