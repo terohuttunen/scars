@@ -127,7 +127,7 @@ impl EventOptions {
 }
 
 // Typestate markers for EventOptions builder
-mod event_options_state {
+pub(crate) mod event_options_state {
     pub struct Unset;
     pub struct WaitAny;
     pub struct WaitAll;
@@ -159,6 +159,14 @@ pub struct EventOptionsBuilder<
 > {
     options: EventOptions,
     _phantom: core::marker::PhantomData<(WaitMode, ClearMode, BlockMode)>,
+}
+
+impl<WaitMode, ClearMode, BlockMode> EventOptionsBuilder<WaitMode, ClearMode, BlockMode> {
+    /// Finalize the options. Valid from every state: the typestates gate
+    /// which transitions are reachable, not whether the result is usable.
+    pub const fn build(self) -> EventOptions {
+        self.options
+    }
 }
 
 impl EventOptions {
@@ -217,11 +225,6 @@ impl EventOptionsBuilder {
             _phantom: core::marker::PhantomData,
         }
     }
-
-    /// Build with default options (wait_all, blocking, clear unwanted)
-    pub const fn build(self) -> EventOptions {
-        self.options
-    }
 }
 
 // From WaitAny state
@@ -267,10 +270,6 @@ impl EventOptionsBuilder<event_options_state::WaitAny> {
             _phantom: core::marker::PhantomData,
         }
     }
-
-    pub const fn build(self) -> EventOptions {
-        self.options
-    }
 }
 
 // From WaitAll state - more restricted
@@ -291,17 +290,6 @@ impl EventOptionsBuilder<event_options_state::WaitAll> {
 
     // NOTE: no_wait() and return_all() are not available from WaitAll state
     // as they require WAIT_ANY semantics
-
-    pub const fn build(self) -> EventOptions {
-        self.options
-    }
-}
-
-// With KeepUnwanted set - cannot use return_all
-impl<W> EventOptionsBuilder<W, event_options_state::KeepUnwanted> {
-    pub const fn build(self) -> EventOptions {
-        self.options
-    }
 }
 
 impl<W> EventOptionsBuilder<W, event_options_state::KeepUnwanted, event_options_state::Unset> {
@@ -319,13 +307,6 @@ impl<W> EventOptionsBuilder<W, event_options_state::KeepUnwanted, event_options_
     }
 }
 
-// With ReturnAll set - cannot use keep_unwanted
-impl<W> EventOptionsBuilder<W, event_options_state::ReturnAll> {
-    pub const fn build(self) -> EventOptions {
-        self.options
-    }
-}
-
 impl<W> EventOptionsBuilder<W, event_options_state::ReturnAll, event_options_state::Unset> {
     /// Non-blocking check (only available with WaitAny mode)
     pub const fn no_wait(
@@ -338,13 +319,6 @@ impl<W> EventOptionsBuilder<W, event_options_state::ReturnAll, event_options_sta
             options: self.options.union(EventOptions::NO_WAIT),
             _phantom: core::marker::PhantomData,
         }
-    }
-}
-
-// With NoWait set
-impl<W, C> EventOptionsBuilder<W, C, event_options_state::NoWait> {
-    pub const fn build(self) -> EventOptions {
-        self.options
     }
 }
 
