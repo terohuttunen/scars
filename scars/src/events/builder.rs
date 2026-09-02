@@ -12,7 +12,6 @@ use crate::events::Events;
 use crate::kernel::hal::CoreId;
 use crate::local::{LocalStorage, SharedStorage, SharedStorageProvider};
 use crate::priority::Priority;
-use crate::sync::lock::interrupt_lock::CoreInterruptLock;
 use crate::task::{ExecutorHandle, JoinHandle, TaskHandle};
 
 use core::mem::MaybeUninit;
@@ -53,13 +52,14 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
     pub fn attach(self, closure: F) -> EventHandlerHandle<PRIO, CORE> {
         let closure_ref = self.closure.write(closure);
         let closure_ptr = closure_ref as *const F as *mut _;
-        CoreInterruptLock::<CORE>::with(|key| unsafe {
-            self.handler.attach(
-                EventHandler::<PRIO, F, CORE>::closure_wrapper,
-                closure_ptr,
-                key,
-            )
-        });
+        // No lock: the builder owns the only reference to the handler
+        // until it returns a handle, so nothing can observe these writes
+        // part-way. A core-typed lock would also be unusable here, since
+        // a handler bound to another core is built on this one.
+        unsafe {
+            self.handler
+                .attach(EventHandler::<PRIO, F, CORE>::closure_wrapper, closure_ptr)
+        };
 
         // SAFETY: self.handler is a valid &'static mut from StaticCell
         EventHandlerHandle {

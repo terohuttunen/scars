@@ -111,13 +111,11 @@ impl RawEventHandler {
         prev & events
     }
 
-    /// Attach event handler
-    pub unsafe fn attach<const CORE: CoreId>(
-        &mut self,
-        handler_fn: fn(*mut ()),
-        arg_ptr: *mut (),
-        _key: crate::sync::lock::interrupt_lock::CoreInterruptLockKey<'_, CORE>,
-    ) {
+    /// Attach event handler.
+    ///
+    /// Takes `&mut self`, which the builder holds exclusively until it
+    /// hands out a sender, so no lock is needed to order these writes.
+    pub unsafe fn attach(&mut self, handler_fn: fn(*mut ()), arg_ptr: *mut ()) {
         self.handler_fn = handler_fn;
         self.arg_ptr = arg_ptr;
     }

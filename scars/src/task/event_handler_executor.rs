@@ -9,7 +9,6 @@ use crate::local::{
     LocalCell, LocalStorage, Publish, PublishCtx, PublishError, SharedStorage,
     SharedStorageProvider,
 };
-use crate::sync::lock::interrupt_lock::CoreInterruptLock;
 use core::pin::Pin;
 use core::ptr::NonNull;
 use static_cell::StaticCell;
@@ -49,13 +48,8 @@ impl RawEventHandlerExecutor {
     }
 
     /// Attach executor handler
-    pub unsafe fn attach<const CORE: CoreId>(
-        &mut self,
-        handler_fn: fn(*mut ()),
-        arg_ptr: *mut (),
-        key: crate::sync::lock::interrupt_lock::CoreInterruptLockKey<'_, CORE>,
-    ) {
-        unsafe { self.event_handler.attach(handler_fn, arg_ptr, key) };
+    pub unsafe fn attach(&mut self, handler_fn: fn(*mut ()), arg_ptr: *mut ()) {
+        unsafe { self.event_handler.attach(handler_fn, arg_ptr) };
     }
 
     /// Send events to tasks waiting on this executor.
@@ -197,10 +191,10 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
     pub fn build(self) -> EventHandlerExecutorHandle<PRIO, CORE> {
         // Attach the internal executor poll handler
         let raw_ptr = self.raw as *const RawEventHandlerExecutor as *mut ();
-        CoreInterruptLock::<CORE>::with(|key| unsafe {
+        unsafe {
             self.raw
-                .attach(RawEventHandlerExecutor::executor_poll_handler, raw_ptr, key)
-        });
+                .attach(RawEventHandlerExecutor::executor_poll_handler, raw_ptr)
+        };
 
         // SAFETY: self.raw is a valid &'static mut from StaticCell::init_with
         EventHandlerExecutorHandle {
