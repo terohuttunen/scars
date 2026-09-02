@@ -646,7 +646,7 @@ impl Scheduler {
     // Delay
     // ISR context
     /// Puts the current thread into scheduler sleep queue to be woken up later at given time.
-    pub(crate) fn delay_thread_until(wakeup_time: u64) {
+    pub(crate) fn delay_thread_until(wakeup_time: Instant) {
         match Self::pin_instance()
             .raw_pin()
             .try_with_pin(|pkey, raw| raw.delay_thread_until(pkey, wakeup_time))
@@ -727,7 +727,7 @@ impl Scheduler {
 
     pub(crate) fn wait_current_thread_event_isr(
         wait_events: *mut crate::WaitEvents,
-        deadline: Option<u64>,
+        deadline: Option<Instant>,
         nonblocking: bool,
     ) {
         match Self::pin_instance().raw_pin().try_with_pin(|pkey, raw| {

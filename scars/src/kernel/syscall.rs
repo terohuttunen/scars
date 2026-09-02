@@ -171,13 +171,17 @@ unsafe fn _kernel_syscall_handler(id: usize, arg0: usize, arg1: usize, arg2: usi
                 #[cfg(feature = "multithreading")]
                 SYSCALL_ID_WAIT_EVENT_UNTIL => {
                     let wait_events = arg0 as *mut crate::WaitEvents;
-                    let time = (u64::from(arg1 as u32) << 32) + u64::from(arg2 as u32);
-                    Scheduler::wait_current_thread_event_isr(wait_events, Some(time), false);
+                    let deadline = Instant::from_ticks(
+                        (u64::from(arg1 as u32) << 32) + u64::from(arg2 as u32),
+                    );
+                    Scheduler::wait_current_thread_event_isr(wait_events, Some(deadline), false);
                 }
                 #[cfg(feature = "multithreading")]
                 SYSCALL_ID_DELAY_UNTIL => {
-                    let time = (u64::from(arg0 as u32) << 32) + u64::from(arg1 as u32);
-                    Scheduler::delay_thread_until(time);
+                    let deadline = Instant::from_ticks(
+                        (u64::from(arg0 as u32) << 32) + u64::from(arg1 as u32),
+                    );
+                    Scheduler::delay_thread_until(deadline);
                 }
                 SYSCALL_ID_RUNTIME_ERROR => {
                     let wrapper = &*(arg0 as *const FaultWrapper);

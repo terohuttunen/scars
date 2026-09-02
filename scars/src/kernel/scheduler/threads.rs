@@ -413,7 +413,7 @@ impl RawScheduler {
     pub(super) fn delay_thread_until(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
-        wakeup_time: u64,
+        wakeup_time: Instant,
     ) {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
             panic!("Idle thread cannot block");
@@ -423,7 +423,7 @@ impl RawScheduler {
 
         let previous = self.as_mut().switch_thread(pkey, next);
         self.as_mut()
-            .block_thread(pkey, previous, Some(Instant { tick: wakeup_time }));
+            .block_thread(pkey, previous, Some(wakeup_time));
     }
 
     /// Drain-driven block: invoked from `reschedule` when the
@@ -466,7 +466,7 @@ impl RawScheduler {
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         wait_events: *mut crate::WaitEvents,
-        deadline: Option<u64>,
+        deadline: Option<Instant>,
         nonblocking: bool,
     ) {
         let wait_events = unsafe { &*wait_events };
@@ -524,7 +524,6 @@ impl RawScheduler {
         let next = self.as_mut().pop_next_eligible(pkey);
 
         let blocked_thread = self.as_mut().switch_thread(pkey, next);
-        self.as_mut()
-            .block_thread(pkey, blocked_thread, deadline.map(|tick| Instant { tick }));
+        self.as_mut().block_thread(pkey, blocked_thread, deadline);
     }
 }
