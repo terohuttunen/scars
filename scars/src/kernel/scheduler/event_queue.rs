@@ -5,6 +5,8 @@ use crate::kernel::list::LinkedListTag;
 use crate::sync::atomic::{AtomicBool, Ordering};
 use core::pin::Pin;
 
+use crate::kernel::hal::CoreId;
+
 use super::{Scheduler, hal};
 
 pub struct PendingNotifyTag {}
@@ -117,11 +119,21 @@ impl Scheduler {
         }
     }
 
-    /// Queue an event handler for deferred event processing
+    /// Queue an event handler for deferred event processing on the core
+    /// it is bound to.
+    ///
+    /// The handler runs at its own interrupt threshold and through its own
+    /// `LocalStorage`, both of which are per-core, so it has to be queued
+    /// and dispatched where it belongs rather than where the send happened.
     pub(crate) fn queue_pending_events(event_handler: Pin<&'static RawEventHandler>) {
-        Scheduler::instance()
+        let target = event_handler.core;
+        Scheduler::instance_for(target)
             .pending_events
             .queue_event_handler(event_handler);
-        hal::pend_service_call();
+        if target != CoreId::current() {
+            hal::pend_service_call_on(target);
+        } else {
+            hal::pend_service_call();
+        }
     }
 }

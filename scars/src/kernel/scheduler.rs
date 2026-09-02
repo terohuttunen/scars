@@ -367,7 +367,6 @@ impl Scheduler {
     /// responsible for ensuring that core's scheduler has been started;
     /// this is used by cross-core dispatch paths where the scheduler is
     /// known to be live.
-    #[allow(dead_code)]
     fn instance_for(core: crate::kernel::hal::CoreId) -> &'static Scheduler {
         unsafe { (&*SCHEDULERS[core.as_usize()].get()).assume_init_ref() }
     }

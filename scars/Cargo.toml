@@ -86,6 +86,11 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "event_handler_cross_core"
+harness = false
+required-features = ["multi-core"]
+
+[[test]]
 name = "event_handler01"
 harness = false
 required-features = ["multithreading"]
