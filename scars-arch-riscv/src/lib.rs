@@ -228,7 +228,25 @@ fn on_abort() -> ! {
 
 fn on_exit(_exit_code: i32) -> ! {
     #[cfg(feature = "semihosting")]
-    semihosting::process::exit(_exit_code);
+    {
+        if _exit_code == 0 {
+            semihosting::process::exit(0);
+        }
+
+        // ARM reserves ADP_Stopped_ApplicationExit for a run that ended
+        // without error, and a host classifies the run by that reason and
+        // not by the subcode beside it. A failure reported through it is
+        // read as a pass, so report one through a runtime-error reason.
+        semihosting::sys::arm_compat::sys_exit_extended(
+            semihosting::sys::arm_compat::ExitReason::ADP_Stopped_RunTimeErrorUnknown,
+            _exit_code as usize,
+        );
+
+        // A host without SYS_EXIT_EXTENDED returns from the call above.
+        // `process::exit` then falls back to plain SYS_EXIT, which it
+        // already reports with a runtime-error reason for a non-zero code.
+        semihosting::process::exit(_exit_code);
+    }
 
     // Abort by disabling interrupts and then waiting for an interrupt
     #[cfg(not(feature = "semihosting"))]
