@@ -80,6 +80,15 @@ struct FaultWrapper<'a> {
 }
 
 pub fn runtime_error(error: &dyn Fault) -> ! {
+    // Already inside an exception context: dispatch straight to the fault
+    // path. The trap below exists only to reach such a context, and a
+    // backend need not be able to take one from inside a handler -- the
+    // simulator raises its syscall as a signal to the current thread,
+    // which cannot be delivered while that thread runs a handler.
+    if in_interrupt() {
+        crate::kernel::exception::handle_runtime_error(error);
+    }
+
     let wrapper = FaultWrapper { error };
     let _ = syscall(
         SYSCALL_ID_RUNTIME_ERROR,
