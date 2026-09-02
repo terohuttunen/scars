@@ -65,6 +65,8 @@ pub(crate) enum WaitOutcome {
     Completed = 0,
     /// The deadline passed before the wait was satisfied.
     TimedOut = 1,
+    /// The wait was not satisfied and was not permitted to suspend.
+    WouldBlock = 2,
 }
 
 /// [`WaitOutcome`] in an atomic cell: the kernel writes it from the
@@ -83,7 +85,8 @@ impl AtomicWaitOutcome {
     fn load(&self, ordering: Ordering) -> WaitOutcome {
         match self.0.load(ordering) {
             0 => WaitOutcome::Completed,
-            _ => WaitOutcome::TimedOut,
+            1 => WaitOutcome::TimedOut,
+            _ => WaitOutcome::WouldBlock,
         }
     }
 
@@ -276,14 +279,6 @@ impl WaitEvents {
         received
     }
 
-    /// Whether the thread should block, given the events pending for it.
-    ///
-    /// The complement of [`WaitEvents::should_resume`], which the wake paths
-    /// use. A `no_wait` wait never blocks.
-    pub(crate) fn should_block(&self, all_pending: Events) -> bool {
-        !self.options.no_wait_enabled() && !self.should_resume(all_pending)
-    }
-
     /// Determine if a thread should be resumed based on pending events and wait criteria
     ///
     /// This is used by `send_events()` to decide whether to resume a waiting thread.
@@ -456,11 +451,12 @@ impl WaitEvents {
                 // while the thread was blocked/unblocked
                 let (consumed, _available) = self.finalize_wait(current_thread);
 
-                // Check if we timed out
-                if self.outcome() == WaitOutcome::TimedOut {
-                    Err(WaitTimeoutError::Timeout(consumed))
-                } else {
+                // Anything but completion means the wait was not satisfied
+                // before the deadline.
+                if self.outcome() == WaitOutcome::Completed {
                     Ok(consumed)
+                } else {
+                    Err(WaitTimeoutError::Timeout(consumed))
                 }
             }
             ExecutionContext::Interrupt(_) => {
@@ -591,14 +587,12 @@ impl WaitEvents {
                 // Check if we got events or would block
                 let (consumed, available) = self.finalize_wait(current_thread);
 
-                // The deadline above is already in the past, so the kernel
-                // reports the unsatisfied case as a timeout.
-                if self.outcome() == WaitOutcome::TimedOut {
-                    // Would block - return what was available
-                    Err(TryWaitError::WouldBlock(available))
-                } else {
+                if self.outcome() == WaitOutcome::Completed {
                     // Got events - return what was consumed
                     Ok(consumed)
+                } else {
+                    // Would block - return what was available
+                    Err(TryWaitError::WouldBlock(available))
                 }
             }
             ExecutionContext::Interrupt(_) => {
@@ -1178,41 +1172,54 @@ mod tests {
         assert_eq!(context.peek(), 0);
     }
 
+    /// `return_all` widens what a *completed* wait takes to everything
+    /// pending. An unsatisfied one must still take nothing, or it sweeps
+    /// up events it was never waiting for.
     #[test_case]
-    fn test_should_block() {
-        // wait_all blocks until every waited event is pending
-        let context = WaitEvents::with_events(0b1010); // Wait for events 1 and 3
-        assert!(context.should_block(0b0000)); // Nothing pending
-        assert!(context.should_block(0b0010)); // Only event 1 pending
-        assert!(!context.should_block(0b1010)); // Both pending
-        assert!(!context.should_block(0b1111)); // Both pending, plus others
+    fn test_unsatisfied_return_all_takes_nothing() {
+        const WAITED: Events = 1 << 26;
+        const OTHER: Events = 1 << 27;
 
-        // wait_any blocks only while none of the waited events is pending
-        let context = WaitEvents::with_options(0b1010, EventOptions::wait_any());
-        assert!(context.should_block(0b0101)); // Only unwaited events pending
-        assert!(!context.should_block(0b0010)); // Event 1 pending
+        unsafe { crate::thread::ThreadRef::current() }.send_events(OTHER);
 
-        // return_all changes what a wait takes, not when it is satisfied
-        let context = WaitEvents::with_options(0b0011, EventOptions::return_all());
-        assert!(context.should_block(0b0100)); // Only an unwaited event pending
-        assert!(!context.should_block(0b0110)); // Event 1 pending
+        // return_all forces wait_any, and nothing of WAITED is pending, so
+        // this wait is not satisfied.
+        let mut context = WaitEvents::with_options(
+            WAITED,
+            EventOptions::return_all().union(EventOptions::NO_WAIT),
+        );
+        assert_eq!(context.wait(), 0);
 
-        // no_wait never blocks
-        let context = WaitEvents::builder()
-            .events(0b0011)
-            .wait_any()
-            .no_wait()
-            .build();
-        assert!(!context.should_block(0b0000));
+        // OTHER is outside the waited set and must still be pending.
+        let observer = WaitEvents::with_options(OTHER, EventOptions::wait_any());
+        assert_eq!(observer.peek(), OTHER);
 
-        // Blocking is the complement of resuming, for every pending set
-        let context = WaitEvents::with_events(0b1010);
-        for pending in 0..0b1_0000 {
-            assert_eq!(
-                context.should_block(pending),
-                !context.should_resume(pending)
-            );
-        }
+        // Once satisfied, return_all takes everything pending.
+        unsafe { crate::thread::ThreadRef::current() }.send_events(WAITED);
+        assert_eq!(context.wait(), WAITED | OTHER);
+        assert_eq!(observer.peek(), 0);
+    }
+
+    /// A wait that may not suspend and is not satisfied keeps its events.
+    /// Consuming them would report nothing to the caller while leaving no
+    /// way to ask for them again.
+    #[test_case]
+    fn test_unsatisfied_no_wait_keeps_its_events() {
+        const A: Events = 1 << 24;
+        const B: Events = 1 << 25;
+
+        unsafe { crate::thread::ThreadRef::current() }.send_events(A);
+
+        // NO_WAIT without WAIT_ANY: wait_all semantics that never suspend.
+        let mut context = WaitEvents::with_options(A | B, EventOptions::NO_WAIT);
+        assert_eq!(context.wait(), 0);
+        assert_eq!(context.peek(), A);
+
+        // The rest arrives and the same context completes, which it could
+        // not do had the first attempt taken A.
+        unsafe { crate::thread::ThreadRef::current() }.send_events(B);
+        assert_eq!(context.wait(), A | B);
+        assert_eq!(context.peek(), 0);
     }
 
     #[test_case]

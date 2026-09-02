@@ -470,11 +470,12 @@ impl RawScheduler {
     ) {
         let wait_events = unsafe { &*wait_events };
 
-        // The idle thread may only issue a wait that is configured never to
-        // suspend. Whether a blocking wait finds its events already pending
-        // is a property of timing, so admitting that case would leave the
-        // rule firing on some runs and not others.
-        if !wait_events.no_wait() && self.current_thread.thread_id == self.idle_thread.thread_id {
+        // Whether this call is permitted to suspend. It follows from the
+        // context's options alone, never from the events that happen to
+        // be pending, so the idle rule below does not depend on timing.
+        let may_suspend = !wait_events.no_wait();
+
+        if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
             panic!("Idle thread cannot block");
         }
 
@@ -488,10 +489,21 @@ impl RawScheduler {
 
         let all_pending = waiting_thread.pending_events.load(Ordering::SeqCst);
 
-        if !wait_events.should_block(all_pending) {
+        if wait_events.should_resume(all_pending) {
             // Satisfied without suspending: take the events here and retract
             // the published wait.
             wait_events.consume_pending_events(waiting_thread);
+            waiting_thread
+                .current_wait_events
+                .store(core::ptr::null_mut(), Ordering::SeqCst);
+            return;
+        }
+
+        if !may_suspend {
+            // Not satisfied, and not permitted to suspend: take nothing.
+            // A partly matched `wait_all` keeps what it collected, and
+            // `return_all` does not sweep up events it never waited for.
+            wait_events.set_outcome(crate::events::WaitOutcome::WouldBlock);
             waiting_thread
                 .current_wait_events
                 .store(core::ptr::null_mut(), Ordering::SeqCst);
