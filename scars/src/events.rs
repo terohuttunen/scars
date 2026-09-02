@@ -601,8 +601,9 @@ impl WaitEvents {
                     Ok(consumed)
                 }
             }
-            ExecutionContext::Interrupt(_current_interrupt) => {
-                unreachable!("Cannot wait events in interrupt context");
+            ExecutionContext::Interrupt(_) => {
+                // Error: cannot wait in an interrupt handler
+                crate::runtime_error!(crate::kernel::RuntimeError::InterruptHandlerViolation);
             }
         }
     }
@@ -640,8 +641,9 @@ impl WaitEvents {
                 // Return only the events we're waiting for that are currently pending
                 all_pending & events
             }
-            ExecutionContext::Interrupt(_current_interrupt) => {
-                unreachable!("Cannot peek events from an interrupt context")
+            ExecutionContext::Interrupt(_) => {
+                // Error: there is no waiting thread whose events to peek at
+                crate::runtime_error!(crate::kernel::RuntimeError::InterruptHandlerViolation);
             }
         }
     }
