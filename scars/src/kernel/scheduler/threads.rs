@@ -467,13 +467,15 @@ impl RawScheduler {
         pkey: PreemptLockKey<'_>,
         wait_events: *mut crate::WaitEvents,
         deadline: Option<u64>,
+        nonblocking: bool,
     ) {
         let wait_events = unsafe { &*wait_events };
 
         // Whether this call is permitted to suspend. It follows from the
-        // context's options alone, never from the events that happen to
-        // be pending, so the idle rule below does not depend on timing.
-        let may_suspend = !wait_events.no_wait();
+        // entry point and the context's options alone, never from the
+        // events that happen to be pending, so the idle rule below does
+        // not depend on timing.
+        let may_suspend = !nonblocking && !wait_events.no_wait();
 
         if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
             panic!("Idle thread cannot block");

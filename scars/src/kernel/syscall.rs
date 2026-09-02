@@ -24,6 +24,8 @@ use scars_khal::{CoreController, Fault};
 #[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_YIELD: usize = 1;
 #[cfg(feature = "multithreading")]
+pub const SYSCALL_ID_TRY_WAIT_EVENT: usize = 2;
+#[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_WAIT_EVENT: usize = 3;
 #[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_WAIT_EVENT_UNTIL: usize = 4;
@@ -44,6 +46,17 @@ pub(crate) fn thread_wait_event(wait_events: *mut crate::WaitEvents) {
     }
 
     syscall(SYSCALL_ID_WAIT_EVENT as usize, wait_events as usize, 0, 0);
+}
+
+/// Test the wait without suspending, whatever the context's options say.
+#[cfg(feature = "multithreading")]
+pub(crate) fn thread_try_wait_event(wait_events: *mut crate::WaitEvents) {
+    if in_interrupt() {
+        // Error: cannot wait in an interrupt handler
+        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+    }
+
+    syscall(SYSCALL_ID_TRY_WAIT_EVENT, wait_events as usize, 0, 0);
 }
 
 #[cfg(feature = "multithreading")]
@@ -146,15 +159,20 @@ unsafe fn _kernel_syscall_handler(id: usize, arg0: usize, arg1: usize, arg2: usi
                     Scheduler::yield_current_thread_isr();
                 }
                 #[cfg(feature = "multithreading")]
+                SYSCALL_ID_TRY_WAIT_EVENT => {
+                    let wait_events = arg0 as *mut crate::WaitEvents;
+                    Scheduler::wait_current_thread_event_isr(wait_events, None, true);
+                }
+                #[cfg(feature = "multithreading")]
                 SYSCALL_ID_WAIT_EVENT => {
                     let wait_events = arg0 as *mut crate::WaitEvents;
-                    Scheduler::wait_current_thread_event_isr(wait_events, None);
+                    Scheduler::wait_current_thread_event_isr(wait_events, None, false);
                 }
                 #[cfg(feature = "multithreading")]
                 SYSCALL_ID_WAIT_EVENT_UNTIL => {
                     let wait_events = arg0 as *mut crate::WaitEvents;
                     let time = (u64::from(arg1 as u32) << 32) + u64::from(arg2 as u32);
-                    Scheduler::wait_current_thread_event_isr(wait_events, Some(time));
+                    Scheduler::wait_current_thread_event_isr(wait_events, Some(time), false);
                 }
                 #[cfg(feature = "multithreading")]
                 SYSCALL_ID_DELAY_UNTIL => {

@@ -728,11 +728,11 @@ impl Scheduler {
     pub(crate) fn wait_current_thread_event_isr(
         wait_events: *mut crate::WaitEvents,
         deadline: Option<u64>,
+        nonblocking: bool,
     ) {
-        match Self::pin_instance()
-            .raw_pin()
-            .try_with_pin(|pkey, raw| raw.wait_current_thread_event(pkey, wait_events, deadline))
-        {
+        match Self::pin_instance().raw_pin().try_with_pin(|pkey, raw| {
+            raw.wait_current_thread_event(pkey, wait_events, deadline, nonblocking)
+        }) {
             Ok(()) => (),
             Err(_) => {
                 panic!("Thread is trying to wait for events while it holds the preempt lock");

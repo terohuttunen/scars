@@ -581,8 +581,9 @@ impl WaitEvents {
                 // Clear the outcome of any previous wait on this context.
                 self.set_outcome(WaitOutcome::Completed);
 
-                // Make syscall with immediate deadline (try without blocking)
-                syscall::thread_wait_event_until(self as *mut _, crate::time::Instant::now());
+                // The kernel tests the wait and returns either way; it
+                // never suspends on this syscall.
+                syscall::thread_try_wait_event(self as *mut _);
 
                 // Check if we got events or would block
                 let (consumed, available) = self.finalize_wait(current_thread);
@@ -1219,6 +1220,63 @@ mod tests {
         // not do had the first attempt taken A.
         unsafe { crate::thread::ThreadRef::current() }.send_events(B);
         assert_eq!(context.wait(), A | B);
+        assert_eq!(context.peek(), 0);
+    }
+
+    /// Unit tests run in idle context, where a suspending wait panics.
+    /// `try_wait` must not suspend even on a context whose options say
+    /// nothing about blocking, and must report the unsatisfied case
+    /// rather than as a completed wait.
+    #[test_case]
+    fn test_try_wait_does_not_suspend() {
+        const ABSENT: Events = 1 << 20;
+
+        // A plain blocking context: the syscall alone makes this non-blocking.
+        let mut context = WaitEvents::with_events(ABSENT);
+        match context.try_wait() {
+            Err(TryWaitError::WouldBlock(available)) => assert_eq!(available & ABSENT, 0),
+            Ok(_) => assert!(false),
+        }
+    }
+
+    #[test_case]
+    fn test_try_wait_takes_available_events() {
+        const PRESENT: Events = 1 << 21;
+
+        unsafe { crate::thread::ThreadRef::current() }.send_events(PRESENT);
+
+        let mut context = WaitEvents::with_events(PRESENT);
+        match context.try_wait() {
+            Ok(received) => assert_eq!(received, PRESENT),
+            Err(_) => assert!(false),
+        }
+        assert_eq!(context.peek(), 0);
+    }
+
+    /// A `wait_all` that matches only in part keeps what it collected.
+    /// Reporting `WouldBlock` while consuming the partial set would drop
+    /// events that no later wait could recover.
+    #[test_case]
+    fn test_try_wait_keeps_a_partial_wait_all() {
+        const A: Events = 1 << 22;
+        const B: Events = 1 << 23;
+
+        unsafe { crate::thread::ThreadRef::current() }.send_events(A);
+
+        let mut context = WaitEvents::with_events(A | B);
+        match context.try_wait() {
+            Err(TryWaitError::WouldBlock(available)) => assert_eq!(available & (A | B), A),
+            Ok(_) => assert!(false),
+        }
+        // A stayed pending, so the wait is still reachable.
+        assert_eq!(context.peek(), A);
+
+        // Once the other half arrives, the same context completes.
+        unsafe { crate::thread::ThreadRef::current() }.send_events(B);
+        match context.try_wait() {
+            Ok(received) => assert_eq!(received, A | B),
+            Err(_) => assert!(false),
+        }
         assert_eq!(context.peek(), 0);
     }
 
