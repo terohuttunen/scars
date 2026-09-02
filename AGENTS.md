@@ -42,6 +42,30 @@ Direct `cargo build/test --target=…` at the repo root is **not** supported:
 the linker script and runner now live in board manifests, not
 `.cargo/config.toml`. Always go through `cargo xtask`.
 
+### Hardware test requirements
+
+Boards with `test_runner = "probe-rs"` need **probe-rs 0.30 or newer**.
+Earlier versions print the firmware's semihosting exit but always exit
+zero themselves, so `cargo xtask test` reports success for a test that
+failed. 0.30 added "allow errors reported by the firmware to affect the
+CLI exit code"; below it, a red hardware run reads as green.
+
+probe-rs 0.30 also requires **CMSIS-DAP firmware 2.2.0 or newer** on the
+debug probe, and refuses to open an older one. On a Raspberry Pi Debug
+Probe, BOOTSEL is inside the enclosure (pinch to release the top cover);
+hold it while plugging in USB and copy `debugprobe.uf2` onto the volume
+that mounts.
+
+The kernel side of that exit code is `on_exit` in the arch crates: a
+non-zero code reports `ADP_Stopped_RunTimeErrorUnknown`, because ARM
+reserves `ADP_Stopped_ApplicationExit` for a run that ended without
+error and a host classifies by that reason. QEMU is the exception --
+it reads the subcode instead, so `e310x-qemu` propagates either way.
+
+A 3-pin debug connector carries SWCLK, GND and SWDIO only, with no RESET
+line, so `--connect-under-reset` cannot work over one. `fruit-jam` omits
+it; `pico-2` still passes it, untested.
+
 ### Adding a board
 
 1. Drop a `boards/<name>.toml` next to the existing ones; mirror the closest
