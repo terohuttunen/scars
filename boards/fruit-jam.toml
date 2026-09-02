@@ -1,0 +1,36 @@
+# Adafruit Fruit Jam — RP2350B, 16 MB flash, 8 MB PSRAM, 520 KB SRAM.
+#
+# Shares the RP2350 khal with `pico-2`; the two differ only in package
+# and board peripherals, not in the silicon core the kernel touches.
+# This board carries 16 MB of flash against the Pico 2's 4 MB, so it
+# raises the khal's default through the `[env]` overrides below. SRAM is
+# the RP2350's on-chip 512 KB on both, and is not overridden.
+#
+# Debug: 3-pin JST-SH header below the SD card slot (Raspberry Pi 3-pin
+# Debug Connector spec — SWCLK/GND/SWDIO). The board needs its own USB-C
+# power; that connector carries no VCC.
+name = "fruit-jam"
+target = "thumbv8m.main-none-eabihf"
+package = "scars"
+features = ["chip-rp2350"]
+kernel_features = ["bench-large"]
+test_runner = "probe-rs"
+examples_dirs = ["examples/rp2350"]
+
+[linker]
+script = "khal/scars-khal-rp2350/default.lds"
+rustflags = ["-Ctarget-cpu=cortex-m33"]
+
+[runner]
+program = "probe-rs"
+# `2e8a:000c` is the Raspberry Pi Debug Probe's VID:PID. No
+# `--connect-under-reset`: the 3-pin debug connector has no RESET line,
+# so the probe cannot hold the target in reset over it.
+args = [
+    "run",
+    "--chip", "RP235x",
+    "--probe", "2e8a:000c",
+]
+
+[env]
+SCARS_RP2350_FLASH_LENGTH = "16M"
