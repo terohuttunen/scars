@@ -83,19 +83,6 @@ impl PendingEventsQueue {
             }
         }
     }
-
-    /// Check if there are any pending events to process
-    #[allow(dead_code)]
-    pub fn has_pending_events(&'static self) -> bool {
-        self.events_pending.load(Ordering::Acquire)
-    }
-
-    /// Set pending event processing flag
-    /// Used by other parts of the system to indicate that event processing is needed
-    #[allow(dead_code)]
-    pub fn set_pending_event_processing(&'static self) {
-        self.events_pending.store(true, Ordering::Release);
-    }
 }
 
 unsafe impl Sync for PendingEventsQueue {}

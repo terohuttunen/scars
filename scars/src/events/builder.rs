@@ -67,11 +67,6 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
         }
     }
 
-    /// Get access to the raw event handler for advanced configuration
-    pub fn modify<R>(&mut self, f: impl FnOnce(&mut RawEventHandler) -> R) -> R {
-        f(self.handler)
-    }
-
     /// Get the base priority
     pub fn base_priority(&self) -> Priority {
         self.handler.priority()
@@ -126,11 +121,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
     pub fn set_shared_storage<S: SharedStorageProvider<PRIO, CORE>>(&mut self, share: &S) {
         let head = share.shared_storage().head();
         self.raw_mut().local_storage.share_with(head);
-    }
-
-    /// Modify the raw event handler
-    pub fn modify<R>(&mut self, f: impl FnOnce(&mut RawEventHandler) -> R) -> R {
-        f(self.raw_mut())
     }
 
     /// `LocalStorage` slot for this event handler.

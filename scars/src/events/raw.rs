@@ -85,13 +85,6 @@ impl RawEventHandler {
         self as *const RawEventHandler
     }
 
-    /// Set pending events
-    ///
-    /// Inserts the event handler to kernel pending event handler queue
-    pub fn set_pending_event_processing(self: Pin<&'static Self>) {
-        Scheduler::queue_pending_events(self);
-    }
-
     /// Peek at pending events without consuming them
     pub fn peek_pending_events(&self) -> Events {
         self.pending.peek_pending_events()

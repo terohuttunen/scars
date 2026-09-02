@@ -328,39 +328,22 @@ impl WaitAnyMode for event_options_state::WaitAny {}
 
 impl fmt::Display for EventOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first;
-
-        // Handle the wait mode (mutually exclusive)
+        // The wait mode always prints, so every flag after it is preceded
+        // by a separator.
         if self.contains(Self::WAIT_ANY) {
             write!(f, "WAIT_ANY")?;
-            first = false;
         } else {
             write!(f, "WAIT_ALL")?;
-            first = false;
         }
 
-        // Add other flags
-        if self.contains(Self::NO_WAIT) {
-            if !first {
-                write!(f, " | ")?;
+        for (flag, name) in [
+            (Self::NO_WAIT, "NO_WAIT"),
+            (Self::KEEP_UNWANTED, "KEEP_UNWANTED"),
+            (Self::RETURN_ALL, "RETURN_ALL"),
+        ] {
+            if self.contains(flag) {
+                write!(f, " | {name}")?;
             }
-            write!(f, "NO_WAIT")?;
-            first = false;
-        }
-
-        if self.contains(Self::KEEP_UNWANTED) {
-            if !first {
-                write!(f, " | ")?;
-            }
-            write!(f, "KEEP_UNWANTED")?;
-            first = false;
-        }
-
-        if self.contains(Self::RETURN_ALL) {
-            if !first {
-                write!(f, " | ")?;
-            }
-            write!(f, "RETURN_ALL")?;
         }
 
         Ok(())

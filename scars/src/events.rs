@@ -33,8 +33,9 @@ pub type AtomicEvents = AtomicU32;
 /// System-level event constant used by the async executor
 pub const EXECUTOR_WAKEUP_EVENT: Events = 1u32 << 28;
 
-/// Default event bit for interrupt OnInterrupt polling
-pub const DEFAULT_INTERRUPT_EVENT_BIT: u8 = 29;
+/// Default event delivered by interrupt `OnInterrupt` polling. Reserved
+/// alongside [`EXECUTOR_WAKEUP_EVENT`], which takes the bit below it.
+pub const DEFAULT_INTERRUPT_EVENT: Events = 1u32 << 29;
 
 /// Error returned by try_wait when events are not immediately available
 #[cfg(feature = "multithreading")]
@@ -247,11 +248,6 @@ impl WaitEvents {
     /// Check if all pending events should be returned and cleared
     pub fn return_all(&self) -> bool {
         self.options.return_all_enabled()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn clear_waited_events(&self) {
-        self.waited_events.store(0, Ordering::Release);
     }
 
     /// Get and clear the events that were determined by kernel to be returned
@@ -644,11 +640,6 @@ impl WaitEvents {
     }
 }
 
-#[cfg(feature = "multithreading")]
-unsafe impl Sync for WaitEvents {}
-#[cfg(feature = "multithreading")]
-unsafe impl Send for WaitEvents {}
-
 /// Builder for constructing [`WaitEvents`].
 ///
 /// Mirrors [`EventOptionsBuilder`] one transition for one: the wait mode
@@ -967,15 +958,6 @@ mod tests {
 
         // Test with zero events
         let context = WaitEvents::with_events(0);
-        assert_eq!(context.events(), 0);
-    }
-
-    #[test_case]
-    fn test_clear_waited_events() {
-        let context = WaitEvents::with_events(0x07);
-
-        // Clear waited events (internal method)
-        context.clear_waited_events();
         assert_eq!(context.events(), 0);
     }
 
