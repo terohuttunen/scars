@@ -8,6 +8,8 @@ pub mod reference;
 pub mod sender;
 
 pub use options::EventOptions;
+#[cfg(feature = "multithreading")]
+use options::{EventOptionsBuilder, WaitAnyMode, event_options_state};
 pub use sender::EventSender;
 
 use crate::sync::atomic::AtomicU32;
@@ -124,6 +126,7 @@ impl AtomicWaitOutcome {
 /// ```rust,ignore
 /// let mut context = WaitEvents::builder()
 ///     .events(0b0001)
+///     .wait_any()
 ///     .no_wait()
 ///     .build();
 ///
@@ -649,93 +652,45 @@ unsafe impl Sync for WaitEvents {}
 #[cfg(feature = "multithreading")]
 unsafe impl Send for WaitEvents {}
 
-// Typestate markers for builder
-#[cfg(feature = "multithreading")]
-mod wait_events_state {
-    pub struct CanKeepUnwanted;
-    pub struct CannotKeepUnwanted;
-    pub struct CanReturnAll;
-    pub struct CannotReturnAll;
-}
-
-/// Builder for constructing WaitEvents
+/// Builder for constructing [`WaitEvents`].
 ///
-/// The builder uses typestates to prevent conflicting options at compile time.
-/// For example, `keep_unwanted()` and `return_all()` are mutually exclusive
-/// and cannot be chained together.
+/// Mirrors [`EventOptionsBuilder`] one transition for one: the wait mode
+/// is fixed by the first choice, `keep_unwanted` and `return_all` are
+/// mutually exclusive, and `no_wait` is reachable only from a `wait_any`
+/// mode. A sequence that yields valid [`EventOptions`] yields a valid
+/// `WaitEvents`; nothing else compiles.
 ///
 /// # Examples
 ///
 /// ```rust,ignore
-/// // Valid combinations
-/// let context1 = WaitEvents::builder()
+/// let context = WaitEvents::builder()
 ///     .events(0x05)
 ///     .wait_any()
 ///     .keep_unwanted()
 ///     .build();
 ///
-/// let context2 = WaitEvents::builder()
-///     .events(0x03)
-///     .return_all()
-///     .build();
+/// let context = WaitEvents::builder().events(0x03).return_all().build();
 ///
-/// // This would NOT compile:
-/// // let invalid = WaitEvents::builder()
-/// //     .keep_unwanted()
-/// //     .return_all()  // Error! Cannot use both
-/// //     .build();
+/// // None of these compile:
+/// // WaitEvents::builder().wait_any().keep_unwanted().return_all(); // exclusive
+/// // WaitEvents::builder().wait_all().no_wait();        // no_wait needs wait_any
+/// // WaitEvents::builder().no_wait().wait_all();        // the mode is already set
 /// ```
 #[cfg(feature = "multithreading")]
 pub struct WaitEventsBuilder<
-    KeepState = wait_events_state::CanKeepUnwanted,
-    ReturnState = wait_events_state::CanReturnAll,
+    WaitMode = event_options_state::Unset,
+    ClearMode = event_options_state::Unset,
+    BlockMode = event_options_state::Unset,
 > {
     events: Events,
-    options: EventOptions,
-    _keep_state: core::marker::PhantomData<KeepState>,
-    _return_state: core::marker::PhantomData<ReturnState>,
+    options: EventOptionsBuilder<WaitMode, ClearMode, BlockMode>,
 }
 
 #[cfg(feature = "multithreading")]
-impl WaitEventsBuilder<wait_events_state::CanKeepUnwanted, wait_events_state::CanReturnAll> {
-    const fn new() -> Self {
-        Self {
-            events: 0,
-            options: EventOptions::empty(),
-            _keep_state: core::marker::PhantomData,
-            _return_state: core::marker::PhantomData,
-        }
-    }
-}
-
-#[cfg(feature = "multithreading")]
-impl<K, R> WaitEventsBuilder<K, R> {
+impl<W, C, B> WaitEventsBuilder<W, C, B> {
     /// Set the events to wait for
     pub const fn events(mut self, events: Events) -> Self {
         self.events = events;
-        self
-    }
-
-    /// Wait for ANY of the specified events
-    pub const fn wait_any(mut self) -> Self {
-        self.options = self.options.union(EventOptions::WAIT_ANY);
-        self
-    }
-
-    /// Wait for ALL of the specified events (default)
-    pub const fn wait_all(mut self) -> Self {
-        // Remove WAIT_ANY flag if present
-        self.options =
-            EventOptions::from_bits_truncate(self.options.bits() & !EventOptions::WAIT_ANY.bits());
-        self
-    }
-
-    /// Non-blocking check for events
-    pub const fn no_wait(mut self) -> Self {
-        self.options = self
-            .options
-            .union(EventOptions::NO_WAIT)
-            .union(EventOptions::WAIT_ANY);
         self
     }
 
@@ -743,47 +698,127 @@ impl<K, R> WaitEventsBuilder<K, R> {
     pub const fn build(self) -> WaitEvents {
         WaitEvents {
             waited_events: AtomicEvents::new(self.events),
-            options: self.options,
+            options: self.options.build(),
             returned_events: AtomicEvents::new(0),
             outcome: AtomicWaitOutcome::new(WaitOutcome::Completed),
         }
     }
 }
 
-// Methods that transition typestates
 #[cfg(feature = "multithreading")]
-impl<R> WaitEventsBuilder<wait_events_state::CanKeepUnwanted, R> {
-    /// Keep unwanted events pending instead of clearing them
-    /// This prevents using return_all() afterwards
-    pub const fn keep_unwanted(
-        self,
-    ) -> WaitEventsBuilder<wait_events_state::CannotKeepUnwanted, wait_events_state::CannotReturnAll>
-    {
+impl WaitEventsBuilder {
+    const fn new() -> Self {
+        Self {
+            events: 0,
+            options: EventOptions::builder(),
+        }
+    }
+
+    /// Wait for ANY of the specified events
+    pub const fn wait_any(self) -> WaitEventsBuilder<event_options_state::WaitAny> {
         WaitEventsBuilder {
             events: self.events,
-            options: self.options.union(EventOptions::KEEP_UNWANTED),
-            _keep_state: core::marker::PhantomData,
-            _return_state: core::marker::PhantomData,
+            options: self.options.wait_any(),
+        }
+    }
+
+    /// Wait for ALL of the specified events (default)
+    pub const fn wait_all(self) -> WaitEventsBuilder<event_options_state::WaitAll> {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.wait_all(),
+        }
+    }
+
+    /// Return and clear all pending events (forces wait_any mode)
+    pub const fn return_all(
+        self,
+    ) -> WaitEventsBuilder<event_options_state::WaitAny, event_options_state::ReturnAll> {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.return_all(),
         }
     }
 }
 
 #[cfg(feature = "multithreading")]
-impl<K> WaitEventsBuilder<K, wait_events_state::CanReturnAll> {
+impl WaitEventsBuilder<event_options_state::WaitAny> {
+    /// Keep unwanted events pending instead of clearing them
+    pub const fn keep_unwanted(
+        self,
+    ) -> WaitEventsBuilder<event_options_state::WaitAny, event_options_state::KeepUnwanted> {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.keep_unwanted(),
+        }
+    }
+
     /// Return and clear all pending events
-    /// This prevents using keep_unwanted() afterwards
     pub const fn return_all(
         self,
-    ) -> WaitEventsBuilder<wait_events_state::CannotKeepUnwanted, wait_events_state::CannotReturnAll>
+    ) -> WaitEventsBuilder<event_options_state::WaitAny, event_options_state::ReturnAll> {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.return_all(),
+        }
+    }
+
+    /// Non-blocking check for events
+    pub const fn no_wait(
+        self,
+    ) -> WaitEventsBuilder<
+        event_options_state::WaitAny,
+        event_options_state::Unset,
+        event_options_state::NoWait,
+    > {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.no_wait(),
+        }
+    }
+}
+
+#[cfg(feature = "multithreading")]
+impl WaitEventsBuilder<event_options_state::WaitAll> {
+    /// Keep unwanted events pending instead of clearing them
+    pub const fn keep_unwanted(
+        self,
+    ) -> WaitEventsBuilder<event_options_state::WaitAll, event_options_state::KeepUnwanted> {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.keep_unwanted(),
+        }
+    }
+}
+
+#[cfg(feature = "multithreading")]
+impl<W> WaitEventsBuilder<W, event_options_state::KeepUnwanted, event_options_state::Unset> {
+    /// Non-blocking check (only available with WaitAny mode)
+    pub const fn no_wait(
+        self,
+    ) -> WaitEventsBuilder<W, event_options_state::KeepUnwanted, event_options_state::NoWait>
+    where
+        W: WaitAnyMode,
     {
         WaitEventsBuilder {
             events: self.events,
-            options: self
-                .options
-                .union(EventOptions::RETURN_ALL)
-                .union(EventOptions::WAIT_ANY),
-            _keep_state: core::marker::PhantomData,
-            _return_state: core::marker::PhantomData,
+            options: self.options.no_wait(),
+        }
+    }
+}
+
+#[cfg(feature = "multithreading")]
+impl<W> WaitEventsBuilder<W, event_options_state::ReturnAll, event_options_state::Unset> {
+    /// Non-blocking check (only available with WaitAny mode)
+    pub const fn no_wait(
+        self,
+    ) -> WaitEventsBuilder<W, event_options_state::ReturnAll, event_options_state::NoWait>
+    where
+        W: WaitAnyMode,
+    {
+        WaitEventsBuilder {
+            events: self.events,
+            options: self.options.no_wait(),
         }
     }
 }
@@ -1004,7 +1039,11 @@ mod tests {
         assert!(context.return_all());
 
         // Test no_wait
-        let context = WaitEvents::builder().events(0x01).no_wait().build();
+        let context = WaitEvents::builder()
+            .events(0x01)
+            .wait_any()
+            .no_wait()
+            .build();
 
         assert_eq!(context.events(), 0x01);
         assert!(context.wait_any()); // no_wait implies wait_any
@@ -1014,13 +1053,13 @@ mod tests {
     #[test_case]
     fn test_builder_typestate_validation() {
         // These should compile - valid combinations
-        let _valid1 = WaitEvents::builder().events(0x01).keep_unwanted().build();
+        let _valid1 = WaitEvents::builder()
+            .events(0x01)
+            .wait_all()
+            .keep_unwanted()
+            .build();
         let _valid2 = WaitEvents::builder().events(0x01).return_all().build();
         let _valid3 = WaitEvents::builder().events(0x01).wait_any().build();
-
-        // The following would NOT compile due to typestate constraints:
-        // let _invalid = WaitEvents::builder().keep_unwanted().return_all().build(); // Error!
-        // let _invalid = WaitEvents::builder().return_all().keep_unwanted().build(); // Error!
 
         // Test that we can chain other methods after typestate transitions
         let _valid4 = WaitEvents::builder()
@@ -1029,11 +1068,39 @@ mod tests {
             .keep_unwanted()
             .build();
 
-        let _valid5 = WaitEvents::builder()
-            .events(0x04)
-            .wait_all()
-            .return_all()
-            .build();
+        // The following would NOT compile due to typestate constraints:
+        // WaitEvents::builder().wait_any().keep_unwanted().return_all(); // exclusive
+        // WaitEvents::builder().wait_any().return_all().keep_unwanted(); // exclusive
+        // WaitEvents::builder().wait_all().return_all();  // return_all needs wait_any
+        // WaitEvents::builder().wait_all().no_wait();     // no_wait needs wait_any
+        // WaitEvents::builder().no_wait().wait_all();     // the mode is already set
+    }
+
+    /// The builder delegates to `EventOptionsBuilder`, so every sequence
+    /// must produce the options that the same sequence produces there.
+    /// Hand-rolled flag math that drifts from it is what let a `no_wait`
+    /// wait keep `wait_all` semantics.
+    #[test_case]
+    fn test_builder_agrees_with_event_options_builder() {
+        macro_rules! agree {
+            ($($chain:ident).+) => {
+                assert_eq!(
+                    WaitEvents::builder().events(0x1).$($chain()).+.build().options(),
+                    EventOptions::builder().$($chain()).+.build()
+                );
+            };
+        }
+
+        agree!(wait_any);
+        agree!(wait_all);
+        agree!(return_all);
+        agree!(wait_any.no_wait);
+        agree!(wait_any.keep_unwanted);
+        agree!(wait_any.return_all);
+        agree!(wait_all.keep_unwanted);
+        agree!(return_all.no_wait);
+        agree!(wait_any.keep_unwanted.no_wait);
+        agree!(wait_any.return_all.no_wait);
     }
 
     #[test_case]
@@ -1091,12 +1158,20 @@ mod tests {
         const ABSENT: Events = 1 << 17;
 
         // Nothing pending: returns empty-handed instead of suspending.
-        let mut context = WaitEvents::builder().events(ABSENT).no_wait().build();
+        let mut context = WaitEvents::builder()
+            .events(ABSENT)
+            .wait_any()
+            .no_wait()
+            .build();
         assert_eq!(context.wait(), 0);
 
         // Pending: returns the events and takes them out of the set.
         unsafe { crate::thread::ThreadRef::current() }.send_events(PRESENT);
-        let mut context = WaitEvents::builder().events(PRESENT).no_wait().build();
+        let mut context = WaitEvents::builder()
+            .events(PRESENT)
+            .wait_any()
+            .no_wait()
+            .build();
         assert_eq!(context.wait(), PRESENT);
         assert_eq!(context.peek(), 0);
     }
@@ -1121,7 +1196,11 @@ mod tests {
         assert!(!context.should_block(0b0110)); // Event 1 pending
 
         // no_wait never blocks
-        let context = WaitEvents::builder().events(0b0011).no_wait().build();
+        let context = WaitEvents::builder()
+            .events(0b0011)
+            .wait_any()
+            .no_wait()
+            .build();
         assert!(!context.should_block(0b0000));
 
         // Blocking is the complement of resuming, for every pending set
