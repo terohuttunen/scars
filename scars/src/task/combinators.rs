@@ -1,16 +1,17 @@
 //! Future combinators for the built-in executor.
 //!
-//! These poll their children with the *parent* task's [`Context`], so the
-//! shared task waker drives re-scheduling. They rely on the executor's
-//! idempotent task-wake (a child may self-requeue the task, and several
-//! children may register wake sources at once); see the executor's
-//! `resume_task` / `task_sleep_until` / `poll_ready_tasks`. A dropped child
-//! (such as the losing arm of `select!`) leaves a transient pending-ready
-//! entry, drained on the next poll, or a stale timer bounded by the per-task
-//! merge and cleared when the task completes.
+//! A combinator polls its children with the parent task's [`Context`], so
+//! every child wakes the one task. A task wake is idempotent
+//! (`RawExecutor::resume_task`) and sleep deadlines merge per task
+//! (`RawExecutor::task_sleep_until`), so a child may re-queue the task or
+//! register a deadline while another child has done the same. A dropped
+//! child, such as the losing arm of [`select`], may leave the task queued
+//! for one further poll, or a sleep deadline that polls it once more when
+//! reached; the poll that completes the task unlinks it from the sleep
+//! queue.
 //!
-//! `join!`/`select!` cover arity 2 and 3; the [`join`]/[`join3`]/[`select`]/
-//! [`select3`] functions are the explicit forms.
+//! `join!` and `select!` cover arity 2 and 3; [`join`], [`join3`],
+//! [`select`] and [`select3`] are the explicit forms.
 
 use crate::task::sleep::Sleep;
 use crate::time::{Duration, Instant};
@@ -18,26 +19,27 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-/// Result of [`select`]: whichever branch finished first.
+/// Output of [`select`]: the branch that finished first.
 pub enum Either<A, B> {
     First(A),
     Second(B),
 }
 
-/// Result of [`select3`].
+/// Output of [`select3`]: the branch that finished first.
 pub enum Either3<A, B, C> {
     First(A),
     Second(B),
     Third(C),
 }
 
-/// Error returned by [`timeout`] / [`with_deadline`] when the deadline elapses
-/// before the future completes.
+/// Error of [`timeout`] and [`with_deadline`]: the deadline passed before
+/// the future completed.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Elapsed;
 
 // ----- join -----------------------------------------------------------------
 
+/// Future returned by [`join`].
 #[pin_project::pin_project]
 pub struct Join<A: Future, B: Future> {
     #[pin]
@@ -48,7 +50,8 @@ pub struct Join<A: Future, B: Future> {
     b_out: Option<B::Output>,
 }
 
-/// Poll both futures concurrently; complete with both outputs.
+/// Poll both futures each cycle; complete once both have, with both
+/// outputs.
 pub fn join<A: Future, B: Future>(a: A, b: B) -> Join<A, B> {
     Join {
         a,
@@ -81,6 +84,7 @@ impl<A: Future, B: Future> Future for Join<A, B> {
     }
 }
 
+/// Future returned by [`join3`].
 #[pin_project::pin_project]
 pub struct Join3<A: Future, B: Future, C: Future> {
     #[pin]
@@ -94,6 +98,7 @@ pub struct Join3<A: Future, B: Future, C: Future> {
     c_out: Option<C::Output>,
 }
 
+/// [`join`] over three futures.
 pub fn join3<A: Future, B: Future, C: Future>(a: A, b: B, c: C) -> Join3<A, B, C> {
     Join3 {
         a,
@@ -139,6 +144,7 @@ impl<A: Future, B: Future, C: Future> Future for Join3<A, B, C> {
 
 // ----- select ---------------------------------------------------------------
 
+/// Future returned by [`select`].
 #[pin_project::pin_project]
 pub struct Select<A: Future, B: Future> {
     #[pin]
@@ -147,7 +153,8 @@ pub struct Select<A: Future, B: Future> {
     b: B,
 }
 
-/// Poll both futures; complete with the first to finish (the other is dropped).
+/// Poll both futures each cycle; complete with the first to finish. The
+/// other is dropped with the `Select`.
 pub fn select<A: Future, B: Future>(a: A, b: B) -> Select<A, B> {
     Select { a, b }
 }
@@ -167,6 +174,7 @@ impl<A: Future, B: Future> Future for Select<A, B> {
     }
 }
 
+/// Future returned by [`select3`].
 #[pin_project::pin_project]
 pub struct Select3<A: Future, B: Future, C: Future> {
     #[pin]
@@ -177,6 +185,7 @@ pub struct Select3<A: Future, B: Future, C: Future> {
     c: C,
 }
 
+/// [`select`] over three futures.
 pub fn select3<A: Future, B: Future, C: Future>(a: A, b: B, c: C) -> Select3<A, B, C> {
     Select3 { a, b, c }
 }
@@ -201,6 +210,7 @@ impl<A: Future, B: Future, C: Future> Future for Select3<A, B, C> {
 
 // ----- timeout --------------------------------------------------------------
 
+/// Future returned by [`timeout`] and [`with_deadline`].
 #[pin_project::pin_project]
 pub struct Timeout<F: Future> {
     #[pin]
@@ -209,8 +219,8 @@ pub struct Timeout<F: Future> {
     sleep: Sleep,
 }
 
-/// Complete with `Ok(fut output)` if `fut` finishes within `duration`, else
-/// `Err(Elapsed)`.
+/// Complete with `Ok(output)` if `fut` finishes within `duration` of now,
+/// else with `Err(Elapsed)`.
 pub fn timeout<F: Future>(duration: Duration, fut: F) -> Timeout<F> {
     Timeout {
         fut,
@@ -218,7 +228,7 @@ pub fn timeout<F: Future>(duration: Duration, fut: F) -> Timeout<F> {
     }
 }
 
-/// Like [`timeout`] but bounded by an absolute `deadline`.
+/// [`timeout`] bounded by the absolute `deadline`.
 pub fn with_deadline<F: Future>(deadline: Instant, fut: F) -> Timeout<F> {
     Timeout {
         fut,
@@ -243,8 +253,8 @@ impl<F: Future> Future for Timeout<F> {
 
 // ----- macros ---------------------------------------------------------------
 
-/// Poll the given futures concurrently and complete with a tuple of all
-/// outputs. Supports 2 or 3 futures.
+/// [`join`](crate::task::join) or [`join3`](crate::task::join3), by
+/// argument count.
 #[macro_export]
 macro_rules! join {
     ($a:expr, $b:expr $(,)?) => {
@@ -255,8 +265,8 @@ macro_rules! join {
     };
 }
 
-/// Poll the given futures and complete with the first to finish, as an
-/// [`Either`]/[`Either3`]. Supports 2 or 3 futures.
+/// [`select`](crate::task::select) or [`select3`](crate::task::select3),
+/// by argument count.
 #[macro_export]
 macro_rules! select {
     ($a:expr, $b:expr $(,)?) => {

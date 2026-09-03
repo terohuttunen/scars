@@ -104,6 +104,12 @@ impl RawEventHandler {
         prev & events
     }
 
+    /// Consume `events` only if all of them are pending, atomically; see
+    /// [`PendingEvents::take_all`].
+    pub fn consume_all_events(&self, events: Events) -> bool {
+        self.pending.take_all(events)
+    }
+
     /// Attach event handler.
     ///
     /// Takes `&mut self`, which the builder holds exclusively until it

@@ -13,6 +13,7 @@ use crate::kernel::hal::CoreId;
 use crate::local::{LocalStorage, SharedStorage, SharedStorageProvider};
 use crate::priority::Priority;
 use crate::task::{ExecutorHandle, JoinHandle, TaskHandle};
+use core::future::Future;
 
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
@@ -109,8 +110,13 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
         unsafe { self.handler.as_mut() }
     }
 
-    /// Spawn an async task on this event handler's executor
-    pub fn spawn<T>(&self, task: TaskHandle<T>) -> Result<JoinHandle<T>, ()> {
+    /// Spawn an async task on this event handler's executor. The executor
+    /// runs at interrupt priority while the caller is whoever holds this
+    /// handle, so the future must be `Send`.
+    pub fn spawn<F: Future + Send>(
+        &self,
+        task: TaskHandle<F>,
+    ) -> Result<JoinHandle<F::Output>, ()> {
         self.raw()
             .local_storage()
             .head()

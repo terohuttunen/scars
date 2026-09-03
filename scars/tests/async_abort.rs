@@ -42,6 +42,13 @@ fn controller(worker_handle: JoinHandle<()>) -> ControllerF {
         // Give it well over a tick: a cancelled task must not advance.
         Sleep::sleep(TICK * 5u32).await;
         assert_eq!(COUNTER.load(Ordering::SeqCst), stopped_at);
+
+        // The cancelled task's slot is freed by the executor, so the pool can
+        // allocate again.
+        assert!(
+            WORKER_POOL.alloc().is_some(),
+            "cancelled slot was not freed"
+        );
         scars_test::test_succeed();
     }
 }

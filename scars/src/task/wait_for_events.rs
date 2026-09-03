@@ -1,14 +1,24 @@
+//! Waiting for events from a task.
+//!
+//! A [`WaitForEvents`] completes with events sent to the task's executor
+//! through [`ExecutorHandle::send_events`](crate::task::ExecutorHandle::send_events).
+//! Only an executor with an event source supports it; see
+//! [`ExecutorHandle::supports_events`](crate::task::ExecutorHandle::supports_events).
+
 use super::raw_task::RawTask;
 use crate::events::Events;
 use core::future::Future;
-use core::marker::PhantomData;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-/// Future for waiting on events from the executor's event handler.
+/// Future that completes once the waited events are pending on the task's
+/// executor, and takes them.
 ///
-/// This is used by async tasks to wait for events sent via
-/// `EventHandlerExecutorHandle::send_events()` or from interrupt handlers.
+/// [`any`](Self::any) completes with whichever of the waited events are
+/// pending; [`all`](Self::all) completes only once every one of them is,
+/// and takes the set in one atomic step. Each poll that finds nothing
+/// re-queues the task, so the next poll cycle polls it again. Polled only
+/// by a SCARS executor; panics on an executor without an event source.
 ///
 /// # Example
 ///
@@ -25,34 +35,30 @@ use core::task::{Context, Poll};
 /// executor_handle.send_events(BUTTON_EVENT);
 /// ```
 pub struct WaitForEvents {
-    /// Events to wait for (mask)
+    /// The waited set.
     events: Events,
-    /// Whether to wait for any (true) or all (false) of the events
+    /// `true` completes on any waited event, `false` on all of them.
     wait_any: bool,
-    // To make sure that WaitForEvents is not Send or Sync
-    _phantom: PhantomData<*const ()>,
 }
 
 impl WaitForEvents {
-    /// Create a new WaitForEvents that waits for ANY of the specified events
+    /// Wait for any of `events`.
     pub fn new(events: Events) -> WaitForEvents {
         WaitForEvents {
             events,
             wait_any: true,
-            _phantom: PhantomData,
         }
     }
 
-    /// Create a new WaitForEvents that waits for ALL of the specified events
+    /// Wait for all of `events`.
     pub fn all(events: Events) -> WaitForEvents {
         WaitForEvents {
             events,
             wait_any: false,
-            _phantom: PhantomData,
         }
     }
 
-    /// Wait for any of the specified events
+    /// Wait for any of `events`.
     pub fn any(events: Events) -> WaitForEvents {
         Self::new(events)
     }
@@ -62,6 +68,8 @@ impl Future for WaitForEvents {
     type Output = Events;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<Events> {
+        // SAFETY: the waker was built by `RawTask::waker`, so its data is
+        // the polled task's control block, which is `'static`.
         let task = unsafe { &*(cx.waker().data() as *const RawTask) };
         let executor = task.get_executor().expect("polled task has no executor");
 
@@ -69,27 +77,20 @@ impl Future for WaitForEvents {
             panic!("WaitForEvents requires an event-handler executor");
         }
 
-        // wait_any: clear matching bits in one atomic op.
-        // wait_all: only clear if all required bits are present (peek
-        // first; the peek/consume race is the same one the previous
-        // implementation had).
+        // One atomic step in either mode: `any` takes whatever of the set
+        // is pending, `all` takes the set only when it is complete.
         let consumed = if self.wait_any {
             executor.consume_events(self.events)
+        } else if executor.consume_all_events(self.events) {
+            self.events
         } else {
-            let pending = executor.peek_events();
-            if (pending & self.events) == self.events {
-                executor.consume_events(self.events)
-            } else {
-                0
-            }
+            0
         };
 
         if consumed != 0 {
             Poll::Ready(consumed)
         } else {
-            // Push back into the executor's atomic pending-ready queue so
-            // the next event arrival (which queues `executor_poll_handler`)
-            // re-polls us.
+            // SAFETY: a pool cell never moves.
             let pinned = unsafe { Pin::new_unchecked(task) };
             executor.resume_task(pinned);
             Poll::Pending

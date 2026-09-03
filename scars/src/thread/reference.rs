@@ -1,10 +1,12 @@
 use core::ptr::NonNull;
 
 use super::RawThread;
+use crate::events::EXECUTOR_WAKEUP_EVENT;
 use crate::events::sender::{EventReceiver, EventSender};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::priority::Priority;
 use core::pin::Pin;
+use core::task::{RawWaker, RawWakerVTable, Waker};
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
@@ -30,6 +32,34 @@ impl ThreadRef {
     pub fn send_events(&self, event: u32) {
         unsafe { self.0.as_ref().send_events(event) }
     }
+
+    /// A waker that resumes this thread by sending it
+    /// [`EXECUTOR_WAKEUP_EVENT`].
+    pub fn waker(&self) -> Waker {
+        unsafe {
+            Waker::from_raw(RawWaker::new(
+                self.0.as_ptr() as *const (),
+                &Self::WAKER_VTABLE,
+            ))
+        }
+    }
+
+    const WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(
+        Self::waker_clone,
+        Self::waker_wake,
+        Self::waker_wake,
+        Self::waker_drop,
+    );
+
+    fn waker_clone(data: *const ()) -> RawWaker {
+        RawWaker::new(data, &Self::WAKER_VTABLE)
+    }
+
+    fn waker_wake(data: *const ()) {
+        unsafe { ThreadRef::from_ptr(data as *const RawThread) }.send_events(EXECUTOR_WAKEUP_EVENT);
+    }
+
+    fn waker_drop(_data: *const ()) {}
 
     /// Get a cheap, copyable sender that delivers events to this thread.
     pub fn sender(&self) -> EventSender {

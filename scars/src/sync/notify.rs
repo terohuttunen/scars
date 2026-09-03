@@ -228,7 +228,7 @@ impl<L: NestingLock> Notify<L> {
                     // which itself is pinned for its lifetime.
                     let entry = unsafe { Pin::new_unchecked(&task.waiter) };
                     list.as_mut().push_priority(task.wait_priority(), entry);
-                    dequeue.entry = Some(&task.waiter as *const WaitQueueEntry);
+                    dequeue.entry = Some(EntryPtr(&task.waiter));
                     core::task::Poll::Pending
                 } else if !task.waiter.wait_queue_link.in_list() {
                     core::task::Poll::Ready(())
@@ -368,12 +368,24 @@ impl<L: NestingLock> PinnedDrop for Notify<L> {
 /// by the notifier, so the fast path takes no lock.
 struct DequeueOnDrop<L: NestingLock + 'static> {
     notify: &'static Notify<L>,
-    entry: Option<*const WaitQueueEntry>,
+    entry: Option<EntryPtr>,
 }
+
+/// The waiting task's entry, by pointer. It lives in the task's `RawTask`,
+/// in a static pool, for as long as the future, and is only dereferenced
+/// under the notify's `L`.
+#[derive(Clone, Copy)]
+struct EntryPtr(*const WaitQueueEntry);
+
+// SAFETY: see the type docs. `Send` keeps a future that holds the wait
+// across an `.await` spawnable across contexts.
+unsafe impl Send for EntryPtr {}
 
 impl<L: NestingLock> Drop for DequeueOnDrop<L> {
     fn drop(&mut self) {
-        let Some(entry) = self.entry else { return };
+        let Some(EntryPtr(entry)) = self.entry else {
+            return;
+        };
         // SAFETY: the entry lives in the `RawTask`, which outlives the
         // future being dropped here.
         let entry = unsafe { Pin::new_unchecked(&*entry) };

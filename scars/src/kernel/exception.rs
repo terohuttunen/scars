@@ -79,6 +79,18 @@ pub enum RuntimeError {
     /// other than the one it is bound to.
     #[cfg(feature = "async")]
     WrongExecutor,
+
+    /// Attempt to drive a thread executor from a thread other than the one
+    /// that owns it.
+    ExecutorOwnerViolation,
+
+    /// Attempt to poll an executor from inside one of its own polls, such
+    /// as `block_on` called from a task it is running.
+    ExecutorReentered,
+
+    /// Attempt to join a task on the thread executor the calling thread
+    /// drives itself: the task cannot run while the thread waits for it.
+    JoinOwnExecutor,
 }
 
 #[track_caller]

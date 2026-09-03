@@ -1,18 +1,35 @@
+//! Static task storage.
+//!
+//! A [`TaskPool`] holds `N` cells for tasks running futures of one type.
+//! A cell is claimed by [`alloc`](TaskPool::alloc), filled by
+//! [`TaskBuilder::attach`], and returned to the pool by the executor once
+//! the task is finished and its handle dropped, or by the handle's drop
+//! when the task was never spawned.
+
 use super::{Task, TaskHandle};
 
 use core::cell::UnsafeCell;
 use core::future::Future;
-use core::pin::Pin;
+use core::ptr::NonNull;
 
-#[macro_export]
-macro_rules! make_task_pool {
-    ( $size:expr ) => {{
-        type F = impl ::core::future::Future;
-        static TASK_POOL: $crate::task::TaskPool<F, { $size }> = $crate::task::TaskPool::new();
-        &TASK_POOL
-    }};
-}
-
+/// Static storage for `N` tasks running futures of type `F`.
+///
+/// A task belongs to one executor for its whole life. Its future is built
+/// in whatever context calls [`attach`](TaskBuilder::attach), moved once to
+/// the executor at spawn while still unpolled, and from then on polled and
+/// dropped only there. A spawn through the current context's own executor
+/// ([`LocalExecutor::spawn`], [`ThreadExecutor::spawn`],
+/// [`spawn`](crate::task::spawn)) stays in one context and takes any `F`;
+/// a spawn through a handle usable from elsewhere ([`ExecutorHandle::spawn`],
+/// [`EventHandlerExecutorHandle::spawn`]) may cross contexts and requires
+/// `F: Send`. Values a future acquires inside a poll, such as a lock guard
+/// held across an `.await`, are the executor's own and never move, so a
+/// future is `!Send` only for what it captures before spawn.
+///
+/// [`LocalExecutor::spawn`]: crate::local::LocalExecutor::spawn
+/// [`ThreadExecutor::spawn`]: crate::task::ThreadExecutor::spawn
+/// [`ExecutorHandle::spawn`]: crate::task::ExecutorHandle::spawn
+/// [`EventHandlerExecutorHandle::spawn`]: crate::task::EventHandlerExecutorHandle::spawn
 pub struct TaskPool<F: Future, const N: usize> {
     task_cells: [UnsafeCell<Task<F>>; N],
 }
@@ -25,24 +42,57 @@ impl<F: Future, const N: usize> TaskPool<F, N> {
         }
     }
 
+    /// Claim a free cell. `None` when every cell is in use. Any context;
+    /// O(N) in the pool size.
     pub fn alloc(&'static self) -> Option<TaskBuilder<F>> {
         self.task_cells
             .iter()
-            .find_map(|task_cell| unsafe { &mut *task_cell.get() }.claim())
-            .map(|task| Pin::static_mut(task))
-            .map(|pinned_task| TaskBuilder { task: pinned_task })
+            .find_map(|task_cell| {
+                let task = task_cell.get();
+                // SAFETY: `task` is a pool cell. The cells walked may hold
+                // tasks that an executor is polling; `claim` reads only the
+                // state word.
+                unsafe { Task::claim(task) }.then(|| NonNull::new(task).unwrap())
+            })
+            .map(|task| TaskBuilder { task: Some(task) })
     }
 }
 
+// SAFETY: a pool is shared between the contexts that allocate from it and
+// the executor that polls its cells. Access to a cell is serialized by its
+// state word: `claim` takes it, and the executor and the handle each touch
+// it only in the lifecycles that grant them access. The future crosses
+// contexts only through the spawns that require `F: Send`; the others keep
+// it in the context that built it.
 unsafe impl<F: Future, const N: usize> Sync for TaskPool<F, N> {}
 
+/// A claimed cell awaiting its future.
 pub struct TaskBuilder<F: Future + 'static> {
-    task: Pin<&'static mut Task<F>>,
+    /// The claimed cell. A pointer: stale wakers may read the cell's
+    /// control block at any time, so no reference into the cell is held.
+    /// Taken by `attach`; a builder dropped with it in place gives the cell
+    /// back.
+    task: Option<NonNull<Task<F>>>,
 }
 
 impl<F: Future> TaskBuilder<F> {
-    pub fn attach<C: FnOnce() -> F>(self, future: C) -> TaskHandle<F::Output> {
+    /// Build the future into the claimed cell and return its handle. The
+    /// handle carries the future type; see [`TaskPool`] for which spawns
+    /// require `F: Send`.
+    pub fn attach<C: FnOnce() -> F>(mut self, future: C) -> TaskHandle<F> {
         let future = future();
-        self.task.init(future)
+        let task = self.task.take().unwrap();
+        // SAFETY: `task` is the pool cell this builder holds the claim on.
+        unsafe { Task::init(task.as_ptr(), future) }
+    }
+}
+
+impl<F: Future> Drop for TaskBuilder<F> {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            // SAFETY: `task` is the pool cell this builder holds the claim
+            // on.
+            unsafe { Task::unclaim(task.as_ptr()) };
+        }
     }
 }

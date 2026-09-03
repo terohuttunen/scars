@@ -478,6 +478,16 @@ impl<'list, T: LinkedListNode<N>, N: LinkedListTag> CursorMut<'list, T, N> {
         self.current
             .map(|current| unsafe { current.as_ref() }.get_item())
     }
+
+    /// Unlink the current item and move to the one after it. `None` if the
+    /// cursor is past the end.
+    pub fn remove_current<'item>(&mut self) -> Option<Pin<&'item T>> {
+        let current = self.current?;
+        let item = unsafe { current.as_ref() }.get_item();
+        self.current = unsafe { current.as_ref() }.next.get();
+        self.list.as_mut().remove(item);
+        Some(item)
+    }
 }
 
 #[cfg(test)]
@@ -653,6 +663,47 @@ mod test {
         list.as_mut().push_back(a.as_ref());
 
         list.as_mut().remove(a.as_ref());
+        assert!(list.as_mut().pop_front().is_none());
+    }
+
+    /// A walk that removes every other item and continues past each removal.
+    #[test_case]
+    fn cursor_remove_current_advances_past_the_removed_item() {
+        let mut list = pin!(LinkedList::<Foo, Tag0>::new());
+        let a = pin!(Foo {
+            anode: Node::new(),
+            bnode: Node::new(),
+        });
+        let b = pin!(Foo {
+            anode: Node::new(),
+            bnode: Node::new(),
+        });
+        let c = pin!(Foo {
+            anode: Node::new(),
+            bnode: Node::new(),
+        });
+        list.as_mut().push_back(a.as_ref());
+        list.as_mut().push_back(b.as_ref());
+        list.as_mut().push_back(c.as_ref());
+
+        let mut cursor = list.as_mut().cursor_front_mut();
+        let removed = cursor.remove_current().unwrap();
+        assert!(&*removed as *const Foo == &*a as *const Foo);
+        assert!(&*cursor.get_item().unwrap() as *const Foo == &*b as *const Foo);
+        cursor.move_next();
+        let removed = cursor.remove_current().unwrap();
+        assert!(&*removed as *const Foo == &*c as *const Foo);
+        assert!(cursor.get_item().is_none());
+        assert!(cursor.remove_current().is_none());
+
+        assert!(!super::LinkedListNode::<Tag0>::in_list(
+            a.as_ref().get_ref()
+        ));
+        assert!(!super::LinkedListNode::<Tag0>::in_list(
+            c.as_ref().get_ref()
+        ));
+        let maybe_b = list.as_mut().pop_front();
+        assert!(&*maybe_b.unwrap() as *const Foo == &*b as *const Foo);
         assert!(list.as_mut().pop_front().is_none());
     }
 }
