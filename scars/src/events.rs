@@ -49,7 +49,9 @@ pub enum TryWaitError {
 #[cfg(feature = "multithreading")]
 #[derive(Copy, Clone, Debug)]
 pub enum WaitTimeoutError {
-    /// Timeout occurred. Contains the events that were received before timeout.
+    /// The deadline passed before the wait was satisfied. Contains the
+    /// waited events that had arrived by then; they remain pending, so a
+    /// later wait on the same set can still complete.
     Timeout(Events),
 }
 
@@ -122,7 +124,6 @@ impl AtomicWaitOutcome {
 /// let mut context = WaitEvents::builder()
 ///     .events(0b1111)
 ///     .wait_any()        // Wait for ANY event (not all)
-///     .keep_unwanted()   // Don't clear unmatched events
 ///     .build();
 /// ```
 ///
@@ -240,11 +241,6 @@ impl WaitEvents {
         self.options.no_wait_enabled()
     }
 
-    /// Check if unwanted events should be kept pending
-    pub fn keep_unwanted(&self) -> bool {
-        self.options.keep_unwanted_enabled()
-    }
-
     /// Check if all pending events should be returned and cleared
     pub fn return_all(&self) -> bool {
         self.options.return_all_enabled()
@@ -309,7 +305,6 @@ impl WaitEvents {
     /// The returned events depend on the clearing options:
     /// - **Default**: Returns only the requested events that were received
     /// - **`return_all()`**: Returns all pending events (may include unrequested events)
-    /// - **`keep_unwanted()`**: Returns only the matched events (subset of requested events)
     ///
     /// # Examples
     ///
@@ -364,7 +359,6 @@ impl WaitEvents {
     /// * `Ok(Events)` - Events were received before the deadline. The returned events depend on EventOptions:
     ///   - **Default**: Only the requested events that were received
     ///   - **`return_all()`**: All pending events that were received (may include unrequested events)
-    ///   - **`keep_unwanted()`**: Only the matched events that were received
     /// * `Err(WaitTimeoutError::Timeout(received))` - Deadline was reached. Contains events received before timeout.
     ///
     /// # Examples
@@ -445,14 +439,16 @@ impl WaitEvents {
 
                 // After syscall returns, check for any additional events that may have been sent
                 // while the thread was blocked/unblocked
-                let (consumed, _available) = self.finalize_wait(current_thread);
+                let (consumed, available) = self.finalize_wait(current_thread);
 
                 // Anything but completion means the wait was not satisfied
-                // before the deadline.
+                // before the deadline. Nothing was taken, so report what had
+                // arrived: the caller sees the progress and the events stay
+                // pending for a later attempt.
                 if self.outcome() == WaitOutcome::Completed {
                     Ok(consumed)
                 } else {
-                    Err(WaitTimeoutError::Timeout(consumed))
+                    Err(WaitTimeoutError::Timeout(available & self.events()))
                 }
             }
             ExecutionContext::Interrupt(_) => {
@@ -474,7 +470,14 @@ impl WaitEvents {
             .swap(core::ptr::null_mut(), Ordering::SeqCst)
             .is_null();
         if suspended {
-            self.consume_pending_events(thread);
+            // A suspended wait ends either satisfied or timed out. Only a
+            // satisfied one takes its events; a timeout leaves what it
+            // collected pending, so a later wait can complete on it. The
+            // non-suspending paths already follow the same rule.
+            let pending = thread.pending_events.load(Ordering::SeqCst);
+            if self.should_resume(pending) {
+                self.consume_pending_events(thread);
+            }
         }
 
         // Get the events that the kernel determined should be returned to the user
@@ -500,7 +503,6 @@ impl WaitEvents {
     /// * `Ok(Events)` - Events were immediately available. The returned events depend on EventOptions:
     ///   - **Default**: Only the requested events that were available
     ///   - **`return_all()`**: All pending events that were available (may include unrequested events)
-    ///   - **`keep_unwanted()`**: Only the matched events that were available
     /// * `Err(TryWaitError::WouldBlock(pending))` - Events are not available. Contains currently pending events.
     ///
     /// # Examples
@@ -643,7 +645,6 @@ impl WaitEvents {
 /// Builder for constructing [`WaitEvents`].
 ///
 /// Mirrors [`EventOptionsBuilder`] one transition for one: the wait mode
-/// is fixed by the first choice, `keep_unwanted` and `return_all` are
 /// mutually exclusive, and `no_wait` is reachable only from a `wait_any`
 /// mode. A sequence that yields valid [`EventOptions`] yields a valid
 /// `WaitEvents`; nothing else compiles.
@@ -654,13 +655,11 @@ impl WaitEvents {
 /// let context = WaitEvents::builder()
 ///     .events(0x05)
 ///     .wait_any()
-///     .keep_unwanted()
 ///     .build();
 ///
 /// let context = WaitEvents::builder().events(0x03).return_all().build();
 ///
 /// // None of these compile:
-/// // WaitEvents::builder().wait_any().keep_unwanted().return_all(); // exclusive
 /// // WaitEvents::builder().wait_all().no_wait();        // no_wait needs wait_any
 /// // WaitEvents::builder().no_wait().wait_all();        // the mode is already set
 /// ```
@@ -731,16 +730,6 @@ impl WaitEventsBuilder {
 
 #[cfg(feature = "multithreading")]
 impl WaitEventsBuilder<event_options_state::WaitAny> {
-    /// Keep unwanted events pending instead of clearing them
-    pub const fn keep_unwanted(
-        self,
-    ) -> WaitEventsBuilder<event_options_state::WaitAny, event_options_state::KeepUnwanted> {
-        WaitEventsBuilder {
-            events: self.events,
-            options: self.options.keep_unwanted(),
-        }
-    }
-
     /// Return and clear all pending events
     pub const fn return_all(
         self,
@@ -759,35 +748,6 @@ impl WaitEventsBuilder<event_options_state::WaitAny> {
         event_options_state::Unset,
         event_options_state::NoWait,
     > {
-        WaitEventsBuilder {
-            events: self.events,
-            options: self.options.no_wait(),
-        }
-    }
-}
-
-#[cfg(feature = "multithreading")]
-impl WaitEventsBuilder<event_options_state::WaitAll> {
-    /// Keep unwanted events pending instead of clearing them
-    pub const fn keep_unwanted(
-        self,
-    ) -> WaitEventsBuilder<event_options_state::WaitAll, event_options_state::KeepUnwanted> {
-        WaitEventsBuilder {
-            events: self.events,
-            options: self.options.keep_unwanted(),
-        }
-    }
-}
-
-#[cfg(feature = "multithreading")]
-impl<W> WaitEventsBuilder<W, event_options_state::KeepUnwanted, event_options_state::Unset> {
-    /// Non-blocking check (only available with WaitAny mode)
-    pub const fn no_wait(
-        self,
-    ) -> WaitEventsBuilder<W, event_options_state::KeepUnwanted, event_options_state::NoWait>
-    where
-        W: WaitAnyMode,
-    {
         WaitEventsBuilder {
             events: self.events,
             options: self.options.no_wait(),
@@ -822,42 +782,30 @@ mod tests {
         let default_opts = EventOptions::default();
         assert!(!default_opts.wait_any_enabled());
         assert!(!default_opts.no_wait_enabled());
-        assert!(!default_opts.keep_unwanted_enabled());
         assert!(!default_opts.return_all_enabled());
 
         // Test wait_any
         let wait_any_opts = EventOptions::wait_any();
         assert!(wait_any_opts.wait_any_enabled());
         assert!(!wait_any_opts.no_wait_enabled());
-        assert!(!wait_any_opts.keep_unwanted_enabled());
         assert!(!wait_any_opts.return_all_enabled());
 
         // Test wait_all
         let wait_all_opts = EventOptions::wait_all();
         assert!(!wait_all_opts.wait_any_enabled());
         assert!(!wait_all_opts.no_wait_enabled());
-        assert!(!wait_all_opts.keep_unwanted_enabled());
         assert!(!wait_all_opts.return_all_enabled());
 
         // Test no_wait
         let no_wait_opts = EventOptions::no_wait();
         assert!(no_wait_opts.wait_any_enabled());
         assert!(no_wait_opts.no_wait_enabled());
-        assert!(!no_wait_opts.keep_unwanted_enabled());
         assert!(!no_wait_opts.return_all_enabled());
-
-        // Test keep_unwanted chaining
-        let keep_unwanted_opts = EventOptions::wait_any().keep_unwanted();
-        assert!(keep_unwanted_opts.wait_any_enabled());
-        assert!(!keep_unwanted_opts.no_wait_enabled());
-        assert!(keep_unwanted_opts.keep_unwanted_enabled());
-        assert!(!keep_unwanted_opts.return_all_enabled());
 
         // Test return_all
         let return_all_opts = EventOptions::return_all();
         assert!(return_all_opts.wait_any_enabled());
         assert!(!return_all_opts.no_wait_enabled());
-        assert!(!return_all_opts.keep_unwanted_enabled());
         assert!(return_all_opts.return_all_enabled());
     }
 
@@ -868,7 +816,6 @@ mod tests {
         assert_eq!(context.events(), 0);
         assert!(!context.wait_any());
         assert!(!context.no_wait());
-        assert!(!context.keep_unwanted());
         assert!(!context.return_all());
 
         // Test with_events()
@@ -877,11 +824,10 @@ mod tests {
         assert!(!context.wait_any());
 
         // Test with_options()
-        let opts = EventOptions::wait_any().keep_unwanted();
+        let opts = EventOptions::wait_any();
         let context = WaitEvents::with_options(0x05, opts);
         assert_eq!(context.events(), 0x05);
         assert!(context.wait_any());
-        assert!(context.keep_unwanted());
         assert!(!context.no_wait());
         assert!(!context.return_all());
     }
@@ -902,31 +848,27 @@ mod tests {
         // Initial state
         assert!(!context.wait_any());
         assert!(!context.no_wait());
-        assert!(!context.keep_unwanted());
         assert!(!context.return_all());
 
         // Test set_options
-        let opts = EventOptions::wait_any().keep_unwanted();
+        let opts = EventOptions::wait_any();
         context.set_options(opts);
         assert!(context.wait_any());
         assert!(!context.no_wait());
-        assert!(context.keep_unwanted());
         assert!(!context.return_all());
 
         // Test options() getter
         let retrieved_opts = context.options();
         assert!(retrieved_opts.wait_any_enabled());
         assert!(!retrieved_opts.no_wait_enabled());
-        assert!(retrieved_opts.keep_unwanted_enabled());
         assert!(!retrieved_opts.return_all_enabled());
     }
 
     #[test_case]
     fn test_event_options_combinations() {
         // Test valid combinations
-        let opts1 = EventOptions::wait_all().keep_unwanted();
+        let opts1 = EventOptions::wait_all();
         assert!(!opts1.wait_any_enabled());
-        assert!(opts1.keep_unwanted_enabled());
 
         let opts2 = EventOptions::no_wait(); // Implies wait_any
         assert!(opts2.wait_any_enabled());
@@ -938,15 +880,13 @@ mod tests {
 
         // Test that EventOptions is Copy and Clone
         let opts4 = opts1;
-        assert_eq!(opts4.keep_unwanted_enabled(), opts1.keep_unwanted_enabled());
 
         let opts5 = opts1.clone();
         assert_eq!(opts5.wait_any_enabled(), opts1.wait_any_enabled());
 
         // Test bitwise operations
-        let opts6 = EventOptions::WAIT_ANY | EventOptions::KEEP_UNWANTED;
+        let opts6 = EventOptions::WAIT_ANY | EventOptions::RETURN_ALL;
         assert!(opts6.wait_any_enabled());
-        assert!(opts6.keep_unwanted_enabled());
         assert!(!opts6.no_wait_enabled());
     }
 
@@ -963,15 +903,11 @@ mod tests {
 
     #[test_case]
     fn test_event_options_debug_and_clone() {
-        let opts = EventOptions::wait_any().keep_unwanted();
+        let opts = EventOptions::wait_any();
 
         // Test Clone trait
         let cloned_opts = opts.clone();
         assert_eq!(cloned_opts.wait_any_enabled(), opts.wait_any_enabled());
-        assert_eq!(
-            cloned_opts.keep_unwanted_enabled(),
-            opts.keep_unwanted_enabled()
-        );
         assert_eq!(cloned_opts.no_wait_enabled(), opts.no_wait_enabled());
         assert_eq!(cloned_opts.return_all_enabled(), opts.return_all_enabled());
 
@@ -981,7 +917,6 @@ mod tests {
 
         // Test bitflags operations
         assert!(opts.contains(EventOptions::WAIT_ANY));
-        assert!(opts.contains(EventOptions::KEEP_UNWANTED));
         assert!(!opts.contains(EventOptions::NO_WAIT));
         assert!(opts.intersects(EventOptions::WAIT_ANY | EventOptions::NO_WAIT));
     }
@@ -994,19 +929,12 @@ mod tests {
         assert_eq!(context.events(), 0x0F);
         assert!(context.wait_any());
         assert!(!context.no_wait());
-        assert!(!context.keep_unwanted());
         assert!(!context.return_all());
 
-        // Test keep_unwanted path
-        let context = WaitEvents::builder()
-            .events(0x05)
-            .wait_all()
-            .keep_unwanted()
-            .build();
+        let context = WaitEvents::builder().events(0x05).wait_all().build();
 
         assert_eq!(context.events(), 0x05);
         assert!(!context.wait_any());
-        assert!(context.keep_unwanted());
         assert!(!context.return_all());
 
         // Test return_all path
@@ -1014,7 +942,6 @@ mod tests {
 
         assert_eq!(context.events(), 0x03);
         assert!(context.wait_any()); // return_all implies wait_any
-        assert!(!context.keep_unwanted());
         assert!(context.return_all());
 
         // Test no_wait
@@ -1032,24 +959,14 @@ mod tests {
     #[test_case]
     fn test_builder_typestate_validation() {
         // These should compile - valid combinations
-        let _valid1 = WaitEvents::builder()
-            .events(0x01)
-            .wait_all()
-            .keep_unwanted()
-            .build();
+        let _valid1 = WaitEvents::builder().events(0x01).wait_all().build();
         let _valid2 = WaitEvents::builder().events(0x01).return_all().build();
         let _valid3 = WaitEvents::builder().events(0x01).wait_any().build();
 
         // Test that we can chain other methods after typestate transitions
-        let _valid4 = WaitEvents::builder()
-            .events(0x02)
-            .wait_any()
-            .keep_unwanted()
-            .build();
+        let _valid4 = WaitEvents::builder().events(0x02).wait_any().build();
 
         // The following would NOT compile due to typestate constraints:
-        // WaitEvents::builder().wait_any().keep_unwanted().return_all(); // exclusive
-        // WaitEvents::builder().wait_any().return_all().keep_unwanted(); // exclusive
         // WaitEvents::builder().wait_all().return_all();  // return_all needs wait_any
         // WaitEvents::builder().wait_all().no_wait();     // no_wait needs wait_any
         // WaitEvents::builder().no_wait().wait_all();     // the mode is already set
@@ -1074,11 +991,8 @@ mod tests {
         agree!(wait_all);
         agree!(return_all);
         agree!(wait_any.no_wait);
-        agree!(wait_any.keep_unwanted);
         agree!(wait_any.return_all);
-        agree!(wait_all.keep_unwanted);
         agree!(return_all.no_wait);
-        agree!(wait_any.keep_unwanted.no_wait);
         agree!(wait_any.return_all.no_wait);
     }
 
@@ -1109,8 +1023,7 @@ mod tests {
         let context = WaitEvents::with_options(0b0011, EventOptions::return_all());
         assert_eq!(context.consume_mask(), Events::MAX);
 
-        // keep_unwanted takes the same set as the default
-        let context = WaitEvents::with_options(0b0101, EventOptions::wait_any().keep_unwanted());
+        let context = WaitEvents::with_options(0b0101, EventOptions::wait_any());
         assert_eq!(context.consume_mask(), 0b0101);
     }
 
@@ -1301,46 +1214,39 @@ mod tests {
         let opts1 = EventOptions::builder().wait_any().build();
         assert!(opts1.wait_any_enabled());
         assert!(!opts1.no_wait_enabled());
-        assert!(!opts1.keep_unwanted_enabled());
         assert!(!opts1.return_all_enabled());
 
         let opts2 = EventOptions::builder().wait_all().build();
         assert!(!opts2.wait_any_enabled()); // wait_all means WAIT_ANY flag is off
         assert!(!opts2.no_wait_enabled());
-        assert!(!opts2.keep_unwanted_enabled());
         assert!(!opts2.return_all_enabled());
 
         let opts3 = EventOptions::builder().return_all().build();
         assert!(opts3.wait_any_enabled()); // return_all forces wait_any
         assert!(opts3.return_all_enabled());
         assert!(!opts3.no_wait_enabled());
-        assert!(!opts3.keep_unwanted_enabled());
     }
 
     #[test_case]
     fn test_event_options_builder_combinations() {
         // Test valid combinations
-        let opts1 = EventOptions::builder().wait_any().keep_unwanted().build();
+        let opts1 = EventOptions::builder().wait_any().build();
         assert!(opts1.wait_any_enabled());
-        assert!(opts1.keep_unwanted_enabled());
         assert!(!opts1.return_all_enabled());
         assert!(!opts1.no_wait_enabled());
 
         let opts2 = EventOptions::builder().wait_any().no_wait().build();
         assert!(opts2.wait_any_enabled());
         assert!(opts2.no_wait_enabled());
-        assert!(!opts2.keep_unwanted_enabled());
         assert!(!opts2.return_all_enabled());
 
         let opts3 = EventOptions::builder().return_all().no_wait().build();
         assert!(opts3.wait_any_enabled());
         assert!(opts3.return_all_enabled());
         assert!(opts3.no_wait_enabled());
-        assert!(!opts3.keep_unwanted_enabled());
 
-        let opts4 = EventOptions::builder().wait_all().keep_unwanted().build();
+        let opts4 = EventOptions::builder().wait_all().build();
         assert!(!opts4.wait_any_enabled());
-        assert!(opts4.keep_unwanted_enabled());
         assert!(!opts4.return_all_enabled());
         assert!(!opts4.no_wait_enabled());
     }
@@ -1368,10 +1274,10 @@ mod tests {
     #[test_case]
     fn test_event_options_builder_type_safety() {
         // These should compile fine
-        let _valid1 = EventOptions::builder().wait_any().keep_unwanted().build();
+        let _valid1 = EventOptions::builder().wait_any().build();
         let _valid2 = EventOptions::builder().wait_any().return_all().build();
         let _valid3 = EventOptions::builder().return_all().no_wait().build();
-        let _valid4 = EventOptions::builder().wait_all().keep_unwanted().build();
+        let _valid4 = EventOptions::builder().wait_all().build();
 
         // Build with defaults
         let _valid5 = EventOptions::builder().build();
@@ -1379,28 +1285,18 @@ mod tests {
         // The following would NOT compile due to typestate constraints:
         // let _invalid1 = EventOptions::builder().wait_all().no_wait().build(); // no_wait requires wait_any
         // let _invalid2 = EventOptions::builder().wait_all().return_all().build(); // return_all requires wait_any
-        // let _invalid3 = EventOptions::builder().keep_unwanted().return_all().build(); // mutually exclusive
-        // let _invalid4 = EventOptions::builder().return_all().keep_unwanted().build(); // mutually exclusive
 
-        // Test that we can't call return_all after keep_unwanted
-        let _intermediate = EventOptions::builder().wait_any().keep_unwanted();
+        let _intermediate = EventOptions::builder().wait_any();
         // _intermediate.return_all(); // This would not compile
 
-        // Test that we can't call keep_unwanted after return_all
         let _intermediate = EventOptions::builder().return_all();
-        // _intermediate.keep_unwanted(); // This would not compile
     }
 
     #[test_case]
     fn test_event_options_builder_chaining() {
         // Test various chaining orders
-        let opts1 = EventOptions::builder()
-            .wait_any()
-            .keep_unwanted()
-            .no_wait()
-            .build();
+        let opts1 = EventOptions::builder().wait_any().no_wait().build();
         assert!(opts1.wait_any_enabled());
-        assert!(opts1.keep_unwanted_enabled());
         assert!(opts1.no_wait_enabled());
         assert!(!opts1.return_all_enabled());
 
@@ -1408,6 +1304,5 @@ mod tests {
         assert!(opts2.wait_any_enabled()); // forced by return_all
         assert!(opts2.return_all_enabled());
         assert!(opts2.no_wait_enabled());
-        assert!(!opts2.keep_unwanted_enabled());
     }
 }

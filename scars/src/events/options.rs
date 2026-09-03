@@ -16,9 +16,6 @@ bitflags! {
     /// // Non-blocking check for any events
     /// let opts = EventOptions::builder().wait_any().no_wait().build();
     ///
-    /// // Keep unmatched events pending
-    /// let opts = EventOptions::builder().wait_any().keep_unwanted().build();
-    ///
     /// // Get all pending events and clear them
     /// let opts = EventOptions::builder().return_all().build();
     ///
@@ -28,9 +25,8 @@ bitflags! {
     ///
     /// The builder prevents invalid combinations at compile time:
     /// ```rust,ignore
-    /// // These won't compile:
+    /// // This won't compile:
     /// // EventOptions::builder().wait_all().no_wait().build(); // no_wait requires wait_any
-    /// // EventOptions::builder().keep_unwanted().return_all().build(); // mutually exclusive
     /// ```
     ///
     /// Simple constructors:
@@ -40,7 +36,7 @@ bitflags! {
     /// let opts = EventOptions::no_wait();
     ///
     /// // Manual flag combination (not recommended)
-    /// let opts = EventOptions::WAIT_ANY | EventOptions::KEEP_UNWANTED;
+    /// let opts = EventOptions::WAIT_ANY | EventOptions::RETURN_ALL;
     /// ```
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct EventOptions: u8 {
@@ -49,9 +45,6 @@ bitflags! {
 
         /// Don't block, return immediately (non-blocking check)
         const NO_WAIT = 0b0010;
-
-        /// Keep unwanted/unreceived events pending instead of clearing them
-        const KEEP_UNWANTED = 0b0100;
 
         /// Return all pending events and clear them all
         const RETURN_ALL = 0b1000;
@@ -86,16 +79,6 @@ impl EventOptions {
         Self::builder().wait_any().no_wait().build()
     }
 
-    /// Keep unwanted events pending (can be combined with other options)
-    ///
-    /// **Alternative**: Can also use the builder pattern:
-    /// ```rust,ignore
-    /// EventOptions::builder().wait_any().keep_unwanted().build()
-    /// ```
-    pub const fn keep_unwanted(self) -> Self {
-        self.union(Self::KEEP_UNWANTED)
-    }
-
     /// Return and clear all pending events (implies WAIT_ANY)
     ///
     /// For more complex combinations, use `EventOptions::builder().return_all()...`
@@ -115,11 +98,6 @@ impl EventOptions {
         self.contains(Self::NO_WAIT)
     }
 
-    /// Check if unwanted events should be kept pending
-    pub const fn keep_unwanted_enabled(self) -> bool {
-        self.contains(Self::KEEP_UNWANTED)
-    }
-
     /// Check if all pending events should be returned and cleared
     pub const fn return_all_enabled(self) -> bool {
         self.contains(Self::RETURN_ALL)
@@ -132,13 +110,13 @@ pub(crate) mod event_options_state {
     pub struct WaitAny;
     pub struct WaitAll;
     pub struct NoWait;
-    pub struct KeepUnwanted;
     pub struct ReturnAll;
 }
 
 /// Builder for EventOptions with compile-time validation
 ///
-/// Prevents invalid combinations like `keep_unwanted() + return_all()` at compile time.
+/// Prevents invalid combinations, such as `no_wait()` from a `wait_all`
+/// mode, at compile time.
 ///
 /// # Examples
 ///
@@ -146,10 +124,9 @@ pub(crate) mod event_options_state {
 /// // Basic patterns
 /// let opts = EventOptions::builder().wait_any().build();
 /// let opts = EventOptions::builder().wait_all().no_wait().build(); // Compile error!
-/// let opts = EventOptions::builder().return_all().keep_unwanted().build(); // Compile error!
 ///
 /// // Valid combinations
-/// let opts = EventOptions::builder().wait_any().keep_unwanted().build();
+/// let opts = EventOptions::builder().wait_any().no_wait().build();
 /// let opts = EventOptions::builder().return_all().build(); // Implies wait_any
 /// ```
 pub struct EventOptionsBuilder<
@@ -229,20 +206,6 @@ impl EventOptionsBuilder {
 
 // From WaitAny state
 impl EventOptionsBuilder<event_options_state::WaitAny> {
-    /// Keep unwanted events pending
-    pub const fn keep_unwanted(
-        self,
-    ) -> EventOptionsBuilder<
-        event_options_state::WaitAny,
-        event_options_state::KeepUnwanted,
-        event_options_state::Unset,
-    > {
-        EventOptionsBuilder {
-            options: self.options.union(EventOptions::KEEP_UNWANTED),
-            _phantom: core::marker::PhantomData,
-        }
-    }
-
     /// Return and clear all pending events
     pub const fn return_all(
         self,
@@ -274,37 +237,8 @@ impl EventOptionsBuilder<event_options_state::WaitAny> {
 
 // From WaitAll state - more restricted
 impl EventOptionsBuilder<event_options_state::WaitAll> {
-    /// Keep unwanted events pending
-    pub const fn keep_unwanted(
-        self,
-    ) -> EventOptionsBuilder<
-        event_options_state::WaitAll,
-        event_options_state::KeepUnwanted,
-        event_options_state::Unset,
-    > {
-        EventOptionsBuilder {
-            options: self.options.union(EventOptions::KEEP_UNWANTED),
-            _phantom: core::marker::PhantomData,
-        }
-    }
-
     // NOTE: no_wait() and return_all() are not available from WaitAll state
     // as they require WAIT_ANY semantics
-}
-
-impl<W> EventOptionsBuilder<W, event_options_state::KeepUnwanted, event_options_state::Unset> {
-    /// Non-blocking check (only available with WaitAny mode)
-    pub const fn no_wait(
-        self,
-    ) -> EventOptionsBuilder<W, event_options_state::KeepUnwanted, event_options_state::NoWait>
-    where
-        W: WaitAnyMode,
-    {
-        EventOptionsBuilder {
-            options: self.options.union(EventOptions::NO_WAIT),
-            _phantom: core::marker::PhantomData,
-        }
-    }
 }
 
 impl<W> EventOptionsBuilder<W, event_options_state::ReturnAll, event_options_state::Unset> {
@@ -336,11 +270,7 @@ impl fmt::Display for EventOptions {
             write!(f, "WAIT_ALL")?;
         }
 
-        for (flag, name) in [
-            (Self::NO_WAIT, "NO_WAIT"),
-            (Self::KEEP_UNWANTED, "KEEP_UNWANTED"),
-            (Self::RETURN_ALL, "RETURN_ALL"),
-        ] {
+        for (flag, name) in [(Self::NO_WAIT, "NO_WAIT"), (Self::RETURN_ALL, "RETURN_ALL")] {
             if self.contains(flag) {
                 write!(f, " | {name}")?;
             }
