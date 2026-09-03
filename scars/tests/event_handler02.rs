@@ -6,7 +6,7 @@ use core::pin::Pin;
 use scars::EventTimer;
 use scars::Events;
 use scars::Stack;
-use scars::events::handler::{EventHandler, EventHandlerFn};
+use scars::events::{EventHandler, EventHandlerFn};
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};

@@ -12,7 +12,7 @@
 use scars::CoreId;
 use scars::Events;
 use scars::Stack;
-use scars::events::handler::{EventHandler, EventHandlerFn};
+use scars::events::{EventHandler, EventHandlerFn};
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicU8, Ordering};
 use scars::thread::{Thread, ThreadFn};

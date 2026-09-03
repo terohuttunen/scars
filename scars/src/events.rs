@@ -7,10 +7,14 @@ pub(crate) mod raw;
 pub mod reference;
 pub mod sender;
 
+pub use builder::{EventHandlerBuilder, EventHandlerHandle};
+pub use handler::{EventHandler, EventHandlerFn};
 pub use options::EventOptions;
+pub use reference::EventHandlerRef;
+pub use sender::{EventReceiver, EventSender};
+
 #[cfg(feature = "multithreading")]
 use options::{EventOptionsBuilder, WaitAnyMode, event_options_state};
-pub use sender::EventSender;
 
 use crate::sync::atomic::AtomicU32;
 // Imports used only by the thread-wait path (`WaitEvents`).
