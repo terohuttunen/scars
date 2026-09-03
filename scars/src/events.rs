@@ -30,12 +30,10 @@ pub type Events = u32;
 /// Type alias for atomic event mask values
 pub type AtomicEvents = AtomicU32;
 
-/// System-level event constant used by the async executor
-pub const EXECUTOR_WAKEUP_EVENT: Events = 1u32 << 28;
-
-/// Default event delivered by interrupt `OnInterrupt` polling. Reserved
-/// alongside [`EXECUTOR_WAKEUP_EVENT`], which takes the bit below it.
-pub const DEFAULT_INTERRUPT_EVENT: Events = 1u32 << 29;
+/// Event reserved by the kernel to wake an async executor.
+///
+/// The highest event, so applications have the whole range below it.
+pub const EXECUTOR_WAKEUP_EVENT: Events = 1 << (Events::BITS - 1);
 
 /// Error returned by try_wait when events are not immediately available
 #[cfg(feature = "multithreading")]
