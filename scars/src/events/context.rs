@@ -1,3 +1,9 @@
+//! Event handler execution context.
+//!
+//! An event handler runs inside the service call's interrupt context but
+//! needs its own identity while it does, so that local-storage lookups
+//! resolve to the handler's namespace rather than the interrupt's.
+
 use super::raw::RawEventHandler;
 use crate::interrupt::RawInterruptHandler;
 

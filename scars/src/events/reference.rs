@@ -1,3 +1,11 @@
+//! Reference to an event handler.
+//!
+//! [`EventHandlerRef`] is the event-handler member of the kernel's
+//! reference family, alongside [`ThreadRef`](crate::thread::ThreadRef)
+//! and [`InterruptRef`](crate::interrupt::InterruptRef): a
+//! `Copy` handle to a live handler, usable where the owning
+//! `EventHandlerHandle` is not in scope.
+
 use super::raw::RawEventHandler;
 use crate::events::Events;
 use crate::kernel::scheduler::Scheduler;

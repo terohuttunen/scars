@@ -1,3 +1,15 @@
+//! How a wait selects and takes events.
+//!
+//! [`EventOptions`] carries three independent choices: whether one waited
+//! event satisfies the wait or all of them (`WAIT_ANY`), whether the wait
+//! may suspend (`NO_WAIT`), and whether completing it takes the whole
+//! pending set rather than just the waited one (`RETURN_ALL`).
+//!
+//! [`EventOptionsBuilder`] applies typestates so only meaningful
+//! combinations exist: the wait mode is fixed by the first choice, and
+//! the options that imply `wait_any` are unreachable from a `wait_all`
+//! mode.
+
 use bitflags::bitflags;
 use core::fmt;
 

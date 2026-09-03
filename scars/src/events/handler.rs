@@ -1,3 +1,65 @@
+//! Event handlers: software interrupts raised by sending events.
+//!
+//! An [`EventHandler`] binds a closure to an interrupt priority and a
+//! core. Sending it events queues it on that core, where the scheduler
+//! runs the closure at that priority. Nothing else invokes it; a handler
+//! has no hardware interrupt number of its own, which is the only way it
+//! differs from an interrupt at the same priority.
+//!
+//! Both parameters are const generics. `PRIO` must be an interrupt
+//! priority; a thread priority fails the assertion in
+//! [`EventHandler::new`] at compile time. `CORE` names the core the
+//! handler runs on and defaults to [`CoreId::DEFAULT`]; a send from any
+//! core is routed to that one and delivered there.
+//!
+//! ```rust,ignore
+//! type HandlerF = impl EventHandlerFn;
+//! static HANDLER: EventHandler<{ Priority::interrupt(1) }, HandlerF> =
+//!     EventHandler::new();
+//!
+//! #[scars::init]
+//! #[define_opaque(HandlerF)]
+//! fn init() {
+//!     let sender = HANDLER.init().attach(|| { /* runs in interrupt context */ }).sender();
+//!     sender.send_events(0x1);
+//! }
+//! ```
+//!
+//! On a target with more than one core, `CORE` selects where the handler
+//! runs. It is declared and attached on whichever core executes `init`,
+//! and runs on the core it names:
+//!
+//! ```rust,ignore
+//! type BlinkF = impl EventHandlerFn;
+//!
+//! // `init` runs on core 0; this handler runs on core 1.
+//! static BLINK: EventHandler<{ Priority::interrupt(1) }, BlinkF, { CoreId::new(1) }> =
+//!     EventHandler::new();
+//!
+//! const TICK: Events = 1 << 0;
+//!
+//! #[scars::init]
+//! #[define_opaque(BlinkF)]
+//! fn init() {
+//!     let sender = BLINK
+//!         .init()
+//!         .attach(|| {
+//!             // Interrupt context on core 1, whichever core sent the event.
+//!             debug_assert_eq!(CoreId::current(), CoreId::new(1));
+//!         })
+//!         .sender();
+//!
+//!     // Queued on core 1 and dispatched by that core's scheduler.
+//!     sender.send_events(TICK);
+//! }
+//! ```
+//!
+//! [`CoreId::new`] asserts the index is below the khal's `NUM_CORES`, so
+//! naming a core the target does not have fails to compile.
+//!
+//! The closure runs in interrupt context and must return; it cannot wait
+//! for events or block on anything else.
+
 use super::{builder::EventHandlerBuilder, raw::RawEventHandler};
 
 use crate::kernel::hal::CoreId;

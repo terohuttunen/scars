@@ -1,3 +1,9 @@
+//! The pending event set owned by an event handler.
+//!
+//! Bits accumulate here as senders set them and are cleared by the wait
+//! or handler that takes them. Every operation is a single atomic, so
+//! producers on any core and in any context need no lock.
+
 use crate::events::{AtomicEvents, Events};
 use crate::sync::atomic::Ordering;
 

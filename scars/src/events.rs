@@ -1,3 +1,97 @@
+//! Events: the asynchronous communication primitive of SCARS.
+//!
+//! An event is a notification sent to a single recipient, either a thread
+//! or an event handler. Sending neither blocks nor fails and is permitted
+//! from any context, including an interrupt handler. A recipient retains
+//! the events sent to it until it takes them: a thread takes them by
+//! waiting, an event handler by running.
+//!
+//! Events are the only primitive that crosses cores. The locks underlying
+//! the others are per-core and raise
+//! [`RuntimeError::WrongCore`](crate::kernel::RuntimeError::WrongCore)
+//! outside the core that owns them, restricting a channel, condvar or
+//! mutex to threads on that core. A send to a recipient owned by another
+//! core is routed to that core and delivered there.
+//!
+//! Events are identified by bit position. A single [`Events`] value
+//! therefore denotes a set of events, as does a recipient's outstanding
+//! set, which allows one wait to name several events and independent
+//! senders to deliver without coordination.
+//!
+//! # Recipients
+//!
+//! Delivery differs by recipient kind:
+//!
+//! - A **thread** has the events added to its outstanding set, and is
+//!   woken if they complete a set it is waiting for. It handles them at
+//!   its own priority, on its own stack, and may block.
+//! - An **event handler** ([`EventHandler`]) is a software interrupt.
+//!   Delivery queues it on the core it is bound to, where it runs at its
+//!   own interrupt priority through its own
+//!   [`LocalStorage`](crate::local::LocalStorage), and may not block.
+//!
+//! # Senders
+//!
+//! [`EventSender`] is a `Copy` handle that delivers to the recipient which
+//! produced it, with that recipient's type erased. Any `'static` type
+//! implementing [`EventReceiver`] produces one through `sender()`. The
+//! kernel implements the trait for threads and for event handlers; the
+//! async executors forward to it.
+//!
+//! # Event handlers
+//!
+//! An [`EventHandler`] is declared with an interrupt priority, asserted at
+//! construction. It is equivalent to a hardware interrupt at that priority
+//! apart from how it is raised: it has no interrupt number, and the
+//! scheduler dispatches it from the service call once events are pending
+//! for it. Any context able to send events can raise one.
+//!
+//! Interrupt semantics apply in full. A handler preempts threads and
+//! lower-priority handlers, is preempted by higher-priority handlers, and
+//! is mutually exclusive with handlers of equal priority. The core's
+//! interrupt threshold is raised to the handler's priority for the
+//! duration of the call. A handler must run to completion; waiting for
+//! events or otherwise blocking raises
+//! [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation).
+//!
+//! # Waiting
+//!
+//! [`WaitEvents`] is the thread-side wait and requires the
+//! `multithreading` feature. It holds the waited events together with the
+//! [`EventOptions`] governing the wait, and is reusable: each call resets
+//! the outcome of the previous one.
+//!
+//! | Call | Blocks | Result |
+//! | --- | --- | --- |
+//! | [`wait`](WaitEvents::wait) | until satisfied | the events taken |
+//! | [`wait_until`](WaitEvents::wait_until) | until satisfied or the deadline | `Ok(taken)`, or [`WaitTimeoutError`] |
+//! | [`try_wait`](WaitEvents::try_wait) | never | `Ok(taken)`, or [`TryWaitError`] |
+//! | [`peek`](WaitEvents::peek) | never | the waited events currently outstanding |
+//!
+//! Waiting is permitted only from a thread. From an interrupt handler
+//! these raise
+//! [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation).
+//! A wait able to suspend is further forbidden to the idle thread, and so
+//! to code running in its context such as `init`.
+//!
+//! # What a wait takes
+//!
+//! A wait takes events from the outstanding set only on completion. The
+//! wait mode determines completion: `wait_all`, the default, requires
+//! every waited event; `wait_any` requires one. A wait that ends
+//! otherwise, by timeout or unsatisfied without blocking, takes nothing. A
+//! partly matched `wait_all` therefore retains what it accumulated, and a
+//! subsequent wait on the same set can complete. [`TryWaitError`] and
+//! [`WaitTimeoutError`] report the retained events.
+//!
+//! On completion a wait takes the events it named. `return_all` widens
+//! this to the entire outstanding set, including events it did not name.
+//!
+//! # Reserved events
+//!
+//! [`EXECUTOR_WAKEUP_EVENT`] is reserved by the kernel to wake an async
+//! executor, and must not be sent by applications.
+//!
 pub mod builder;
 pub(crate) mod context;
 pub mod handler;
