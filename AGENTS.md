@@ -215,6 +215,24 @@ selects an integration test binary (`--test NAME`) and is dropped for a
 Going through the `sim` board instead links defmt, which a bare
 `cargo test --lib` cannot satisfy (`undefined symbol: _defmt_timestamp`).
 
+**Running Unit Tests Under Miri**:
+
+The same tests run under Miri, which catches aliasing and provenance
+errors the assertions cannot. This does not go through `xtask`, since
+`cargo miri` builds the dependency graph itself:
+
+```bash
+MIRIFLAGS=-Zmiri-tree-borrows cargo miri test -p scars \
+    --target x86_64-unknown-linux-gnu --features khal-test --lib
+```
+
+Tree Borrows is required. Stacked Borrows rejects the intrusive
+`container_of` that the queues and lists use to reach an item from its
+node, because the node pointer's provenance does not cover the item.
+
+`scars/src/lib.rs` exports `miri_start` under `#[cfg(all(test, miri))]`,
+since the harness is `no_main` and boots through the HAL's `main` symbol.
+
 **Example Unit Test**:
 ```rust
 #[cfg(test)]
