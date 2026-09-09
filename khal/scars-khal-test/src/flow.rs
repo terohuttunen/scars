@@ -30,8 +30,14 @@ impl CoreController for TestHal {
         // which exits the process). No actual context switch occurs.
         Self::set_current_thread_context(context);
         let ctx = unsafe { &*context };
-        let main_fn: fn(Option<NonNull<u8>>) = unsafe { core::mem::transmute(ctx.main_fn) };
-        main_fn(ctx.argument);
+        let main_fn: unsafe extern "C" fn(*mut core::ffi::c_void) =
+            unsafe { core::mem::transmute(ctx.main_fn) };
+        unsafe {
+            main_fn(
+                ctx.argument
+                    .map_or(core::ptr::null_mut(), |arg| arg.as_ptr().cast()),
+            )
+        };
         unreachable!("idle thread returned in test harness");
     }
 

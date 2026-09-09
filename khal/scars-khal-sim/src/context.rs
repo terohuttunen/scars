@@ -161,8 +161,15 @@ extern "C" fn thread_main_wrapper(arg: *mut libc::c_void) -> *mut libc::c_void {
         libc::pthread_sigmask(libc::SIG_UNBLOCK, set.as_mut_ptr(), core::ptr::null_mut());
     }
 
-    let main_fn: fn(Option<NonNull<u8>>) = unsafe { core::mem::transmute(context.main_fn) };
-    main_fn(context.argument);
+    let main_fn: unsafe extern "C" fn(*mut core::ffi::c_void) =
+        unsafe { core::mem::transmute(context.main_fn) };
+    unsafe {
+        main_fn(
+            context
+                .argument
+                .map_or(core::ptr::null_mut(), |arg| arg.as_ptr().cast()),
+        )
+    };
 
     core::ptr::null_mut()
 }
