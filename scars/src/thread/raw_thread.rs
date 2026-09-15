@@ -299,7 +299,7 @@ impl RawThread {
     pub unsafe fn init_at(this: *mut Self) {
         unsafe {
             #[cfg(feature = "multithreading")]
-            (*this).wait_entry.init_for::<Self>(&*this);
+            (*this).wait_entry.init_for::<Self>(this);
             // Bind the pending-work entry's receiver. The scheduler may
             // dispatch via this entry from any core (cross-core start
             // posts onto the target's deferred-work queue); binding

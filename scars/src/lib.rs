@@ -9,6 +9,14 @@
 #![feature(type_alias_impl_trait)]
 #![feature(never_type)]
 #![reexport_test_harness_main = "test_main"]
+// Miri looks for a Rust entry point in the crate it interprets; the test
+// harness is `no_main` and boots through the HAL's `main` symbol.
+#[cfg(all(test, miri))]
+#[unsafe(no_mangle)]
+fn miri_start(_argc: isize, _argv: *const *const u8) -> isize {
+    crate::kernel::start_kernel()
+}
+
 #[macro_use]
 pub mod kernel;
 pub mod api;

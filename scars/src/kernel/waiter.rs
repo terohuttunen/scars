@@ -48,9 +48,13 @@ impl WaitQueueEntry {
 
     /// Wire `owner` as the receiver of the on-resume callback. The
     /// generic trampoline is monomorphized per `H`.
-    pub fn init_for<H: WaitQueueEntryHandler>(&mut self, owner: &'static H) {
+    ///
+    /// # Safety
+    /// `owner` must point to an `H` that stays valid for as long as the
+    /// entry can be notified.
+    pub unsafe fn init_for<H: WaitQueueEntryHandler>(&mut self, owner: *const H) {
         self.on_resume = waiter_trampoline::<H>;
-        self.arg = owner as *const H as *const ();
+        self.arg = owner as *const ();
     }
 
     pub fn notify(&self) {

@@ -210,7 +210,7 @@ impl<F: Future> Task<F> {
             // Bind the wait entry's receiver now that the `RawTask` is
             // at its final address, so a notifier can resume the task.
             let raw_ptr = task.raw.as_mut_ptr();
-            (*raw_ptr).waiter.init_for::<RawTask>(&*raw_ptr);
+            (*raw_ptr).waiter.init_for::<RawTask>(raw_ptr);
 
             task.future.write(future);
             task.state
