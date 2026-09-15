@@ -246,3 +246,61 @@ mod tests {
 - All priority ceiling protocol based synchronization primitives require const generic priority ceiling parameter
 - Avoid monomorphization of generic functions. Generic code should be used for ergonomics in the
   interface, but the underlying implementation should not generate new code for each instantiation.
+
+## Documentation Style
+
+Comments state the contract the type system cannot: execution context,
+blocking, priority effects, locking, memory ordering, and bounds. Each
+sentence is a contract, an invariant, or a mechanism.
+
+### Required comments
+
+- **Module header (`//!`)**: what the module provides, the invariants it
+  maintains across its items, and the execution contexts it serves
+  (thread, interrupt handler, idle and `init`, any core).
+- **Public items (`///`)**: the contract, covering where applicable:
+  effect; calling context (thread only, interrupt-safe, any context,
+  forbidden from idle and `init`); blocking behavior (never, until a
+  condition, bounded by a deadline); priority effects (ceiling raised,
+  threshold changed, preemption disabled); `RuntimeError` variants raised
+  and the misuse that raises each; execution bound when it is not O(1),
+  in terms of what (waiters, queue length). O(1) goes unstated.
+- **`# Safety` on every `unsafe fn`**: the preconditions the caller
+  upholds, each checkable: pointer validity, claim or lock held, `'static`
+  or pinning, exclusive access.
+- **`// SAFETY:` on every `unsafe` block**: why the preconditions hold at
+  this call site. The argument, not a restatement of the contract.
+- **Fields of kernel structs**: meaning, the lock or state that protects
+  the field, its writers, valid values. A state word lists its
+  transitions: from, to, and the operation that moves it.
+- **Memory ordering**: every non-`Relaxed` operation names the operation
+  it pairs with. A `Relaxed` operation on shared state states why it
+  suffices.
+- **Lock sites**: the racing operation the lock is held against, by name.
+- **Architecture boundaries** (inline asm, vector tables, context switch):
+  register and stack layout assumptions, exception state, and the
+  hardware guarantees relied on.
+
+### Voice
+
+Present tense, declarative, terse. Technical register throughout.
+
+Excluded:
+
+- Rationale against alternatives or past designs: "rather than X",
+  "instead of", "no longer", "no X, no Y".
+- Restating a visibility modifier or `#[cfg]` gate in prose.
+- Positional references: "above", "below", "the loop earlier". Name the
+  function or relationship.
+- Sequencing as narrative: "first", "then". State the invariant that
+  forces the order.
+- Metaphors, analogies, comparisons to other code ("identical to X").
+- Dismissive asides: "harmless", "no-op for the other cases".
+- Meta-commentary on the design: "the only X", "what makes this
+  race-free".
+- Explaining a property visible in the signature.
+- Naming a higher-level abstraction from a lower-level module; describe
+  the mechanism at the module's own layer.
+
+Use the exact feature name when a configuration must be mentioned
+("without `multithreading`", since the idle thread is still a thread).
