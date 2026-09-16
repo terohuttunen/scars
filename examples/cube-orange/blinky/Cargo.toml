@@ -1,0 +1,21 @@
+[package]
+name = "blinky"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+scars = { path = "../../../scars", optional = true }
+defmt = "1.0.1"
+
+[features]
+default = []
+chip-stm32h743v = ["scars/chip-stm32h743v"]
+
+# Out-of-workspace example crates don't inherit workspace profiles.
+[profile.release]
+codegen-units = 1
+incremental = false
+lto = 'fat'
+opt-level = 3
+panic = "abort"
+debug = true

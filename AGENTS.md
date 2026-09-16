@@ -66,6 +66,42 @@ A 3-pin debug connector carries SWCLK, GND and SWDIO only, with no RESET
 line, so `--connect-under-reset` cannot work over one. `fruit-jam` omits
 it; `pico-2` still passes it, untested.
 
+### Bootloader-loaded boards
+
+`cube-orange` has no debug probe. Its runner is `cargo xtask upload`,
+which drives the Cube's resident ArduPilot bootloader over the USB
+CDC-ACM port with the PX4 serial protocol: sync, identify, chip erase,
+`PROG_MULTI` in 252-byte chunks, CRC verify, reboot. `--usb VID:PID`
+selects the port through sysfs, `--board-id` is the board type the
+bootloader must report, `--base` the application load address the ELF
+must be linked at; `--identify` prints the bootloader's report and
+exits. The tty is `root:dialout`; open it (`sudo chmod a+rw
+/dev/ttyACM0`) or join the group before uploading.
+
+The bootloader enumerates for five seconds after power-up and then
+boots the application. An application without a USB stack never
+re-enters it, so a power cycle (USB replug) precedes each upload; the
+uploader polls for the window for `--wait` seconds. Under Qubes the
+re-enumeration can drop the USB passthrough; re-attach the device
+before the upload.
+
+The bootloader owns the first 128 KB of flash. The board manifest's
+`[env]` overrides (`SCARS_STM32H7_FLASH_ORIGIN`, `_LENGTH`) link the
+image behind it. The khal's `__pre_init` and `init` return the core to
+its reset state (CONTROL, MPU, SysTick, NVIC, system handler
+priorities, BASEPRI/PRIMASK), the RCC to HSI, and the Sleep-mode
+peripheral clock enables (`RCC_*LPENR`) to their reset values: the
+bootloader's ChibiOS clears those with the run-mode enables, which
+stops the kernel timer at the first idle `wfi`. The PAC's `.reset()`
+cannot restore them, since its SVD declares 0 as their reset value.
+
+The Cube's FMU LED is PE12, open-drain, active-low; the bootloader
+flickers it during its window. `examples/cube-orange/blinky` drives it
+from a thread.
+
+`test_runner = "none"`: without a probe there is no RTT or semihosting
+channel, so `test` and `bench` skip the board.
+
 ### Adding a board
 
 1. Drop a `boards/<name>.toml` next to the existing ones; mirror the closest

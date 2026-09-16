@@ -37,6 +37,8 @@ exclude = [
     # pattern). `hello` would otherwise collide with examples/sim/hello.
     "examples/rp2350/hello",
     "examples/rp2350/multicore_start",
+    # Board-specific Cube Orange example; driven via --manifest-path.
+    "examples/cube-orange/blinky",
 ]
 default-members = [
     "khal/scars-khal-e310x",

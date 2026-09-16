@@ -1,0 +1,36 @@
+# CubePilot Cube Orange — STM32H743 (Cortex-M7), 2 MB flash, 512 KB AXI
+# SRAM, 24 MHz crystal.
+#
+# The first 128 KB of flash hold the resident ArduPilot bootloader; the
+# `[env]` overrides link the image behind it, and the runner's `--base`
+# names the same address. The bootloader enumerates as a USB CDC-ACM
+# port for five seconds after power-up and then boots the application,
+# so a power cycle (USB replug) precedes each upload. `--usb` selects
+# the port by USB id; `--board-id` is the bootloader's board type
+# (ArduPilot `AP_HW_CUBEORANGE`), refused on mismatch.
+#
+# No debug probe: `test_runner = "none"` skips `test` and `bench`.
+name = "cube-orange"
+target = "thumbv7em-none-eabihf"
+package = "scars"
+features = ["chip-stm32h743v"]
+kernel_features = ["bench-large"]
+test_runner = "none"
+examples_dirs = ["examples/cube-orange", "examples/stm32h7", "examples/shared"]
+
+[linker]
+script = "khal/scars-khal-stm32h7/default.lds"
+rustflags = ["-Ctarget-cpu=cortex-m7"]
+
+[runner]
+program = "cargo"
+args = [
+    "xtask", "upload",
+    "--usb", "2dae:1017",
+    "--board-id", "140",
+    "--base", "0x08020000",
+]
+
+[env]
+SCARS_STM32H7_FLASH_ORIGIN = "0x08020000"
+SCARS_STM32H7_FLASH_LENGTH = "1920K"
