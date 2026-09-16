@@ -1,8 +1,11 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
 
+use core::arch::{asm, naked_asm};
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
+use cortex_m::peripheral::{NVIC, SCB, SYST};
+use cortex_m::register::basepri;
 use cortex_m_rt::entry;
 pub use defmt::println as printk;
 pub use defmt::println as printkln;
@@ -12,6 +15,8 @@ use scars_khal::*;
 
 pub use stm32h7::*;
 
+#[cfg(feature = "stm32h743v")]
+pub use stm32h7::stm32h743v as pac;
 #[cfg(feature = "stm32h753v")]
 pub use stm32h7::stm32h753v as pac;
 
@@ -26,6 +31,31 @@ defmt::timestamp!("{=u32:us}", 0);
 #[defmt::panic_handler]
 fn defmt_panic() -> ! {
     cortex_m::asm::udf()
+}
+
+/// Runs from the reset handler before RAM initialization, on the stack
+/// pointer the entry path arrived with. Selects the main stack pointer
+/// for thread mode and clears the FP context flag: a resident bootloader
+/// that ran its threads on the process stack jumps with CONTROL.SPSEL
+/// set, which would leave the kernel's init on PSP and exceptions on MSP
+/// sharing one stack top. Both pointers hold the vector table's stack
+/// value at this point, so the switch loses nothing. Disables the MPU
+/// ahead of the RAM initialization that follows, since a bootloader's
+/// region map may exclude the RAM the image is linked into.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __pre_init() {
+    naked_asm!(
+        "movs   r0, #0",
+        "msr    control, r0",
+        // MPU_CTRL
+        "movw   r1, #0xed94",
+        "movt   r1, #0xe000",
+        "str    r0, [r1]",
+        "dsb",
+        "isb",
+        "bx     lr",
+    );
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -64,22 +94,103 @@ impl STM32H7 {
     }
 }
 
-/// Default clock config: HSI 64 MHz, no PLL, VOS scale 3. Keeps the
-/// board minimally configured so we can boot and run the kernel timer
-/// deterministically. Apps targeting full 400/480 MHz operation must
-/// replace this (PLL1, voltage scaling, SMPS — all H7-specific).
-fn configure_default_clocks() -> ClockFrequencies {
-    // HSI is on by default after reset and clocks SYSCLK at 64 MHz.
-    // We don't touch RCC.CR / RCC.CFGR — the reset state already
-    // gives us HSI → SYSCLK → HCLK → CPU. The flash latency default
-    // of 7 wait states is conservative but works at all defaults.
-    //
-    // APB1 prescaler defaults to /2 (D2PPRE1), so APB1 timer clock =
-    // pclk1 × 2 = 64 MHz.
+/// Drives the core's exception state to its reset values: SysTick
+/// stopped and unpended, every NVIC line disabled and unpended, the
+/// system handlers at priority 0 with no priority grouping and the
+/// configurable fault handlers disabled, the CCR trap enables clear,
+/// BASEPRI at 0, PRIMASK and FAULTMASK clear. A resident bootloader
+/// hands off with its own lines enabled or pending, SysTick counting,
+/// its handler priorities in place and BASEPRI raised; a stray SysTick
+/// or a pending line of a peripheral whose clock the bootloader gated
+/// would otherwise dispatch into the kernel before any handler is
+/// registered, and an SVCall left below a raised BASEPRI escalates to
+/// HardFault.
+fn reset_core_state(syst: &mut SYST, nvic: &mut NVIC, scb: &mut SCB) {
+    const ICSR_PENDSTCLR: u32 = 1 << 25;
+    const ICSR_PENDSVCLR: u32 = 1 << 27;
+    const FPCCR_LSPACT: u32 = 1 << 0;
+    const SCR_SLEEP_MODES: u32 = 0b1_0110;
+    const AIRCR_VECTKEY: u32 = 0x05fa << 16;
+    const SHCSR_FAULT_ENABLES: u32 = 0b111 << 16;
+    const CCR_TRAPS: u32 = 0b11_1011;
+    syst.disable_interrupt();
+    syst.disable_counter();
+    unsafe {
+        scb.icsr.write(ICSR_PENDSTCLR | ICSR_PENDSVCLR);
+        // SLEEPDEEP would turn the idle `wfi` into a Stop-mode entry
+        // that halts the kernel timer's clock.
+        scb.scr.modify(|r| r & !SCR_SLEEP_MODES);
+        // A lazy FP save left active by the bootloader would land on
+        // its stack at the first FP instruction.
+        (*cortex_m::peripheral::FPU::PTR)
+            .fpccr
+            .modify(|r| r & !FPCCR_LSPACT);
+    }
+    for reg in 0..MAX_INTERRUPT_NUMBER.div_ceil(32) {
+        unsafe {
+            nvic.icer[reg].write(u32::MAX);
+            nvic.icpr[reg].write(u32::MAX);
+        }
+    }
+    for prio in scb.shpr.iter() {
+        unsafe {
+            prio.write(0);
+        }
+    }
+    unsafe {
+        scb.aircr.write(AIRCR_VECTKEY);
+        scb.shcsr.modify(|r| r & !SHCSR_FAULT_ENABLES);
+        scb.ccr.modify(|r| r & !CCR_TRAPS);
+        basepri::write(0);
+        asm!("cpsie f", "cpsie i", options(nomem, nostack));
+    }
+}
+
+/// Drives the RCC to the clock tree the khal runs on: HSI at 64 MHz as
+/// SYSCLK, every domain and bus prescaler at /1, PLL1-3 and HSE off.
+/// The state is reached from any configuration a bootloader hands off,
+/// so the TIM2 kernel clock is 64 MHz on every entry path. Flash
+/// latency and voltage scaling stay as found: both are valid for any
+/// lower frequency.
+fn configure_clocks() -> ClockFrequencies {
+    let rcc = unsafe { &*pac::RCC::ptr() };
+
+    rcc.cr().modify(|_, w| w.hsion().on().hsidiv().div1());
+    while rcc.cr().read().hsirdy().is_not_ready() {}
+
+    rcc.cfgr().modify(|_, w| w.sw().hsi());
+    while !rcc.cfgr().read().sws().is_hsi() {}
+
+    rcc.d1cfgr()
+        .write(|w| w.d1cpre().div1().hpre().div1().d1ppre().div1());
+    rcc.d2cfgr().write(|w| w.d2ppre1().div1().d2ppre2().div1());
+    rcc.d3cfgr().write(|w| w.d3ppre().div1());
+
+    rcc.cr()
+        .modify(|_, w| w.pll1on().off().pll2on().off().pll3on().off().hseon().off());
+
+    // A bootloader that gates its peripherals off clears their Sleep-mode
+    // clock enables with the run-mode ones. At the reset values (RM0433;
+    // the PAC's SVD declares 0 for these registers) an enabled peripheral
+    // stays clocked through the idle `wfi`, which the kernel timer
+    // requires.
+    unsafe {
+        rcc.ahb1lpenr().write(|w| w.bits(0x1e03_8023));
+        rcc.ahb2lpenr().write(|w| w.bits(0xe000_0271));
+        rcc.ahb3lpenr().write(|w| w.bits(0xf001_5131));
+        rcc.ahb4lpenr().write(|w| w.bits(0x3128_07ff));
+        rcc.apb1llpenr().write(|w| w.bits(0xe8ff_c3ff));
+        rcc.apb1hlpenr().write(|w| w.bits(0x0000_0136));
+        rcc.apb2lpenr().write(|w| w.bits(0x31d7_3033));
+        rcc.apb3lpenr().write(|w| w.bits(0x0000_0048));
+        rcc.apb4lpenr().write(|w| w.bits(0x0021_deaa));
+    }
+
+    // APB1 at /1 clocks the timers at the bus frequency.
     ClockFrequencies {
         sysclk: 64_000_000,
-        hclk: 32_000_000,
-        pclk1: 32_000_000,
+        hclk: 64_000_000,
+        pclk1: 64_000_000,
         pclk1_timer: 64_000_000,
     }
 }
@@ -92,14 +203,28 @@ impl HardwareAbstractionLayer for STM32H7 {
     }
 
     unsafe fn init(hal: *mut Self) {
-        let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
+        let cortex_m::Peripherals {
+            mut NVIC,
+            mut SCB,
+            mut SYST,
+            ..
+        } = unsafe { cortex_m::Peripherals::steal() };
 
-        let frequencies = configure_default_clocks();
+        reset_core_state(&mut SYST, &mut NVIC, &mut SCB);
+
+        let frequencies = configure_clocks();
 
         let rcc = unsafe { &*pac::RCC::ptr() };
         // APB1 LOW enable register — H7 splits APB1 into low/high.
         rcc.apb1lenr()
             .modify(|_, w| w.tim2en().set_bit().tim5en().set_bit());
+        // A timer keeps its registers while clock-gated; the reset pulse
+        // returns both to their reset state after a bootloader that ran
+        // its own tick on one of them.
+        rcc.apb1lrstr()
+            .modify(|_, w| w.tim2rst().set_bit().tim5rst().set_bit());
+        rcc.apb1lrstr()
+            .modify(|_, w| w.tim2rst().clear_bit().tim5rst().clear_bit());
 
         nvic::enable(pac::Interrupt::TIM2 as u16);
 

@@ -14,7 +14,7 @@ test = false
 
 [dependencies]
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core", "inline-asm"] }
-cortex-m-rt = "0.7.3"
+cortex-m-rt = { version = "0.7.3", features = ["set-vtor"] }
 defmt = "1.0.1"
 defmt-rtt = "1.0.0"
 scars-khal = { path = "../../scars-khal" }
@@ -30,4 +30,5 @@ features = ["critical-section", "rt"]
 
 [features]
 # Exactly one chip feature must be selected by the board manifest.
+stm32h743v = ["stm32h7/stm32h743v"]
 stm32h753v = ["stm32h7/stm32h753v"]
