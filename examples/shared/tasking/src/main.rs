@@ -17,9 +17,11 @@ fn init() {
     static LOW_THREAD: Thread<{ Priority::thread(1) }, LowF> = Thread::new("low");
     let _ = LOW_THREAD
         .init(LOW_STACK.init())
-        .attach(|| loop {
-            scars::printkln!("[low]: tick");
-            scars::delay(scars::time::Duration::from_millis(1000));
+        .attach(|| {
+            loop {
+                scars::printkln!("[low]: tick");
+                scars::delay(scars::time::Duration::from_millis(1000));
+            }
         })
         .start();
 
@@ -27,9 +29,11 @@ fn init() {
     static HIGH_THREAD: Thread<{ Priority::thread(2) }, HighF> = Thread::new("high");
     let _ = HIGH_THREAD
         .init(HIGH_STACK.init())
-        .attach(|| loop {
-            scars::printkln!("[high]: tick");
-            scars::delay(scars::time::Duration::from_millis(500));
+        .attach(|| {
+            loop {
+                scars::printkln!("[high]: tick");
+                scars::delay(scars::time::Duration::from_millis(500));
+            }
         })
         .start();
 }

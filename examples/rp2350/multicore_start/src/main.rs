@@ -22,12 +22,12 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::CoreId;
 use scars::Stack;
 use scars::khal::pac;
 use scars::prelude::*;
 use scars::thread::ThreadFn;
 use scars::time::{Duration, Instant};
-use scars::CoreId;
 
 const PRIO: Priority = Priority::thread(2);
 const STACK_SIZE: usize = 1024;
@@ -52,11 +52,8 @@ fn init_led() {
     while resets.reset_done().read().pads_bank0().bit_is_clear() {}
 
     let pads = unsafe { &*pac::PADS_BANK0::ptr() };
-    pads.gpio(LED_GPIO).write(|w| {
-        w.iso().clear_bit()
-            .od().clear_bit()
-            .pde().clear_bit()
-    });
+    pads.gpio(LED_GPIO)
+        .write(|w| w.iso().clear_bit().od().clear_bit().pde().clear_bit());
 
     let io = unsafe { &*pac::IO_BANK0::ptr() };
     io.gpio(LED_GPIO).gpio_ctrl().write(|w| w.funcsel().sio());

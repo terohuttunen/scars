@@ -34,8 +34,8 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 use cortex_m::peripheral::NVIC;
 use scars::Stack;
-use scars::khal::pac::Interrupt;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
+use scars::khal::pac::Interrupt;
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -64,55 +64,51 @@ fn init() {
     static LOW_HANDLER: InterruptHandler<LOW_PRIO, LowF> = InterruptHandler::new();
     static HIGH_HANDLER: InterruptHandler<HIGH_PRIO, HighF> = InterruptHandler::new();
 
-    let low = LOW_HANDLER
-        .init(Interrupt::EXTI0 as u16)
-        .attach(|| {
-            scars::printkln!("  [LOW] start");
-            SEQUENCE.store(SEQ_LOW_ENTER, Ordering::SeqCst);
+    let low = LOW_HANDLER.init(Interrupt::EXTI0 as u16).attach(|| {
+        scars::printkln!("  [LOW] start");
+        SEQUENCE.store(SEQ_LOW_ENTER, Ordering::SeqCst);
 
-            // Pend HIGH; because HIGH has higher NVIC priority, the CPU
-            // should tail-chain into HIGH immediately and return here
-            // only after HIGH completes.
-            NVIC::pend(Interrupt::EXTI1);
-            // dsb: ensure the volatile write to NVIC ISPR is visible
-            //   before we proceed (so the pending bit actually fires).
-            // isb: flush the pipeline so the CPU re-evaluates pending
-            //   exceptions and tail-chains into HIGH before executing
-            //   the next instruction.
-            // compiler_fence: prevent LLVM from hoisting the
-            //   `SEQUENCE.load` above `NVIC::pend` — Rust's memory
-            //   model doesn't order volatile writes against atomics.
-            cortex_m::asm::dsb();
-            cortex_m::asm::isb();
-            core::sync::atomic::compiler_fence(Ordering::SeqCst);
+        // Pend HIGH; because HIGH has higher NVIC priority, the CPU
+        // should tail-chain into HIGH immediately and return here
+        // only after HIGH completes.
+        NVIC::pend(Interrupt::EXTI1);
+        // dsb: ensure the volatile write to NVIC ISPR is visible
+        //   before we proceed (so the pending bit actually fires).
+        // isb: flush the pipeline so the CPU re-evaluates pending
+        //   exceptions and tail-chains into HIGH before executing
+        //   the next instruction.
+        // compiler_fence: prevent LLVM from hoisting the
+        //   `SEQUENCE.load` above `NVIC::pend` — Rust's memory
+        //   model doesn't order volatile writes against atomics.
+        cortex_m::asm::dsb();
+        cortex_m::asm::isb();
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
 
-            // After NVIC::pend returns and HIGH has run, SEQUENCE
-            // should be SEQ_HIGH_EXIT.
-            let observed = SEQUENCE.load(Ordering::SeqCst);
-            if observed == SEQ_HIGH_EXIT {
-                scars::printkln!("  [LOW] resumed; HIGH preempted as expected");
-            } else {
-                scars::printkln!(
-                    "  [LOW] resumed; HIGH did NOT preempt (sequence={})",
-                    observed,
-                );
-            }
-            SEQUENCE.store(SEQ_LOW_EXIT, Ordering::SeqCst);
-        });
+        // After NVIC::pend returns and HIGH has run, SEQUENCE
+        // should be SEQ_HIGH_EXIT.
+        let observed = SEQUENCE.load(Ordering::SeqCst);
+        if observed == SEQ_HIGH_EXIT {
+            scars::printkln!("  [LOW] resumed; HIGH preempted as expected");
+        } else {
+            scars::printkln!(
+                "  [LOW] resumed; HIGH did NOT preempt (sequence={})",
+                observed,
+            );
+        }
+        SEQUENCE.store(SEQ_LOW_EXIT, Ordering::SeqCst);
+    });
 
-    let high = HIGH_HANDLER
-        .init(Interrupt::EXTI1 as u16)
-        .attach(|| {
-            let observed = SEQUENCE.load(Ordering::SeqCst);
-            if observed == SEQ_LOW_ENTER {
-                scars::printkln!("    [HIGH] start (preempting LOW)");
-            } else {
-                scars::printkln!("    [HIGH] start (UNEXPECTED prev={})", observed);
-            }
-            SEQUENCE.store(SEQ_HIGH_ENTER, Ordering::SeqCst);
-            scars::printkln!("    [HIGH] end");
-            SEQUENCE.store(SEQ_HIGH_EXIT, Ordering::SeqCst);
-        });
+    let high = HIGH_HANDLER.init(Interrupt::EXTI1 as u16).attach(|| {
+        let observed = SEQUENCE.load(Ordering::SeqCst);
+        if observed == SEQ_LOW_ENTER {
+            scars::printkln!("    [HIGH] start (preempting LOW)");
+        } else {
+            scars::printkln!("    [HIGH] start (UNEXPECTED prev={})", observed);
+        }
+        SEQUENCE.store(SEQ_HIGH_ENTER, Ordering::SeqCst);
+        scars::printkln!("    [HIGH] end");
+        SEQUENCE.store(SEQ_HIGH_EXIT, Ordering::SeqCst);
+    });
 
     low.enable();
     high.enable();
@@ -137,11 +133,7 @@ fn init() {
                 if final_seq == SEQ_LOW_EXIT {
                     scars::printkln!("[main] round {} OK", round);
                 } else {
-                    scars::printkln!(
-                        "[main] round {} FAIL (final sequence={})",
-                        round,
-                        final_seq,
-                    );
+                    scars::printkln!("[main] round {} FAIL (final sequence={})", round, final_seq,);
                 }
                 round = round.wrapping_add(1);
             }
