@@ -24,6 +24,10 @@ enum Cmd {
     Check {
         #[arg(long)]
         board: BoardSel,
+        /// Skip boards whose target is not installed in the active
+        /// toolchain's sysroot.
+        #[arg(long)]
+        skip_missing_targets: bool,
     },
     /// `cargo build` for one or all boards.
     ///
@@ -154,8 +158,29 @@ fn kernel_feature_union(b: &Board) -> Vec<String> {
     v
 }
 
-fn cmd_check(sh: &Shell, root: &Path, sel: BoardSel) -> Result<()> {
+/// Whether the active toolchain has the standard library for `target`:
+/// rustup places each installed target under `lib/rustlib/<triple>/lib`
+/// in the sysroot.
+fn target_installed(sh: &Shell, target: &str) -> Result<bool> {
+    let sysroot = xshell::cmd!(sh, "rustc --print sysroot")
+        .read()
+        .context("querying the rustc sysroot")?;
+    Ok(Path::new(sysroot.trim())
+        .join("lib/rustlib")
+        .join(target)
+        .join("lib")
+        .is_dir())
+}
+
+fn cmd_check(sh: &Shell, root: &Path, sel: BoardSel, skip_missing_targets: bool) -> Result<()> {
     for b in boards_for(&sel, root)? {
+        if skip_missing_targets && !target_installed(sh, &b.target)? {
+            eprintln!(
+                "==> skip check {} (target {} not installed)",
+                b.name, b.target
+            );
+            continue;
+        }
         eprintln!("==> check {}", b.name);
         let pkg = b.package.clone();
         let features = kernel_feature_union(&b);
@@ -440,7 +465,10 @@ fn main() -> Result<()> {
     let sh = Shell::new()?;
     match cli.cmd {
         Cmd::Boards => cmd_boards(&root),
-        Cmd::Check { board } => cmd_check(&sh, &root, board),
+        Cmd::Check {
+            board,
+            skip_missing_targets,
+        } => cmd_check(&sh, &root, board, skip_missing_targets),
         Cmd::Build {
             board,
             release,

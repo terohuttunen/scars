@@ -17,17 +17,46 @@ hooks = [
 [[repos]]
 repo = "local"
 hooks = [
-  { id = "cargo-fmt",
-    name = "cargo fmt",
-    entry = "cargo fmt --all -- --check",
+  # Per-file rustfmt, rewriting in place: a reformatted file fails the
+  # run and is staged again by hand. `cargo fmt --all` covers workspace
+  # members only and skips the example crates listed under `exclude`.
+  { id = "rustfmt",
+    name = "rustfmt",
+    entry = "rustfmt --edition 2024",
     language = "system",
-    types = ["rust"],
+    types = ["rust"] },
+  # Parses every board manifest: unknown keys, name = filename.
+  { id = "xtask-boards",
+    name = "cargo xtask boards",
+    entry = "cargo xtask boards",
+    language = "system",
+    files = '^boards/.*\.toml$',
     pass_filenames = false },
-  { id = "cargo-check-sim",
-    name = "cargo xtask check --board sim",
-    entry = "cargo xtask check --board sim",
+  # Pre-push: compile every board whose target is installed, and run
+  # the host unit tests. Board manifests, linker scripts and Cargo.toml
+  # changes affect the build without touching a Rust file, so these run
+  # regardless of the diff.
+  { id = "cargo-check-all",
+    name = "cargo xtask check --board all --skip-missing-targets",
+    entry = "cargo xtask check --board all --skip-missing-targets",
     language = "system",
-    types = ["rust"],
+    always_run = true,
     pass_filenames = false,
     stages = ["pre-push"] },
+  { id = "cargo-test-host",
+    name = "cargo xtask test --board test",
+    entry = "cargo xtask test --board test",
+    language = "system",
+    always_run = true,
+    pass_filenames = false,
+    stages = ["pre-push"] },
+  # `prek run --hook-stage manual cargo-test-sim`: the thread-driven
+  # integration tests, about a minute on a warm cache.
+  { id = "cargo-test-sim",
+    name = "cargo xtask test --board sim",
+    entry = "cargo xtask test --board sim",
+    language = "system",
+    always_run = true,
+    pass_filenames = false,
+    stages = ["manual"] },
 ]
