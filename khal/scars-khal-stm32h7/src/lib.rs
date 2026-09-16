@@ -71,25 +71,28 @@ pub struct STM32H7 {
 }
 
 impl STM32H7 {
-    /// Chain TIM2 and TIM5 (both 32-bit on H7) as a 64-bit monotonic
-    /// counter, identical in spirit to the F4 path.
+    /// Chains TIM2 (32-bit, `TIMER_FREQ_HZ`) into TIM3 (16-bit) as a
+    /// 48-bit monotonic counter: TIM2 emits its update event on TRGO,
+    /// which the H7 trigger map routes to TIM3's ITR1; TIM3 counts it
+    /// in external clock mode 1. Neither of the 32-bit timers (TIM2,
+    /// TIM5) has a trigger input from the other on the H7. The counter
+    /// wraps after 2^48 ticks.
     fn setup_clock(&mut self) {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
-        let tim5 = unsafe { &*pac::TIM5::ptr() };
+        let tim3 = unsafe { &*pac::TIM3::ptr() };
 
         let psc = (self._frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
         tim2.psc().write(|w| unsafe { w.psc().bits(psc as u16) });
         tim2.egr().write(|w| w.ug().set_bit());
 
         tim2.cr2().modify(|_r, w| w.mms().update());
-        tim2.smcr().modify(|_, w| w.ts().itr0());
         tim2.ccmr1_output()
             .write(|w| unsafe { w.oc1m().bits(0b001) }); // active on match
         tim2.dier().write(|w| w.cc1ie().set_bit());
 
-        tim5.psc().write(|w| unsafe { w.psc().bits(0) });
-        tim5.smcr().modify(|_r, w| unsafe { w.sms().bits(0b111) }); // external clock mode 1
-        tim5.cr1().modify(|_r, w| w.cen().set_bit());
+        tim3.psc().write(|w| unsafe { w.psc().bits(0) });
+        tim3.smcr().write(|w| w.sms().ext_clock_mode().ts().itr1());
+        tim3.cr1().modify(|_r, w| w.cen().set_bit());
         tim2.cr1().modify(|_r, w| w.cen().set_bit());
     }
 }
@@ -217,14 +220,14 @@ impl HardwareAbstractionLayer for STM32H7 {
         let rcc = unsafe { &*pac::RCC::ptr() };
         // APB1 LOW enable register — H7 splits APB1 into low/high.
         rcc.apb1lenr()
-            .modify(|_, w| w.tim2en().set_bit().tim5en().set_bit());
+            .modify(|_, w| w.tim2en().set_bit().tim3en().set_bit());
         // A timer keeps its registers while clock-gated; the reset pulse
         // returns both to their reset state after a bootloader that ran
         // its own tick on one of them.
         rcc.apb1lrstr()
-            .modify(|_, w| w.tim2rst().set_bit().tim5rst().set_bit());
+            .modify(|_, w| w.tim2rst().set_bit().tim3rst().set_bit());
         rcc.apb1lrstr()
-            .modify(|_, w| w.tim2rst().clear_bit().tim5rst().clear_bit());
+            .modify(|_, w| w.tim2rst().clear_bit().tim3rst().clear_bit());
 
         nvic::enable(pac::Interrupt::TIM2 as u16);
 
@@ -321,12 +324,12 @@ impl AlarmClockController for STM32H7 {
     #[inline(always)]
     fn clock_ticks() -> u64 {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
-        let tim5 = unsafe { &*pac::TIM5::ptr() };
+        let tim3 = unsafe { &*pac::TIM3::ptr() };
         let restore_state = Self::acquire();
         loop {
-            let high = tim5.cnt().read().bits();
+            let high = tim3.cnt().read().bits();
             let low = tim2.cnt().read().bits();
-            let new_high = tim5.cnt().read().bits();
+            let new_high = tim3.cnt().read().bits();
             if new_high == high {
                 Self::restore(restore_state);
                 return ((high as u64) << 32) + low as u64;
@@ -338,25 +341,27 @@ impl AlarmClockController for STM32H7 {
     fn set_wakeup(at: Option<u64>) {
         let restore_state = Self::acquire();
         let tim2 = unsafe { &*pac::TIM2::ptr() };
-        let tim5 = unsafe { &*pac::TIM5::ptr() };
+        let tim3 = unsafe { &*pac::TIM3::ptr() };
         match at {
             None => {
                 tim2.dier().modify(|_, w| w.cc1ie().clear_bit());
                 tim2.sr().modify(|_, w| w.cc1if().clear_bit());
             }
             Some(target) => {
-                let compare_high = (target >> 32) as u32;
+                // Bits 48 and up have no counter; a target that far out
+                // truncates to the same 48-bit epoch.
+                let compare_high = ((target >> 32) & 0xffff) as u32;
                 let compare_low = (target & 0xffff_ffff) as u32;
 
                 tim2.ccr1().write(|w| unsafe { w.bits(compare_low) });
-                tim5.ccr1().write(|w| unsafe { w.bits(compare_high) });
+                tim3.ccr1().write(|w| unsafe { w.bits(compare_high) });
                 // Drop any stale CC1IF latch from a match that fired
                 // while CC1IE was masked, so re-enabling below does not
                 // immediately dispatch a non-current wakeup.
                 tim2.sr().modify(|_, w| w.cc1if().clear_bit());
                 tim2.dier().modify(|_, w| w.cc1ie().set_bit());
 
-                let high_cnt = tim5.cnt().read().bits();
+                let high_cnt = tim3.cnt().read().bits();
                 if (high_cnt == compare_high && tim2.cnt().read().bits() > compare_low)
                     || high_cnt > compare_high
                 {
@@ -372,10 +377,11 @@ impl_core_controller!(STM32H7);
 
 unsafe impl Sync for STM32H7 {}
 
-/// TIM2 IRQ — see scars-khal-stm32f4 for the algorithm. The hard-coded
-/// addresses (TIM2 SR @ 0x40000010, TIM5 CNT @ 0x40000C24, TIM5 CCR1 @
-/// 0x40000C34) live in the APB1 peripheral window which is mapped at
-/// the same base on every Cortex-M STM32 family this crate handles.
+/// TIM2 IRQ — see scars-khal-stm32f4 for the algorithm, with TIM3 as
+/// the high word. The hard-coded addresses (TIM2 SR @ 0x40000010, TIM3
+/// CNT @ 0x40000424, TIM3 CCR1 @ 0x40000434) live in the APB1 peripheral
+/// window which is mapped at the same base on every Cortex-M STM32
+/// family this crate handles.
 #[unsafe(naked)]
 #[unsafe(export_name = "TIM2")]
 #[unsafe(link_section = ".TIM2.user")]
@@ -385,10 +391,10 @@ pub unsafe extern "C" fn tim2() {
         "movt   r1, 0x4000",
         "mov    r2, #0",
         "str    r2, [r1]",
-        "movw   r1, 0x0C24",
+        "movw   r1, 0x0424",
         "movt   r1, 0x4000",
         "ldr    r2, [r1]",
-        "movw   r1, 0x0C34",
+        "movw   r1, 0x0434",
         "movt   r1, 0x4000",
         "ldr    r3, [r1]",
         // Fast-path return runs before any bl, so lr still holds EXC_RETURN.
