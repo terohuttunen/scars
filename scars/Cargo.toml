@@ -285,6 +285,51 @@ name = "yield_under_ceiling"
 harness = false
 required-features = ["raii-locks"]
 
+[[test]]
+name = "async_block_on_no_wakeup"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "async_detached_slot_reclaim"
+harness = false
+required-features = ["async"]
+
+[[test]]
+name = "async_is_finished"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "async_join_from_thread"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "async_join_handle"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "async_task_slot_reuse"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "fault_block_on_foreign_thread"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "fault_block_on_reentrant"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "fault_join_own_executor"
+harness = false
+required-features = ["async", "multithreading"]
+
 [[bench]]
 name = "sched"
 harness = false
