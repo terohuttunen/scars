@@ -55,6 +55,9 @@ pub enum TestRunner {
     Qemu,
     #[serde(rename = "probe-rs")]
     ProbeRs,
+    /// No channel carries test output off the board (no debug probe,
+    /// no simulator); `test` and `bench` skip the board.
+    None,
 }
 
 #[derive(Debug, Deserialize)]

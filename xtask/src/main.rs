@@ -1,5 +1,6 @@
 mod cargo;
 mod manifest;
+mod upload;
 
 use anyhow::{Context, Result, anyhow, bail};
 use cargo::CargoTarget;
@@ -80,6 +81,12 @@ enum Cmd {
         #[arg(long)]
         example: String,
     },
+    /// Upload an ELF through a PX4/ArduPilot serial bootloader.
+    ///
+    /// Board manifests without a debug probe name this as their
+    /// `[runner]` (`program = "cargo"`, `args = ["xtask", "upload", ...]`);
+    /// cargo appends the ELF path.
+    Upload(upload::Args),
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +241,10 @@ fn cmd_test(
         boards.retain(|b| b.test_runner != TestRunner::ProbeRs);
     }
     for b in boards {
+        if b.test_runner == TestRunner::None {
+            eprintln!("==> skip tests on {} (no test runner)", b.name);
+            continue;
+        }
         eprintln!("==> test {}", b.name);
         let pkg = b.package.clone();
         let features = kernel_feature_union(&b);
@@ -280,6 +291,10 @@ fn cmd_bench(
         boards.retain(|b| b.test_runner != TestRunner::ProbeRs);
     }
     for b in boards {
+        if b.test_runner == TestRunner::None {
+            eprintln!("==> skip benches on {} (no test runner)", b.name);
+            continue;
+        }
         if b.lib_only {
             // The synchronous test-harness backend records context
             // switches instead of executing them; bench binaries
@@ -448,5 +463,6 @@ fn main() -> Result<()> {
             release,
         } => cmd_run(&sh, &root, &board, &example, release),
         Cmd::Flash { board, example } => cmd_flash(&sh, &root, &board, &example),
+        Cmd::Upload(args) => upload::run(args),
     }
 }
