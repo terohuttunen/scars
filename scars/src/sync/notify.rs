@@ -41,6 +41,8 @@ use crate::kernel::scheduler::{ExecutionContext, RESCHEDULE_KIND_BLOCK_CURRENT, 
 use crate::kernel::waiter::{WaitList, WaitQueueEntry, WaitQueueHandle, WaitQueueVTable};
 use crate::runtime_error;
 use crate::sync::lock::preempt_lock::PreemptLockKey;
+#[cfg(feature = "async")]
+use crate::sync::protected::AsyncWaitMarker;
 use crate::sync::protected::WaitMarker;
 use crate::sync::{NestingLock, PreemptLock, Protected, TimedOut};
 use crate::task::raw_task::RawTask;
@@ -192,6 +194,69 @@ impl<L: NestingLock> Notify<L> {
     /// elapses first.
     pub fn wait_until(&'static self, deadline: Instant) -> Result<(), TimedOut> {
         self.wait_until_with(deadline, || {})
+    }
+
+    /// Task counterpart of [`arm`](Self::arm): queues the polling task
+    /// on this notify from inside a
+    /// [`Protected::async_with_barrier`] closure that shares the same
+    /// `L`, and returns the marker the closure bubbles out as
+    /// `BarrierResult::Wait`. A task already queued here from an
+    /// earlier poll stays where it is. Polled only by a SCARS executor:
+    /// the waker's data is the task. A task waits on one queue at a
+    /// time; its single wait entry is what gets queued.
+    #[cfg(feature = "async")]
+    pub fn async_arm(
+        &'static self,
+        key: L::Key<'_>,
+        cx: &core::task::Context<'_>,
+    ) -> AsyncWaitMarker {
+        // SAFETY: SCARS executors build wakers whose data pointer is
+        // the polled `RawTask`, statically allocated for the task's
+        // lifetime.
+        let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+        // SAFETY: `task.waiter` is pinned in the task, which itself is
+        // pinned for its lifetime.
+        let entry = unsafe { Pin::new_unchecked(&task.waiter) };
+        Pin::static_ref(&self.wait_list).with_pin_key(key, |_, mut list: Pin<&mut WaitList>| {
+            if !entry.wait_queue_link.in_list() {
+                list.as_mut().push_priority(task.wait_priority(), entry);
+            }
+        });
+        // SAFETY: the entry was queued on `wait_list` under `L`; both
+        // are `'static`, and `dequeue_task` removes the entry under `L`
+        // only while it is linked.
+        unsafe {
+            AsyncWaitMarker::new(
+                Self::dequeue_task,
+                &self.wait_list as *const Protected<WaitList, L> as *const (),
+                &task.waiter,
+            )
+        }
+    }
+
+    /// Removes a task's entry from the wait list at `queue` when a
+    /// barrier future is dropped while queued.
+    ///
+    /// # Safety
+    /// `queue` is the `wait_list` of a live `Notify<L>` and `entry` a
+    /// task's wait entry that outlives the call.
+    #[cfg(feature = "async")]
+    unsafe fn dequeue_task(queue: *const (), entry: *const WaitQueueEntry) {
+        let entry = unsafe { Pin::new_unchecked(&*entry) };
+        // Fast path: a notifier already unlinked the entry.
+        if !entry.wait_queue_link.in_list() {
+            return;
+        }
+        // SAFETY: the caller's contract; the pin lift is sound because
+        // arming requires a pinned `Notify`.
+        let wait_list = unsafe { Pin::new_unchecked(&*(queue as *const Protected<WaitList, L>)) };
+        wait_list.with_pin(|_, mut list: Pin<&mut WaitList>| {
+            // Re-check under `L`: a notifier may have popped the entry
+            // since the fast-path read.
+            if entry.wait_queue_link.in_list() {
+                list.as_mut().remove(entry);
+            }
+        });
     }
 
     /// Park the current async task until

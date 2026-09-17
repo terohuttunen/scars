@@ -330,6 +330,11 @@ name = "fault_join_own_executor"
 harness = false
 required-features = ["async", "multithreading"]
 
+[[test]]
+name = "async_barrier"
+harness = false
+required-features = ["async", "multithreading"]
+
 [[bench]]
 name = "sched"
 harness = false
