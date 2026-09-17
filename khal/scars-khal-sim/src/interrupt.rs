@@ -71,7 +71,8 @@ impl VirtualInterruptController {
         }
         VirtualInterruptController {
             priority: [INITIAL_PRIORITY; MAX_INTERRUPT + 1],
-            threshold: AtomicU8::new(0),
+            // Reset state: nothing masked, as BASEPRI = 0 on Cortex-M.
+            threshold: AtomicU8::new(MAX_INTERRUPT_PRIORITY),
             enable: [INITIAL_ENABLE; MAX_INTERRUPT + 1],
             pending: AtomicU32::new(0),
             interrupt_sigmask: unsafe { interrupt_sigmask.assume_init() },
@@ -118,6 +119,15 @@ pub struct InterruptClaim {
 impl GetInterruptNumber for InterruptClaim {
     fn get_interrupt_number(&self) -> u16 {
         self.interrupt_number
+    }
+}
+
+impl VirtualInterruptController {
+    /// Whether the current threshold masks the service call, which has
+    /// the lowest priority of all: any threshold below "all
+    /// deliverable" does.
+    pub(crate) fn masks_service_call(&self) -> bool {
+        self.threshold.load(Ordering::SeqCst) < MAX_INTERRUPT_PRIORITY
     }
 }
 
@@ -203,8 +213,8 @@ impl InterruptController for Simulator {
 
     #[inline(always)]
     fn set_interrupt_threshold(threshold: u8) {
-        Self::instance()
-            .interrupt_controller
+        let sim = Self::instance();
+        sim.interrupt_controller
             .threshold
             .store(threshold, Ordering::SeqCst);
         // Lowering the threshold can expose previously masked pending
@@ -212,6 +222,7 @@ impl InterruptController for Simulator {
         if find_runnable().is_some() {
             dispatch();
         }
+        Self::deliver_deferred_service_call();
     }
 
     fn claim_interrupt() -> InterruptClaim {
@@ -290,6 +301,7 @@ impl InterruptController for Simulator {
                     core::ptr::null_mut(),
                 );
             }
+            Self::deliver_deferred_service_call();
         }
     }
 }

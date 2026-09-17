@@ -142,29 +142,85 @@ impl CoreController for Simulator {
 
     fn pend_service_call() {
         // Mark service call as pending using compare_exchange to avoid duplicate signals
-        if Self::instance()
+        let sim = Self::instance();
+        if sim
             .service_call_pending
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
-            // Only send signal if not already pending
-            static TRAP: VirtualTrap = VirtualTrap::ServiceCall;
-            unsafe {
-                let context = current_thread_context();
-                libc::pthread_sigqueue(
-                    context.thread_id,
-                    SYSCALL_SIGNAL,
-                    libc::sigval {
-                        sival_ptr: &TRAP as *const _ as *mut VirtualTrap as *mut std::ffi::c_void,
-                    },
-                );
+            // The service call stands in for PendSV, which PRIMASK and
+            // BASEPRI gate. A critical section or a raised threshold in
+            // thread context defers it until `restore` or
+            // `set_interrupt_threshold` drops the mask. Inside a signal
+            // handler that blocks SYSCALL_SIGNAL the signal itself waits
+            // for the handler to return, so it is sent.
+            if Self::service_call_masked() && !service_call_signal_blocked() {
+                sim.service_call_deferred.store(true, Ordering::Release);
+                return;
             }
+            send_service_call_signal();
         }
     }
 
     fn clear_service_call() {
+        let sim = Self::instance();
+        sim.service_call_pending.store(false, Ordering::Release);
+        // Nothing pending, nothing deferred.
+        sim.service_call_deferred.store(false, Ordering::Release);
+    }
+}
+
+impl Simulator {
+    /// Whether a service call pended now from thread context must wait:
+    /// the critical section blocks every interrupt, and the service
+    /// call has the lowest priority of all, so any threshold below
+    /// "all deliverable" masks it too.
+    pub(crate) fn service_call_masked() -> bool {
+        let sim = Self::instance();
+        !<Self as InterruptController>::interrupt_status()
+            || sim.interrupt_controller.masks_service_call()
+    }
+
+    /// Whether a service call is pended and not yet taken by the
+    /// service-call handler.
+    pub(crate) fn service_call_pending() -> bool {
         Self::instance()
             .service_call_pending
-            .store(false, Ordering::Release);
+            .load(Ordering::Acquire)
+    }
+
+    /// Sends a service call deferred by `pend_service_call` once
+    /// nothing masks it. Called at each point that drops a mask.
+    pub(crate) fn deliver_deferred_service_call() {
+        let sim = Self::instance();
+        if !Self::service_call_masked() && sim.service_call_deferred.swap(false, Ordering::AcqRel) {
+            send_service_call_signal();
+        }
+    }
+}
+
+/// Queues the service-call trap to the running RTOS thread.
+pub(crate) fn send_service_call_signal() {
+    static TRAP: VirtualTrap = VirtualTrap::ServiceCall;
+    unsafe {
+        let context = current_thread_context();
+        libc::pthread_sigqueue(
+            context.thread_id,
+            SYSCALL_SIGNAL,
+            libc::sigval {
+                sival_ptr: &TRAP as *const _ as *mut VirtualTrap as *mut std::ffi::c_void,
+            },
+        );
+    }
+}
+
+/// Whether SYSCALL_SIGNAL is blocked in the calling thread's signal
+/// mask: true inside the interrupt and syscall signal handlers, whose
+/// masks hold it until they return.
+fn service_call_signal_blocked() -> bool {
+    let mut mask = MaybeUninit::uninit();
+    unsafe {
+        libc::pthread_sigmask(libc::SIG_BLOCK, core::ptr::null(), mask.as_mut_ptr());
+        libc::sigismember(mask.as_ptr(), SYSCALL_SIGNAL) == 1
     }
 }

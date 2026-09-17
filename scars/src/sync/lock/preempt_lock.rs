@@ -464,10 +464,9 @@ unsafe fn release_nesting_lock_inner(restore_state: PreemptLockRestoreState) {
         // for the brief window to close the race where a producer
         // checks the lock state right as we flip it.
         //
-        // On Cortex-M the service call (PendSV) waits for BASEPRI to
-        // drop; on the sim the SYSCALL_SIGNAL handler installs masks
-        // such that `pthread_sigqueue(SYSCALL_SIGNAL)` queues until
-        // the surrounding IRQ unwinds. Either way the actual
+        // On Cortex-M the service call (PendSV) waits for PRIMASK and
+        // BASEPRI to clear; the sim defers it while its critical
+        // section or threshold masks it. Either way the actual
         // event-drain / context-switch happens at a safe point after
         // we return from here.
         let int_restore = acquire();

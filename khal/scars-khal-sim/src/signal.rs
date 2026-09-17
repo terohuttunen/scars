@@ -1,5 +1,7 @@
+use crate::Simulator;
 use crate::context::{VirtualTrap, current_thread_context};
 use crate::error::SimulatorErrorKind;
+use crate::flow::send_service_call_signal;
 use crate::interrupt::{INTERRUPTS_ENABLED, VirtualInterruptController};
 use crate::timer::VirtualTimer;
 use core::mem::MaybeUninit;
@@ -91,6 +93,16 @@ pub(crate) extern "C" fn trap_signal_handler(
     // interrupted.
     let context_to_resume = current_thread_context();
     if context_to_resume.thread_id != interrupted_context.thread_id {
+        // A service call pended during this trap was queued to the
+        // interrupted thread, whose handler mask holds the signal until
+        // it runs again. PendSV is pended per core and runs after the
+        // switch on whichever thread is current; send the signal to the
+        // resumed thread so it does the same. The interrupted thread
+        // runs its queued copy when it resumes, as a service call with
+        // nothing pending.
+        if Simulator::service_call_pending() {
+            send_service_call_signal();
+        }
         context_to_resume.resume();
         interrupted_context
             .stack_top_ptr

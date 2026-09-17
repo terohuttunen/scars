@@ -36,7 +36,18 @@ static HAL: SyncUnsafeCell<MaybeUninit<Simulator>> = SyncUnsafeCell::new(MaybeUn
 pub struct Simulator {
     timer: VirtualTimer,
     interrupt_controller: VirtualInterruptController,
+    /// A service call is pended and its signal queued, to the thread
+    /// current at the pend and, when a trap switches threads before it
+    /// is taken, to the thread the trap resumes. Set by
+    /// `pend_service_call`, which sends one signal per setting; taken
+    /// by the service-call handler.
     service_call_pending: AtomicBool,
+    /// A service call pended from thread context while a critical
+    /// section or the interrupt threshold masked it. Set by
+    /// `pend_service_call`, taken by `deliver_deferred_service_call`
+    /// from `restore` and `set_interrupt_threshold` once nothing masks
+    /// it. Clear whenever `service_call_pending` is.
+    service_call_deferred: AtomicBool,
 }
 
 unsafe impl Sync for Simulator {}
@@ -53,6 +64,7 @@ impl HardwareAbstractionLayer for Simulator {
             VirtualTimer::init(&raw mut (*hal).timer);
             (*hal).interrupt_controller = VirtualInterruptController::new();
             (*hal).service_call_pending = AtomicBool::new(false);
+            (*hal).service_call_deferred = AtomicBool::new(false);
         }
     }
 }
