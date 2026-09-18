@@ -58,6 +58,11 @@ pub enum RuntimeError {
     /// Attempt to use ceiling locking in idle task
     IdleThreadCeilingLock,
 
+    /// An async callee dropped an accepted rendezvous call before
+    /// replying; its caller waits for a result nothing produces.
+    #[cfg(feature = "async")]
+    RendezvousAbandoned,
+
     /// Inheritance locks may not be acquired while holding any ceiling locks.
     #[cfg(feature = "priority-inheritance")]
     InheritanceLockNotAllowed,

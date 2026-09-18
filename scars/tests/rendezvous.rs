@@ -38,7 +38,7 @@ static mut RV: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
 #[scars::init]
 #[define_opaque(CallerF, AcceptorF)]
 fn init() {
-    let (mut entry, mut accept) = unsafe { (&mut *core::ptr::addr_of_mut!(RV)).split() };
+    let (mut entry, mut accept) = unsafe { (*(&raw mut RV)).split() };
 
     CALLER
         .init(CALLER_STACK.init())

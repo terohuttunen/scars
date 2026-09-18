@@ -335,6 +335,11 @@ name = "async_barrier"
 harness = false
 required-features = ["async", "multithreading"]
 
+[[test]]
+name = "rendezvous_async"
+harness = false
+required-features = ["async", "multithreading"]
+
 [[bench]]
 name = "sched"
 harness = false
