@@ -129,13 +129,27 @@ family directory.
 
 **Kernel (`scars/src/kernel/`)**
 - `scheduler.rs`: Fixed priority preemptive scheduler implementation
+- `scheduler/timers.rs`: Kernel timer queue; `EventTimer` delivers events at a deadline
 - `idle.rs`: Idle thread implementation
+- `atomic_queue.rs`: Lock-free atomic queue implementation
 
 **Synchronization (`scars/src/sync/`)**
 - `mutex.rs`: Mutex with immediate priority ceiling protocol
 - `channel.rs`: Bounded channels for inter-thread communication
-- `condition_variable.rs`: Condition variables with priority ceiling
-- `atomic_queue.rs`: Lock-free atomic queue implementation
+- `condvar.rs`: Condition variables with priority ceiling
+
+**Tasks (`scars/src/task/`)**
+- `task_pool.rs`: `TaskPool<F, N>`, static cells for `N` tasks of one future type
+- `task_set.rs`: `TaskSet<(F0, …)>`, one cell per element of a tuple of future types,
+  claimed by type or by index
+- `executor.rs`, `thread_executor.rs`, `event_handler_executor.rs`: The executors
+
+**Timers (`scars/src/timer.rs`)**
+- `TimerSet<PRIO, (f0, …)>`: One timer per closure, multiplexed onto one `EventTimer`
+  and one event handler; a closure returns its next deadline
+
+**Tuple impls (`scars/src/tuple.rs`)**
+- `for_each_arity!`: Drives a trait's impls for every tuple arity from one impl macro
 
 **Threading (`scars/src/thread/`)**
 - Thread lifecycle management with static allocation
