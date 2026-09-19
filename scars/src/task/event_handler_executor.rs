@@ -93,18 +93,20 @@ impl RawEventHandlerExecutor {
     }
 
     /// Handler body: a poll cycle, and the timer armed for the earliest
-    /// sleep deadline it reports.
+    /// sleep deadline it reports, or cancelled when it reports none.
     fn executor_poll_handler(raw_ptr: *mut ()) {
         // SAFETY: `raw_ptr` is the `&'static RawEventHandlerExecutor` that
         // `build` attached.
         let raw = unsafe { &*(raw_ptr as *const RawEventHandlerExecutor) };
         let poll_result = raw.raw.poll();
 
-        if let Some(deadline) = poll_result.deadline_opt {
-            // SAFETY: the executor is in a `StaticCell` and never moves.
-            let timer: Pin<&'static EventTimer> = unsafe { Pin::new_unchecked(&raw.event_timer) };
-            let sender = raw.event_handler.sender();
-            timer.arm(deadline, sender, EXECUTOR_WAKEUP_EVENT);
+        // SAFETY: the executor is in a `StaticCell` and never moves.
+        let timer: Pin<&'static EventTimer> = unsafe { Pin::new_unchecked(&raw.event_timer) };
+        match poll_result.deadline_opt {
+            Some(deadline) => {
+                timer.arm(deadline, raw.event_handler.sender(), EXECUTOR_WAKEUP_EVENT)
+            }
+            None => timer.cancel(),
         }
     }
 }
@@ -328,5 +330,45 @@ impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
         // SAFETY: the executor runs at `PRIO` on `CORE`; sharers run at the
         // same priority on the same core.
         unsafe { SharedStorage::from_head(self.raw().local_storage().head()) }
+    }
+}
+
+#[cfg(all(test, feature = "khal-test"))]
+mod tests {
+    use super::*;
+    use crate::khal;
+    use crate::task::{Sleep, TaskPool};
+    use crate::time::{Duration, Instant};
+
+    const PRIO: Priority = Priority::interrupt(1);
+    const SLEEP: Duration = Duration::from_ticks(1000);
+
+    /// The executor arms the kernel timer for its earliest sleeper and
+    /// disarms it once no sleeper is left, so the alarm does not fire
+    /// for a wakeup nothing waits for.
+    #[test_case]
+    fn the_kernel_timer_is_cancelled_when_the_last_sleeper_leaves() {
+        static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
+        static POOL: TaskPool<Sleep, 1> = TaskPool::new();
+
+        let executor = EXECUTOR.init().build();
+        let deadline = Instant::now() + SLEEP;
+        let join = executor.spawn(
+            POOL.alloc()
+                .unwrap()
+                .attach(|| Sleep::sleep_until(deadline)),
+        );
+
+        // The spawn raises the handler; its poll parks the task and arms
+        // the kernel timer.
+        khal::pump();
+        assert!(!join.is_finished());
+        assert_eq!(khal::state().wakeup, Some(deadline.as_ticks()));
+
+        // The abort queues one more poll, which drops the sleeper.
+        join.abort();
+        khal::pump();
+        assert!(POOL.alloc().is_some());
+        assert_eq!(khal::state().wakeup, None);
     }
 }
