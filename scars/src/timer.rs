@@ -474,6 +474,39 @@ mod tests {
         assert_eq!(RUNS.load(Ordering::SeqCst), 3);
     }
 
+    type RepeatF = impl TimerTuple;
+
+    /// A closure returning the deadline that just expired is armed
+    /// again for it: expiry took the kernel timer out of its queue, so
+    /// an arming for the deadline it held re-queues it.
+    #[test_case]
+    #[define_opaque(RepeatF)]
+    fn a_returned_deadline_equal_to_the_expired_one_re_arms() {
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        static SET: TimerSet<PRIO, RepeatF> = TimerSet::new();
+
+        let (timer,) = SET.init((|deadline| {
+            RUNS.fetch_add(1, Ordering::SeqCst);
+            Some(deadline)
+        },));
+        let first = Instant::now() + PERIOD;
+        timer.arm(first);
+        khal::pump();
+
+        khal::advance(PERIOD.as_ticks());
+        khal::pump();
+        assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+        assert_eq!(khal::state().wakeup, Some(first.as_ticks()));
+
+        khal::advance(0);
+        khal::pump();
+        assert_eq!(RUNS.load(Ordering::SeqCst), 2);
+
+        timer.cancel();
+        khal::pump();
+        assert_eq!(khal::state().wakeup, None);
+    }
+
     type RacedF = impl TimerTuple;
 
     /// An `arm` while the closure runs stands over the returned deadline.

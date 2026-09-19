@@ -58,8 +58,11 @@ pub type RawTimerExpireCallback = fn(*const (), Pin<&mut RawScheduler>, PreemptL
 /// Kernel-internal timer node.
 ///
 /// `on_expire` is fixed at construction. `deadline` is mutable under
-/// the preempt lock. `receiver` is published lock-free via an atomic
-/// store. The node is in [`TimerQueue`] iff `deadline` is `Some`.
+/// the preempt lock and holds the last value written: `set_deadline`
+/// queues the node for `Some` and removes it for `None`, and expiry
+/// removes it leaving the value in place, so queue membership alone
+/// says whether the node is armed. `receiver` is published lock-free
+/// via an atomic store.
 pub struct RawTimer {
     deadline: LockedCell<Option<Instant>, PreemptLock>,
     on_expire: RawTimerExpireCallback,
@@ -289,7 +292,8 @@ impl EventTimer {
     }
 
     /// Schedule `events` to be sent to `sender` at `deadline`. Replaces
-    /// any prior arming.
+    /// any prior arming; one for the same `deadline` leaves the timer's
+    /// place in the kernel queue.
     pub fn arm(self: Pin<&'static Self>, deadline: Instant, sender: EventSender, events: Events) {
         self.set_pending(Some(EventTimerConfig {
             deadline,
@@ -326,7 +330,9 @@ impl EventTimer {
     /// Read the staged `pending` config under the interrupt lock,
     /// mirror it to `current`, and update the kernel timer's deadline.
     /// All under the preempt lock so a concurrent firing observes the
-    /// matching `(deadline, target)` pair.
+    /// matching `(deadline, target)` pair. A node queued for the staged
+    /// deadline keeps its place, and a disarmed node stays out for a
+    /// staged `None`.
     fn reconfigure(
         self: Pin<&'static Self>,
         pkey: PreemptLockKey<'_>,
@@ -334,8 +340,15 @@ impl EventTimer {
     ) {
         let config = InterruptLock::with(|ikey| self.pending.get(ikey));
         self.current.set(pkey, config);
-        self.get_timer()
-            .arm(pkey, scheduler, self, config.map(|c| c.deadline));
+        let deadline = config.map(|c| c.deadline);
+        // Queue membership, not the deadline cell, says what the node
+        // is armed for: expiry takes the node out and leaves the cell.
+        let timer = self.get_timer();
+        let armed_for = timer.is_armed().then(|| timer.get_deadline(pkey)).flatten();
+        if armed_for == deadline {
+            return;
+        }
+        timer.arm(pkey, scheduler, self, deadline);
     }
 }
 
