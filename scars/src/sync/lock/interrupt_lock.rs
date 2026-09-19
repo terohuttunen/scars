@@ -277,10 +277,12 @@ impl<const CORE: CoreId> CoreInterruptLock<CORE> {
     }
 }
 
-// Non-generic helpers shared by `CoreInterruptLock<CORE>::with_core` —
-// one copy of the body regardless of NUM_CORES.
+// Non-generic helpers shared by `CoreInterruptLock<CORE>::with_core`:
+// one copy of the body regardless of NUM_CORES, and out of line, so a
+// lock section costs two calls where inlining the nesting-counter
+// update and the mask save cost some forty instructions per section.
 
-#[inline(always)]
+#[inline(never)]
 unsafe fn acquire_interrupt_lock_inner() {
     let was_enabled = acquire();
     let core = CoreId::current().as_usize();
@@ -289,7 +291,7 @@ unsafe fn acquire_interrupt_lock_inner() {
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 unsafe fn release_interrupt_lock_inner() {
     let core = CoreId::current().as_usize();
     if INTERRUPT_LOCK_NESTING[core].fetch_sub(1, Ordering::Release) == 1 {
