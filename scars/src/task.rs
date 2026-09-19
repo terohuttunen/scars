@@ -1,10 +1,15 @@
 //! Tasks: futures polled by an executor.
 //!
-//! A task is a future in a [`TaskPool`] cell, spawned onto one executor
-//! that polls it until it completes or is aborted. The executor alone
-//! polls and drops the future; the cell returns to the pool once the task
-//! is finished and its [`JoinHandle`] dropped. A task never changes
-//! executor.
+//! A task is a future in a [`TaskPool`] or [`TaskSet`] cell, spawned onto
+//! one executor that polls it until it completes or is aborted. The
+//! executor alone polls and drops the future; the cell returns to its
+//! storage once the task is finished and its [`JoinHandle`] dropped. A
+//! task never changes executor.
+//!
+//! A [`TaskPool`] holds `N` cells for one future type; a [`TaskSet`] holds
+//! one cell per element of a tuple of future types, claimed by that type
+//! or by index. [`TaskAlloc`] is the claim of a cell from either, which
+//! [`spawn`] and [`block_on`] take.
 //!
 //! Executors run in one context each: a [`ThreadExecutor`] on the thread
 //! that created it, an [`EventHandlerExecutor`] in a software interrupt at
@@ -24,6 +29,7 @@ pub mod executor;
 pub mod raw_task;
 pub mod sleep;
 pub mod task_pool;
+pub mod task_set;
 #[cfg(feature = "multithreading")]
 pub mod thread_executor;
 pub mod wait_for_events;
@@ -55,7 +61,8 @@ pub use executor::ExecutorHandle;
 use raw_task::RawTaskHandle;
 pub use raw_task::{RawTask, TaskHandle, TaskReadyListTag};
 pub use sleep::Sleep;
-pub use task_pool::TaskPool;
+pub use task_pool::{TaskBuilder, TaskPool};
+pub use task_set::{TaskAt, TaskOf, TaskSet, TaskSlot, TaskTuple};
 #[cfg(feature = "multithreading")]
 pub use thread_executor::ThreadExecutor;
 pub use wait_for_events::WaitForEvents;
@@ -82,7 +89,8 @@ pub struct TaskVTable {
     drop_future: unsafe fn(*mut ()) -> (),
 }
 
-/// A pool cell: the control block, the future and its output.
+/// A task cell of a [`TaskPool`] or [`TaskSet`]: the control block, the
+/// future and its output.
 pub struct Task<F: Future> {
     /// The non-generic control block.
     raw: RawTask,
@@ -110,9 +118,9 @@ impl<F: Future> Task<F> {
     /// Claim the cell at `this` for a new task; see [`RawTask::claim`].
     ///
     /// # Safety
-    /// `this` must point at a pool cell.
+    /// `this` must point at a task cell.
     pub(crate) unsafe fn claim(this: *mut Task<F>) -> bool {
-        // SAFETY: `this` is a pool cell, so its control block is
+        // SAFETY: `this` is a task cell, so its control block is
         // initialized.
         unsafe { RawTask::claim(Self::raw_of(this)) }
     }
@@ -120,9 +128,9 @@ impl<F: Future> Task<F> {
     /// Give a claimed cell back without attaching a future.
     ///
     /// # Safety
-    /// `this` must point at a pool cell the caller holds the claim on.
+    /// `this` must point at a task cell the caller holds the claim on.
     pub(crate) unsafe fn unclaim(this: *mut Task<F>) {
-        // SAFETY: `this` is a pool cell, so its control block is
+        // SAFETY: `this` is a task cell, so its control block is
         // initialized.
         unsafe { (*Self::raw_of(this)).unclaim() };
     }
@@ -131,9 +139,9 @@ impl<F: Future> Task<F> {
     /// running, and return the handle that holds the slot.
     ///
     /// # Safety
-    /// `this` must point at a pool cell the caller holds the claim on.
+    /// `this` must point at a task cell the caller holds the claim on.
     pub(crate) unsafe fn init(this: *mut Task<F>, future: F) -> TaskHandle<F> {
-        // SAFETY: `this` is a claimed pool cell: the future slot is
+        // SAFETY: `this` is a claimed task cell: the future slot is
         // uninitialized and reachable only by the claim holder.
         unsafe {
             Self::future_of(this).write(MaybeUninit::new(future));
@@ -463,14 +471,30 @@ pub(crate) fn task_and_executor<'t>(cx: &Context<'_>) -> (Pin<&'t RawTask>, Exec
     (unsafe { Pin::new_unchecked(task) }, executor)
 }
 
-/// Spawn `future` from `task_pool` onto the current context's executor,
-/// [`LocalExecutor`]. The future stays in the calling context. `Err(())`
-/// when the pool has no free cell.
-pub fn spawn<F: Future, const N: usize>(
-    task_pool: &'static TaskPool<F, N>,
-    future: F,
-) -> Result<JoinHandle<F::Output>, ()> {
-    match task_pool.alloc() {
+/// Storage a task cell is claimed from: `&'static TaskPool<F, N>`, any
+/// free cell of which serves, and [`TaskSlot`], one cell of a
+/// [`TaskSet`].
+pub trait TaskAlloc: Sized {
+    type Future: Future + 'static;
+
+    /// Claim a cell. `None` while none is free. Any context.
+    fn alloc(self) -> Option<TaskBuilder<Self::Future>>;
+
+    /// Claim a cell and build `future` into it. `None` while none is
+    /// free, in which case `future` is not called. Any context.
+    fn attach(self, future: impl FnOnce() -> Self::Future) -> Option<TaskHandle<Self::Future>> {
+        self.alloc().map(|builder| builder.attach(future))
+    }
+}
+
+/// Spawn `future` in a cell claimed from `tasks` onto the current
+/// context's executor, [`LocalExecutor`]. The future stays in the calling
+/// context. `Err(())` when `tasks` has no free cell.
+pub fn spawn<T: TaskAlloc>(
+    tasks: T,
+    future: T::Future,
+) -> Result<JoinHandle<<T::Future as Future>::Output>, ()> {
+    match tasks.alloc() {
         Some(builder) => {
             let task_handle = builder.attach(|| future);
             Ok(LocalExecutor::spawn(task_handle))
@@ -479,15 +503,15 @@ pub fn spawn<F: Future, const N: usize>(
     }
 }
 
-/// Run `future` from `task_pool` to completion on the current context's
-/// executor, [`LocalExecutor`], and return its output. `Err(())` when the
-/// pool has no free cell. Panics in a context whose executor does not
-/// support `block_on`; see [`LocalExecutor::block_on`].
-pub fn block_on<F: Future, const N: usize>(
-    task_pool: &'static TaskPool<F, N>,
-    future: F,
-) -> Result<F::Output, ()> {
-    match task_pool.alloc() {
+/// Run `future` in a cell claimed from `tasks` to completion on the
+/// current context's executor, [`LocalExecutor`], and return its output.
+/// `Err(())` when `tasks` has no free cell. Panics in a context whose
+/// executor does not support `block_on`; see [`LocalExecutor::block_on`].
+pub fn block_on<T: TaskAlloc>(
+    tasks: T,
+    future: T::Future,
+) -> Result<<T::Future as Future>::Output, ()> {
+    match tasks.alloc() {
         Some(builder) => {
             let task_handle = builder.attach(|| future);
             Ok(LocalExecutor::block_on(task_handle))

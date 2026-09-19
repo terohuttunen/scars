@@ -1,11 +1,12 @@
 //! Task storage and its lifecycle.
 //!
-//! A task lives in a [`TaskPool`](crate::task::TaskPool) cell as a `Task<F>`:
-//! a non-generic [`RawTask`] control block alongside the future and its
-//! output. The control block is const-constructed with the pool and
-//! never dropped, so a `Waker` clone or a queue node that outlives the task
-//! always resolves to initialized storage; each `Task::init` overwrites it for
-//! the next generation.
+//! A task lives in a [`TaskPool`](crate::task::TaskPool) or
+//! [`TaskSet`](crate::task::TaskSet) cell as a `Task<F>`: a non-generic
+//! [`RawTask`] control block alongside the future and its output. The
+//! control block is const-constructed with the cell and never dropped, so
+//! a `Waker` clone or a queue node that outlives the task always resolves
+//! to initialized storage; each `Task::init` overwrites it for the next
+//! generation.
 //!
 //! # The state word
 //!
@@ -35,7 +36,7 @@
 //!
 //! | from        | to          | by                                                    |
 //! | ----------- | ----------- | ----------------------------------------------------- |
-//! | `FREE`      | `UNINIT`    | `TaskPool::alloc`, claiming the cell                  |
+//! | `FREE`      | `UNINIT`    | `TaskAlloc::alloc`, claiming the cell                 |
 //! | `UNINIT`    | `RUNNING`   | `Task::init`, once the future is written              |
 //! | `UNINIT`    | `FREE`      | a `TaskBuilder` dropped without attaching             |
 //! | `RUNNING`   | `COMPLETED` | the poll, once the future completes                   |

@@ -6,7 +6,7 @@
 //! the task is finished and its handle dropped, or by the handle's drop
 //! when the task was never spawned.
 
-use super::{Task, TaskHandle};
+use super::{Task, TaskAlloc, TaskHandle};
 
 use core::cell::UnsafeCell;
 use core::future::Future;
@@ -54,7 +54,9 @@ impl<F: Future, const N: usize> TaskPool<F, N> {
                 // state word.
                 unsafe { Task::claim(task) }.then(|| NonNull::new(task).unwrap())
             })
-            .map(|task| TaskBuilder { task: Some(task) })
+            // SAFETY: `claim` succeeded, so this context holds the claim
+            // on `task`.
+            .map(|task| unsafe { TaskBuilder::new(task) })
     }
 }
 
@@ -66,6 +68,14 @@ impl<F: Future, const N: usize> TaskPool<F, N> {
 // it in the context that built it.
 unsafe impl<F: Future, const N: usize> Sync for TaskPool<F, N> {}
 
+impl<F: Future, const N: usize> TaskAlloc for &'static TaskPool<F, N> {
+    type Future = F;
+
+    fn alloc(self) -> Option<TaskBuilder<F>> {
+        TaskPool::alloc(self)
+    }
+}
+
 /// A claimed cell awaiting its future.
 pub struct TaskBuilder<F: Future + 'static> {
     /// The claimed cell. A pointer: stale wakers may read the cell's
@@ -76,6 +86,16 @@ pub struct TaskBuilder<F: Future + 'static> {
 }
 
 impl<F: Future> TaskBuilder<F> {
+    /// Wrap the claim on `task`.
+    ///
+    /// # Safety
+    /// `task` must point at a task cell the caller holds the claim on. The
+    /// builder takes the claim over: `attach` fills the cell, and a drop
+    /// without `attach` gives it back.
+    pub(super) unsafe fn new(task: NonNull<Task<F>>) -> TaskBuilder<F> {
+        TaskBuilder { task: Some(task) }
+    }
+
     /// Build the future into the claimed cell and return its handle. The
     /// handle carries the future type; see [`TaskPool`] for which spawns
     /// require `F: Send`.
