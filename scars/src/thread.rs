@@ -49,7 +49,12 @@ pub struct Thread<const PRIO: Priority, F: ThreadFn, const CORE: CoreId = { Core
 }
 
 impl<const PRIO: Priority, F: ThreadFn, const CORE: CoreId> Thread<PRIO, F, CORE> {
+    /// `PRIO` must be a thread priority; asserted at compile time.
     pub const fn new(name: &'static str) -> Thread<PRIO, F, CORE> {
+        assert!(
+            PRIO.is_thread(),
+            "Thread priority must be a thread priority"
+        );
         Thread {
             thread: ConstStaticCell::new(RawThread::new(
                 name,

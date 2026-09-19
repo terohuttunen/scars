@@ -1,5 +1,5 @@
 use super::IDLE_THREAD_ID;
-use super::{RawThread, Thread, ThreadExecutionState, ThreadFn, ThreadRef};
+use super::{RawThread, ThreadExecutionState, ThreadFn, ThreadRef};
 use crate::kernel::hal::Context;
 use crate::kernel::stack::StackRefMut;
 use crate::priority::Priority;
@@ -29,49 +29,12 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
         }
     }
 
-    pub fn attach_old<C: FnOnce() -> F>(self, closure: C) -> ThreadHandle {
-        let closure = closure();
-        let closure_ref = self.closure.write(closure);
-        let closure_ptr = closure_ref as *const F as *const ();
-
-        // A closure cannot be called directly, so every thread has a wrapper function
-        // that calls the closure. The wrapper function is passed as the main function
-        // to the KHAL thread context. The wrapper function then calls the closure.
-        // The closure is passed as an argument to the wrapper function.
-        self.thread.main_fn = Thread::<PRIO, F>::closure_wrapper as *const ();
-
-        self.thread.stack.write(self.stack);
-        let stack_ptr = unsafe { self.thread.stack.assume_init_ref() }.bottom_ptr();
-        let stack_size = unsafe { self.thread.stack.assume_init_ref() }.alloc_size();
-
-        self.thread.thread_id = NEXT_FREE_THREAD_ID.fetch_add(1, Ordering::SeqCst);
-
-        unsafe {
-            Context::init(
-                self.thread.name,
-                self.thread.main_fn,
-                Some(closure_ptr as *const u8),
-                stack_ptr,
-                stack_size,
-                self.thread.context.as_mut_ptr(),
-            );
-        }
-
-        // SAFETY: self.thread is a valid &'static mut from StaticCell
-        ThreadHandle {
-            thread: NonNull::from(self.thread),
-        }
-    }
-
+    /// Attach `closure` and set up the thread's context: `main_fn`, fixed
+    /// at construction, runs with the closure's address as its argument
+    /// on the stack given to `init`.
     pub fn attach(self, closure: F) -> ThreadHandle {
         let closure_ref = self.closure.write(closure);
         let closure_ptr = closure_ref as *const F as *const ();
-
-        // A closure cannot be called directly, so every thread has a wrapper function
-        // that calls the closure. The wrapper function is passed as the main function
-        // to the KHAL thread context. The wrapper function then calls the closure.
-        // The closure is passed as an argument to the wrapper function.
-        self.thread.main_fn = Thread::<PRIO, F>::closure_wrapper as *const ();
 
         self.thread.stack.write(self.stack);
         let stack_ptr = unsafe { self.thread.stack.assume_init_ref() }.bottom_ptr();
@@ -133,10 +96,6 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
 
     pub fn base_priority(&self) -> Priority {
         self.thread.base_priority
-    }
-
-    pub fn as_ref(&self) -> ThreadRef {
-        unsafe { ThreadRef::from_ptr(self.thread as *const _) }
     }
 
     pub fn stack_ref(&self) -> &StackRefMut {
