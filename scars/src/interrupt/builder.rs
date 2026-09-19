@@ -18,16 +18,15 @@ pub struct InterruptBuilder<
     F: InterruptHandlerFn,
     const CORE: CoreId = { CoreId::DEFAULT },
 > {
-    handler: &'static mut RawInterruptHandler,
+    handler: &'static RawInterruptHandler,
     closure: &'static mut MaybeUninit<F>,
 }
 
 impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     InterruptBuilder<PRIO, F, CORE>
 {
-    /// Create a new InterruptBuilder
     pub(crate) fn new(
-        handler: &'static mut RawInterruptHandler,
+        handler: &'static RawInterruptHandler,
         closure: &'static mut MaybeUninit<F>,
     ) -> Self {
         Self { handler, closure }
@@ -62,18 +61,20 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         self
     }
 
-    /// Attach a closure to this interrupt handler
+    /// Attach a closure to this interrupt handler: write it into the
+    /// storage the handler's context points at, then set the interrupt's
+    /// priority and vector. The interrupt stays disabled until
+    /// [`InterruptHandlerHandle::enable`].
     pub fn attach(self, closure: F) -> InterruptHandlerHandle<PRIO, CORE> {
-        let closure_ref = self.closure.write(closure);
-        let closure_ptr = closure_ref as *const F as *const ();
+        self.closure.write(closure);
+        // SAFETY: `closure_wrapper` is the wrapper for `F`, and the
+        // handler is `'static`.
         CoreInterruptLock::<CORE>::with(|key| unsafe {
             self.handler.attach(
                 InterruptHandler::<PRIO, F, CORE>::closure_wrapper as *const (),
-                closure_ptr,
                 key,
             )
         });
-        // SAFETY: self.handler is a valid &'static mut from StaticCell
         InterruptHandlerHandle {
             handler: NonNull::from(self.handler),
         }
@@ -108,18 +109,6 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
         unsafe { self.handler.as_ref() }
     }
 
-    /// Get a mutable reference to the raw interrupt handler
-    ///
-    /// # Safety
-    /// The NonNull pointer is guaranteed to be valid for 'static lifetime
-    /// as it was created from a StaticCell. Caller must ensure no aliasing.
-    #[allow(dead_code)]
-    fn raw_mut(&mut self) -> &'static mut RawInterruptHandler {
-        // SAFETY: self.handler points to data in a StaticCell with 'static lifetime
-        // and we have &mut self ensuring exclusive access
-        unsafe { self.handler.as_mut() }
-    }
-
     /// `LocalStorage` slot for this handler.
     pub fn local_storage(&self) -> &'static LocalStorage {
         &self.raw().local_storage
@@ -144,10 +133,9 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
         })
     }
 
-    /// Type-erase to an [`InterruptRef`]. The resulting ref reads its
-    /// core from the underlying [`RawInterruptHandler`], which matches
-    /// `CORE`.
-    pub fn as_interrupt_ref(&self) -> super::InterruptRef {
+    /// Type-erased reference to the handler. The ref reads its core from
+    /// the handler, which matches `CORE`.
+    pub fn get_ref(&self) -> super::InterruptRef {
         super::InterruptRef::new(self.raw())
     }
 
@@ -157,7 +145,7 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
     }
 
     /// Get the base priority
-    pub fn priority(&self) -> Priority {
+    pub fn base_priority(&self) -> Priority {
         self.raw().base_priority()
     }
 }

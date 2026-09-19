@@ -6,6 +6,7 @@
 use super::{
     handler::EventHandlerFn,
     raw::RawEventHandler,
+    reference::EventHandlerRef,
     sender::{EventReceiver, EventSender},
 };
 use crate::events::Events;
@@ -138,8 +139,13 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
     }
 
     /// Get the base priority
-    pub fn priority(&self) -> Priority {
+    pub fn base_priority(&self) -> Priority {
         self.raw().priority()
+    }
+
+    /// Type-erased reference to the handler.
+    pub fn get_ref(&self) -> EventHandlerRef {
+        EventHandlerRef::new(self.raw())
     }
 
     /// Send events to this handler.

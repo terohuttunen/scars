@@ -51,6 +51,7 @@ pub(crate) struct RawInterruptHandler {
     #[cfg(feature = "raii-locks")]
     owned_locks: UnsafeCell<LinkedList<RawCeilingLock, LockListTag>>,
 
+    /// Closure storage of this handler; set by `init`.
     closure_ptr: *const (),
 
     /// Local storage; a member of a storage group, joined through the
@@ -83,10 +84,12 @@ impl RawInterruptHandler {
         }
     }
 
-    pub fn init_at(this: *mut Self, intnum: InterruptNumber) {
-        unsafe {
-            (*this).intnum = intnum;
-        }
+    /// # Safety
+    /// `closure_ptr` must point at the `'static` value `closure_wrapper`
+    /// casts it to.
+    pub(crate) unsafe fn init(&mut self, intnum: InterruptNumber, closure_ptr: *const ()) {
+        self.intnum = intnum;
+        self.closure_ptr = closure_ptr;
     }
 
     pub fn interrupt_number(&self) -> InterruptNumber {
@@ -97,8 +100,7 @@ impl RawInterruptHandler {
         self.base_priority
     }
 
-    /// Closure storage for this handler, written once by
-    /// [`attach`](Self::attach) and fixed thereafter.
+    /// Closure storage of this handler.
     pub fn closure_ptr(&self) -> *const () {
         self.closure_ptr
     }
@@ -246,17 +248,20 @@ impl RawInterruptHandler {
         self.priority.load(Ordering::SeqCst)
     }
 
-    /// Attach event handler
+    /// Set the interrupt's priority and vector, with this handler as
+    /// the vector's context.
+    ///
+    /// # Safety
+    /// `handler_ptr` must be the wrapper for the closure type at
+    /// `closure_ptr`, and `self` must be `'static`.
     pub unsafe fn attach<const CORE: CoreId>(
-        &mut self,
+        &self,
         handler_ptr: *const (),
-        closure_ptr: *const (),
         key: CoreInterruptLockKey<'_, CORE>,
     ) {
         use super::set_interrupt_vector;
         use crate::kernel::hal::set_interrupt_priority;
 
-        self.closure_ptr = closure_ptr;
         let _ = set_interrupt_priority(self.intnum, self.base_priority.get_value());
 
         set_interrupt_vector(

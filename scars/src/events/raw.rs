@@ -23,12 +23,9 @@ pub struct RawEventHandler {
     /// wrapping `EventHandler<PRIO, F, CORE>`.
     pub core: CoreId,
 
-    /// The handler function to call when an event is received. Fixed at
-    /// construction.
+    /// The handler function to call when an event is received.
     handler_fn: fn(*mut ()),
-    /// Argument passed to `handler_fn`. Written by `set_arg` through the
-    /// `&mut` that claims the handler's cell in `init`, before any shared
-    /// reference to the handler exists.
+    /// Argument passed to `handler_fn`; set by `init`.
     arg_ptr: *mut (),
 
     /// Node for pending event processing queue
@@ -40,9 +37,8 @@ pub struct RawEventHandler {
 }
 
 impl RawEventHandler {
-    /// `handler_fn` receives the argument `set_arg` installs; the kernel
-    /// calls it from the handler's interrupt context whenever events
-    /// reach the handler.
+    /// The kernel calls `handler_fn` from the handler's interrupt context
+    /// whenever events reach the handler.
     pub const fn new(priority: Priority, core: CoreId, handler_fn: fn(*mut ())) -> RawEventHandler {
         RawEventHandler {
             priority,
@@ -57,10 +53,6 @@ impl RawEventHandler {
 
     pub fn priority(&self) -> Priority {
         self.priority
-    }
-
-    pub fn handler_fn(&self) -> fn(*mut ()) {
-        self.handler_fn
     }
 
     pub(crate) fn execute(&self) {
@@ -117,14 +109,10 @@ impl RawEventHandler {
         self.pending.take_all(events)
     }
 
-    /// Install the argument of the handler function.
-    ///
     /// # Safety
-    /// `arg_ptr` must point at the value `handler_fn` casts it to, valid
-    /// for `'static`, and that value must be sound to access from the
-    /// handler's interrupt context concurrently with every other context
-    /// that reaches it.
-    pub(crate) unsafe fn set_arg(&mut self, arg_ptr: *mut ()) {
+    /// `arg_ptr` must point at the `'static` value `handler_fn` casts it
+    /// to, sound to access from the handler's interrupt context.
+    pub(crate) unsafe fn init(&mut self, arg_ptr: *mut ()) {
         self.arg_ptr = arg_ptr;
     }
 }

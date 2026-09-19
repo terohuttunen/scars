@@ -99,11 +99,9 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
     /// Claim the handler and return its builder. Panics on a second call.
     pub fn init(&'static self) -> EventHandlerBuilder<PRIO, F, CORE> {
         let handler = self.handler.take();
-        // SAFETY: `closure` is `'static`, `closure_wrapper` casts the
-        // pointer back to `F`, and the builder's `attach` writes the value
-        // before a sender exists to raise the handler. `take` admits one
-        // caller and its `&mut` is the only reference to the handler.
-        unsafe { handler.set_arg(self.closure.get() as *mut ()) };
+        // SAFETY: `closure` is `'static` and `closure_wrapper` casts the
+        // pointer back to `F`.
+        unsafe { handler.init(self.closure.get() as *mut ()) };
         let closure = unsafe { &mut *self.closure.get() };
         EventHandlerBuilder::new(handler, closure)
     }

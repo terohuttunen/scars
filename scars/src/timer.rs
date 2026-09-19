@@ -257,7 +257,7 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
         // alone. `dispatch::<PRIO, Fns, CORE>` casts the pointer back to
         // `Self`, and `self` is `'static`.
         let handler = unsafe { &mut *self.raw.handler.get() };
-        unsafe { handler.set_arg(self as *const Self as *mut ()) };
+        unsafe { handler.init(self as *const Self as *mut ()) };
         let handler: &'static RawEventHandler = handler;
 
         Fns::timers(&|index| Timer {

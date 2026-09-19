@@ -51,15 +51,13 @@ impl RawEventHandlerExecutor {
     /// Install the executor's own address as its handler's argument.
     ///
     /// # Safety
-    /// `this` must be the only reference to the executor, which must
-    /// never move afterwards.
-    unsafe fn init_at(this: &mut Self) {
-        let arg_ptr = this as *mut Self as *mut ();
+    /// The executor must never move afterwards.
+    unsafe fn init(&mut self) {
+        let arg_ptr = self as *mut Self as *mut ();
         // SAFETY: `executor_poll_handler` casts the pointer back to
-        // `Self`; the caller keeps the executor in place, and the handler
-        // reaches the queues, which are its context's alone, and the
-        // event handler and timer, which are synchronized for any context.
-        unsafe { this.event_handler.set_arg(arg_ptr) };
+        // `Self`, whose handler-side state is synchronized for any
+        // context.
+        unsafe { self.event_handler.init(arg_ptr) };
     }
 
     /// Spawn a task onto this executor. Any context; the future moves to
@@ -95,7 +93,7 @@ impl RawEventHandlerExecutor {
     /// sleep deadline it reports, or cancelled when it reports none.
     fn executor_poll_handler(raw_ptr: *mut ()) {
         // SAFETY: `raw_ptr` is the executor's own address, installed by
-        // `init_at`; the executor lives in a static cell.
+        // `init`; the executor lives in a static cell.
         let raw = unsafe { &*(raw_ptr as *const RawEventHandlerExecutor) };
         let poll_result = raw.raw.poll();
 
@@ -171,9 +169,8 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
     /// call.
     pub fn init(&'static self) -> EventHandlerExecutorBuilder<PRIO, CORE> {
         let raw = self.raw.take();
-        // SAFETY: `take` admits one caller and its `&mut` is the only
-        // reference to the executor, which stays in the cell.
-        unsafe { RawEventHandlerExecutor::init_at(raw) };
+        // SAFETY: the executor stays in its static cell.
+        unsafe { raw.init() };
         EventHandlerExecutorBuilder::new(raw)
     }
 }
