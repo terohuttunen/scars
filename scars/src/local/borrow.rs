@@ -1,72 +1,53 @@
-use super::list::{StorageListHead, StorageListNode};
-use core::marker::PhantomData;
+use crate::cell::refcell::BorrowRef;
 
 /// RAII shared-borrow guard returned by [`super::StorageListHead::borrow`] /
-/// [`super::LocalStorage::borrow`]. Derefs to `&T`. Reinserts the node
-/// into the storage when dropped.
+/// [`super::LocalStorage::borrow`]. Derefs to `&T`. Holds a shared
+/// borrow of the entry until dropped.
 pub struct LocalRef<'h, T: 'static> {
-    pub(super) head: &'h StorageListHead,
-    pub(super) node: &'static StorageListNode,
-    pub(super) _phantom: PhantomData<&'h T>,
+    pub(super) value: &'h T,
+    /// Dropped with the guard; releases the entry's shared borrow.
+    #[allow(dead_code)]
+    pub(super) borrow: BorrowRef<'static>,
 }
 
 impl<T: 'static> core::ops::Deref for LocalRef<'_, T> {
     type Target = T;
     #[inline(always)]
     fn deref(&self) -> &T {
-        // SAFETY: the node is unlinked from the storage list, so no
-        // other path through the storage can produce an aliasing
-        // reference to this value while the guard is alive.
-        unsafe { &*(self.node.value.get() as *const T) }
-    }
-}
-
-impl<T: 'static> Drop for LocalRef<'_, T> {
-    #[inline]
-    fn drop(&mut self) {
-        self.head.push_node(self.node);
+        self.value
     }
 }
 
 /// RAII exclusive-borrow guard returned by
 /// [`super::StorageListHead::borrow_mut`] /
-/// [`super::LocalStorage::borrow_mut`]. Derefs to `&mut T`. Reinserts
-/// the node into the storage when dropped.
+/// [`super::LocalStorage::borrow_mut`]. Derefs to `&mut T`. Holds an
+/// exclusive borrow of the entry until dropped.
 pub struct LocalRefMut<'h, T: 'static> {
-    pub(super) head: &'h StorageListHead,
-    pub(super) node: &'static StorageListNode,
-    pub(super) _phantom: PhantomData<&'h mut T>,
+    pub(super) value: &'h mut T,
+    /// Dropped with the guard; releases the entry's exclusive borrow.
+    #[allow(dead_code)]
+    pub(super) borrow: BorrowRef<'static>,
 }
 
 impl<T: 'static> core::ops::Deref for LocalRefMut<'_, T> {
     type Target = T;
     #[inline(always)]
     fn deref(&self) -> &T {
-        // SAFETY: as for `LocalRef::deref`.
-        unsafe { &*(self.node.value.get() as *const T) }
+        self.value
     }
 }
 
 impl<T: 'static> core::ops::DerefMut for LocalRefMut<'_, T> {
     #[inline(always)]
     fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: as for `LocalRef::deref`. `&mut self` rules out a
-        // simultaneous shared borrow through this guard.
-        unsafe { &mut *(self.node.value.get() as *mut T) }
-    }
-}
-
-impl<T: 'static> Drop for LocalRefMut<'_, T> {
-    #[inline]
-    fn drop(&mut self) {
-        self.head.push_node(self.node);
+        self.value
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::cell::ConstLocalCell;
-    use super::*;
+    use super::super::list::StorageListHead;
 
     #[test_case]
     fn borrow_basic() {
@@ -97,33 +78,47 @@ mod tests {
     }
 
     #[test_case]
-    fn borrow_blocks_other_access_for_same_type() {
+    fn borrow_shares_with_other_readers() {
         static CELL: ConstLocalCell<u32> = ConstLocalCell::new(5);
         let head = StorageListHead::new();
         head.put(CELL.take());
 
         let g = head.borrow::<u32>().unwrap();
 
-        // Every other access path for the same T returns None / Err
-        // while the guard is alive (the node is unlinked).
-        assert!(head.get::<u32>().is_none());
-        assert!(head.as_ptr::<u32>().is_none());
-        assert!(head.contains::<u32>() == false);
-        assert!(head.set::<u32>(99).is_err());
-        assert!(head.replace::<u32>(99).is_err());
-        assert!(head.with::<u32, _>(|_| ()).is_none());
-        assert!(head.with_mut::<u32, _>(|_| ()).is_none());
-        assert!(head.borrow::<u32>().is_none());
-        assert!(head.borrow_mut::<u32>().is_none());
-        assert!(head.remove::<u32>().is_none());
+        // The entry is present and readable while the guard is alive.
+        assert!(head.contains::<u32>());
+        assert_eq!(head.get::<u32>(), Some(5));
+        assert!(head.as_ptr::<u32>().is_some());
+        assert_eq!(head.with::<u32, _>(|v| *v), Some(5));
+        let g2 = head.borrow::<u32>().unwrap();
+        assert_eq!(*g2, 5);
+        drop(g2);
 
-        // The original guard is still valid.
         assert_eq!(*g, 5);
         drop(g);
 
-        // Once dropped, normal access resumes.
+        // Once every guard is dropped, exclusive access resumes.
+        assert_eq!(head.set::<u32>(6), Ok(()));
+        assert_eq!(head.with_mut::<u32, _>(|v| *v), Some(6));
+        let mut m = head.borrow_mut::<u32>().unwrap();
+        *m = 7;
+        drop(m);
+        assert_eq!(head.get::<u32>(), Some(7));
+    }
+
+    #[test_case]
+    fn borrow_mut_releases_the_exclusive_borrow() {
+        static CELL: ConstLocalCell<u32> = ConstLocalCell::new(5);
+        let head = StorageListHead::new();
+        head.put(CELL.take());
+
+        let g = head.borrow_mut::<u32>().unwrap();
         assert!(head.contains::<u32>());
-        assert_eq!(head.get::<u32>(), Some(5));
+        assert!(head.as_ptr::<u32>().is_some());
+        drop(g);
+
+        assert!(head.remove::<u32>().is_some());
+        assert!(!head.contains::<u32>());
     }
 
     #[test_case]

@@ -32,9 +32,8 @@
 //! | Run a [`Publish`] source              | [`LocalStorage::publish`]`(&SRC)`                  |
 //!
 //! All access methods return `None` / `Err` if no entry of type `T` is
-//! present. The `with` / `with_mut` closures additionally return `None`
-//! when invoked re-entrantly against the same `T` (the node is unlinked
-//! from the namespace while the closure runs — see *Mutability*).
+//! present. A borrowing access that conflicts with a live borrow of the
+//! same `T` panics (see *Mutability*).
 //!
 //! # Cell lifecycle
 //!
@@ -51,15 +50,12 @@
 //!
 //! # Mutability
 //!
-//! Two safe disciplines hand out `&T` / `&mut T`, both built on the
-//! same trick: the node holding `T` is unlinked from the namespace
-//! while the borrow is alive, so any nested lookup of the same type
-//! returns `None`. Nothing else can reach the value until the borrow
-//! ends and the node is reinserted — that's what makes the handed-out
-//! reference sound.
+//! Each entry carries a borrow flag that admits any number of shared
+//! borrows or one exclusive borrow. Two safe disciplines hand out
+//! `&T` / `&mut T` under that flag:
 //!
 //! - **Closure-scoped** — [`LocalStorage::with`] / [`LocalStorage::with_mut`]
-//!   take a closure and reinsert the node when the closure returns:
+//!   take a closure and hold the borrow while it runs:
 //!
 //!   ```ignore
 //!   LocalStorage::with_mut::<u32, _>(|c| *c += 1);
@@ -67,33 +63,34 @@
 //!
 //! - **RAII-scoped** — [`LocalStorage::borrow`] / [`LocalStorage::borrow_mut`]
 //!   return a guard ([`LocalRef`] / [`LocalRefMut`]) that derefs to
-//!   `&T` / `&mut T` and reinserts the node on drop. Use this when the
-//!   borrow needs to span multiple statements that don't fit nicely
+//!   `&T` / `&mut T` and holds the borrow until dropped. Use this when
+//!   the borrow needs to span multiple statements that don't fit nicely
 //!   inside one closure:
 //!
 //!   ```ignore
 //!   let mut c = LocalStorage::borrow_mut::<u32>().unwrap();
 //!   *c += 1;
 //!   *c *= 2;
-//!   // c dropped here, node reinserted
+//!   // c dropped here, borrow released
 //!   ```
 //!
-//! Both disciplines forbid nested borrows of the same `T` — the second
-//! call returns `None` because the first unlinked the node. Installing
-//! a different value of the same type while a borrow is held is also
-//! forbidden: it would leave the namespace with two entries for one
-//! `TypeId` once the borrow drops, which the reinsert detects and
-//! panics on.
+//! Shared borrows of one `T` nest freely. An exclusive borrow of a `T`
+//! that is borrowed, or a shared borrow of a `T` that is exclusively
+//! borrowed, panics. [`LocalStorage::remove`] takes an exclusive borrow
+//! and panics likewise; [`LocalStorage::put`] of a type that is present
+//! panics whether or not the entry is borrowed.
 //!
 //! For `Copy` types, [`LocalStorage::get`] returns the value by copy
-//! and [`LocalStorage::set`] / [`LocalStorage::replace`] write a new
-//! value (`set` drops the old; `replace` returns it). These are safe by
-//! construction — no reference is handed out.
+//! under a shared borrow, and [`LocalStorage::set`] /
+//! [`LocalStorage::replace`] write a new value under an exclusive
+//! borrow (`set` drops the old; `replace` returns it).
 //!
 //! For cases that genuinely need a `&'static T` outliving the call,
-//! [`LocalStorage::as_ptr`] returns `Option<*mut T>`. Obtaining the
-//! pointer is safe; dereferencing it is `unsafe` and the caller must
-//! guarantee no aliasing for the lifetime of any reference produced.
+//! [`LocalStorage::as_ptr`] returns `Option<*mut T>` without consulting
+//! the borrow flag. Obtaining the pointer is safe; dereferencing it is
+//! `unsafe` and the caller must guarantee no aliasing for the lifetime
+//! of any reference produced, including against the borrows the safe
+//! disciplines hand out.
 //!
 //! # Publishing
 //!

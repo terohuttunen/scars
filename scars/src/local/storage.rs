@@ -91,7 +91,7 @@ impl LocalStorage {
     }
 
     /// Run `f` with shared access to the current execution context's
-    /// stored `T`. See [`StorageListHead::with`] for the re-entrancy
+    /// stored `T`. See [`StorageListHead::with`] for the borrow
     /// semantics.
     #[inline(always)]
     pub fn with<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
@@ -100,7 +100,7 @@ impl LocalStorage {
 
     /// Run `f` with exclusive mutable access to the current execution
     /// context's stored `T`. See [`StorageListHead::with_mut`] for the
-    /// re-entrancy semantics.
+    /// borrow semantics.
     #[inline(always)]
     pub fn with_mut<T: 'static, R>(f: impl FnOnce(&mut T) -> R) -> Option<R> {
         Self::current_head().with_mut::<T, R>(f)
@@ -115,8 +115,9 @@ impl LocalStorage {
     }
 
     /// Unlink the entry of type `T` from the current context's storage,
-    /// returning its owning handle. The cell stays initialized; the
-    /// handle can be `put` here or into any other storage.
+    /// returning its owning handle. Panics if `T` is borrowed. The cell
+    /// stays initialized; the handle can be `put` here or into any
+    /// other storage.
     #[inline(always)]
     pub fn remove<T: 'static>() -> Option<LocalHandle<T>> {
         let node = Self::current_unlink_by_key(TypeId::of::<T>())?;

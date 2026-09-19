@@ -1,14 +1,18 @@
 use super::borrow::{LocalRef, LocalRefMut};
 use super::cell::{ConstLocalCell, LocalCell, LocalHandle};
 use super::publish::{Publish, PublishCtx};
+use crate::cell::refcell::{BorrowFlag, BorrowRef};
 use core::any::TypeId;
 use core::cell::Cell;
-use core::marker::PhantomData;
 
 pub(crate) struct StorageListNode {
     pub(super) next: Cell<*const StorageListNode>,
     pub(super) key: TypeId,
     pub(super) value: Cell<*mut ()>,
+    /// Borrow state of the value: `0` unborrowed, `n > 0` for `n` live
+    /// shared borrows, `-1` for a live exclusive borrow. Written by the
+    /// [`BorrowRef`] that a borrowing access holds.
+    pub(super) borrow: Cell<BorrowFlag>,
 }
 
 impl StorageListNode {
@@ -17,11 +21,19 @@ impl StorageListNode {
             next: Cell::new(core::ptr::null()),
             key,
             value: Cell::new(core::ptr::null_mut()),
+            borrow: Cell::new(0),
         }
     }
 }
 
 /// Linked list of [`StorageListNode`]s keyed by [`TypeId`].
+///
+/// Each node's borrow flag admits any number of shared borrows or one
+/// exclusive borrow. A shared borrow (`with`, `borrow`, `get`) coexists
+/// with other shared borrows; an exclusive borrow (`with_mut`,
+/// `borrow_mut`, `set`, `replace`, `remove`) requires the value to be
+/// unborrowed. A conflicting borrow panics; an absent type reports
+/// `None` / `Err`.
 pub(crate) struct StorageListHead {
     head: Cell<*const StorageListNode>,
 }
@@ -48,6 +60,22 @@ impl StorageListHead {
         None
     }
 
+    /// Find the node keyed `key` and take a shared borrow of its value.
+    /// Panics if the value is exclusively borrowed.
+    #[inline(never)]
+    fn find_shared(&self, key: TypeId) -> Option<(*mut (), BorrowRef<'static>)> {
+        let node = self.find(key)?;
+        Some((node.value.get(), BorrowRef::new_immutable(&node.borrow)))
+    }
+
+    /// Find the node keyed `key` and take an exclusive borrow of its
+    /// value. Panics if the value is borrowed.
+    #[inline(never)]
+    fn find_exclusive(&self, key: TypeId) -> Option<(*mut (), BorrowRef<'static>)> {
+        let node = self.find(key)?;
+        Some((node.value.get(), BorrowRef::new_mutable(&node.borrow)))
+    }
+
     #[inline(never)]
     pub(super) fn push_node(&self, node: &'static StorageListNode) {
         // Storage is indexed by type: a different node already mapping
@@ -61,6 +89,7 @@ impl StorageListHead {
 
     /// Walk the list and unlink the node whose key matches `key`. Clears
     /// the unlinked node's `next` pointer so it can be re-pushed later.
+    /// Panics if the node's value is borrowed.
     #[inline(never)]
     pub(super) fn unlink_by_key(&self, key: TypeId) -> Option<&'static StorageListNode> {
         let mut prev_link: &Cell<*const StorageListNode> = &self.head;
@@ -72,6 +101,9 @@ impl StorageListHead {
             // SAFETY: nodes on the list are 'static.
             let node: &'static StorageListNode = unsafe { &*cur };
             if node.key == key {
+                if node.borrow.get() != 0 {
+                    panic!("LocalStorage entry is borrowed");
+                }
                 prev_link.set(node.next.get());
                 node.next.set(core::ptr::null());
                 return Some(node);
@@ -87,13 +119,18 @@ impl StorageListHead {
     }
 
     /// Returns a raw pointer to the stored `T`, or `None` if absent.
+    /// The borrow state is not consulted.
     ///
     /// Obtaining the pointer is safe; dereferencing it is `unsafe` and
-    /// caller must respect Rust's aliasing rules. Prefer [`with`] /
-    /// [`with_mut`] / [`get`] / [`set`] when they fit.
+    /// caller must respect Rust's aliasing rules, including against
+    /// the references that [`with`] / [`with_mut`] / [`borrow`] /
+    /// [`borrow_mut`] hand out. Prefer those and [`get`] / [`set`] when
+    /// they fit.
     ///
     /// [`with`]: Self::with
     /// [`with_mut`]: Self::with_mut
+    /// [`borrow`]: Self::borrow
+    /// [`borrow_mut`]: Self::borrow_mut
     /// [`get`]: Self::get
     /// [`set`]: Self::set
     #[inline]
@@ -102,28 +139,30 @@ impl StorageListHead {
             .map(|n| n.value.get() as *mut T)
     }
 
-    /// Read a `Copy` value out of the storage.
+    /// Read a `Copy` value out of the storage. Takes a shared borrow for
+    /// the read: panics if `T` is exclusively borrowed.
     #[inline]
     pub fn get<T: 'static + Copy>(&self) -> Option<T> {
-        // SAFETY: copies bytes by value without retaining any reference;
-        // no aliasing concern. The pointer points into a 'static cell.
-        self.as_ptr::<T>().map(|p| unsafe { p.read() })
+        let (p, _borrow) = self.find_shared(TypeId::of::<T>())?;
+        // SAFETY: the shared borrow excludes an exclusive borrow of the
+        // value for the read. The pointer points into a 'static cell.
+        Some(unsafe { (p as *const T).read() })
     }
 
     /// Write `val` into the stored `T`, dropping the previous value.
     /// Returns `Err(val)` (handing the input back) if no entry of type
-    /// `T` exists.
+    /// `T` exists. Takes an exclusive borrow for the write: panics if
+    /// `T` is borrowed.
     #[inline]
     pub fn set<T: 'static>(&self, val: T) -> Result<(), T> {
-        match self.as_ptr::<T>() {
-            Some(p) => {
-                // SAFETY: the head is only accessed from one execution
-                // context at a time (per-priority isolation). `with` /
-                // `with_mut` of the same `T` would have unlinked the
-                // node, so `find` would have returned `None` and we
-                // would not be here. So no live `&T`/`&mut T` from those
-                // safe APIs aliases this write.
-                unsafe { p.write(val) };
+        match self.find_exclusive(TypeId::of::<T>()) {
+            Some((p, _borrow)) => {
+                // SAFETY: the exclusive borrow excludes every other
+                // borrow of the value for the write. The head is only
+                // accessed from one execution context at a time
+                // (per-priority isolation), so there is no concurrent
+                // aliasing either.
+                unsafe { *(p as *mut T) = val };
                 Ok(())
             }
             None => Err(val),
@@ -132,46 +171,46 @@ impl StorageListHead {
 
     /// Write `val` into the stored `T`, returning the previous value.
     /// Returns `Err(val)` (handing the input back) if no entry of type
-    /// `T` exists.
+    /// `T` exists. Takes an exclusive borrow for the write: panics if
+    /// `T` is borrowed.
     #[inline]
     pub fn replace<T: 'static>(&self, val: T) -> Result<T, T> {
-        match self.as_ptr::<T>() {
+        match self.find_exclusive(TypeId::of::<T>()) {
             // SAFETY: same justification as `set`.
-            Some(p) => Ok(unsafe { p.replace(val) }),
+            Some((p, _borrow)) => Ok(unsafe { (p as *mut T).replace(val) }),
             None => Err(val),
         }
     }
 
     /// Run `f` with shared access to the stored `T`.
     ///
-    /// The node holding `T` is unlinked from this storage for the
-    /// duration of the call — any nested `get` / `with` / `with_mut` of
-    /// the same type returns `None` while `f` runs. The node is
-    /// reinserted at the head before this method returns; the list may
-    /// be reordered as a side effect (lookups are by `TypeId`, so
-    /// position is not load-bearing).
+    /// The value is shared-borrowed while `f` runs: nested `get` /
+    /// `with` / `borrow` of the same type succeed, and a nested
+    /// `with_mut` / `borrow_mut` / `set` / `replace` / `remove` of the
+    /// same type panics.
     #[inline]
     pub fn with<T: 'static, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        let node = self.unlink_by_key(TypeId::of::<T>())?;
-        let _guard = Reinsert { head: self, node };
-        // SAFETY: see the safety note on `with_mut` — the node is unlinked,
-        // so no other path through this head can reach the value.
-        let value = unsafe { &*(node.value.get() as *const T) };
+        let (p, _borrow) = self.find_shared(TypeId::of::<T>())?;
+        // SAFETY: the shared borrow excludes an exclusive borrow of the
+        // value while `f` runs. The head is only accessed from one
+        // execution context at a time (per-priority isolation), so
+        // there is no concurrent aliasing either.
+        let value = unsafe { &*(p as *const T) };
         Some(f(value))
     }
 
     /// Run `f` with exclusive mutable access to the stored `T`.
     ///
-    /// Like [`with`](Self::with) but hands `f` an `&mut T`.
+    /// The value is exclusively borrowed while `f` runs: any nested
+    /// borrowing access of the same type panics.
     #[inline]
     pub fn with_mut<T: 'static, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
-        let node = self.unlink_by_key(TypeId::of::<T>())?;
-        let _guard = Reinsert { head: self, node };
-        // SAFETY: the node is unlinked, so no other path through this
-        // storage head can reach this value during `f`. The head is only
-        // accessed from one execution context at a time (per-priority
-        // isolation), so there is no concurrent aliasing either.
-        let value = unsafe { &mut *(node.value.get() as *mut T) };
+        let (p, _borrow) = self.find_exclusive(TypeId::of::<T>())?;
+        // SAFETY: the exclusive borrow excludes every other borrow of
+        // the value while `f` runs. The head is only accessed from one
+        // execution context at a time (per-priority isolation), so
+        // there is no concurrent aliasing either.
+        let value = unsafe { &mut *(p as *mut T) };
         Some(f(value))
     }
 
@@ -187,6 +226,7 @@ impl StorageListHead {
     }
 
     /// Find and unlink the entry of type `T`. Returns the owning handle.
+    /// Panics if `T` is borrowed.
     ///
     /// The cell stays initialized — the handle can be `put` here or into
     /// any other [`StorageListHead`].
@@ -241,38 +281,29 @@ impl StorageListHead {
 
     /// Borrow the stored `T` for as long as the returned guard is alive.
     ///
-    /// The node holding `T` is unlinked from this storage for the
-    /// lifetime of the guard — any other `get` / `with` / `with_mut` /
-    /// `borrow` / `borrow_mut` of the same type returns `None` until
-    /// the guard is dropped.
-    ///
-    /// # Caveats
-    ///
-    /// While a borrow is held, calling `put_init` / `put_init_with` /
-    /// `put_take` / `put` for the same `T` will succeed (the borrow has
-    /// already removed the node), and the guard's `Drop` will then
-    /// panic when it tries to reinsert into a slot that's now occupied.
-    /// The same precondition applies as for `with` / `with_mut`.
+    /// The value is shared-borrowed for the lifetime of the guard, with
+    /// the nesting rules of [`with`](Self::with).
     #[inline]
     pub fn borrow<T: 'static>(&self) -> Option<LocalRef<'_, T>> {
-        let node = self.unlink_by_key(TypeId::of::<T>())?;
-        Some(LocalRef {
-            head: self,
-            node,
-            _phantom: PhantomData,
-        })
+        let (p, borrow) = self.find_shared(TypeId::of::<T>())?;
+        // SAFETY: as for `with`; the guard holds the shared borrow for
+        // as long as the reference is reachable.
+        let value = unsafe { &*(p as *const T) };
+        Some(LocalRef { value, borrow })
     }
 
     /// Mutably borrow the stored `T` for as long as the returned guard
-    /// is alive. See [`borrow`](Self::borrow) for the unlink discipline.
+    /// is alive.
+    ///
+    /// The value is exclusively borrowed for the lifetime of the guard,
+    /// with the nesting rules of [`with_mut`](Self::with_mut).
     #[inline]
     pub fn borrow_mut<T: 'static>(&self) -> Option<LocalRefMut<'_, T>> {
-        let node = self.unlink_by_key(TypeId::of::<T>())?;
-        Some(LocalRefMut {
-            head: self,
-            node,
-            _phantom: PhantomData,
-        })
+        let (p, borrow) = self.find_exclusive(TypeId::of::<T>())?;
+        // SAFETY: as for `with_mut`; the guard holds the exclusive
+        // borrow for as long as the reference is reachable.
+        let value = unsafe { &mut *(p as *mut T) };
+        Some(LocalRefMut { value, borrow })
     }
 
     /// Publish `src` into this head, returning `Err` on the first
@@ -291,21 +322,6 @@ impl StorageListHead {
         P::Error: core::fmt::Debug,
     {
         src.publish_to(&mut PublishCtx::new(self));
-    }
-}
-
-// RAII guard used by `StorageListHead::with` / `with_mut`: reinserts
-// the unlinked node at the head when the guard drops, even if the
-// closure panics. (In no_std builds with panic=abort the panic case is
-// academic, but the guard costs nothing.)
-struct Reinsert<'a> {
-    head: &'a StorageListHead,
-    node: &'static StorageListNode,
-}
-
-impl Drop for Reinsert<'_> {
-    fn drop(&mut self) {
-        self.head.push_node(self.node);
     }
 }
 
@@ -330,25 +346,45 @@ mod tests {
     }
 
     #[test_case]
-    fn with_mut_reentrant_lookup_returns_none() {
+    fn with_nests_shared_borrows() {
+        static CELL: ConstLocalCell<u64> = ConstLocalCell::new(3);
+        let head = StorageListHead::new();
+
+        head.put(CELL.take());
+
+        let sum = head
+            .with::<u64, _>(|outer| {
+                let nested_get = head.get::<u64>().unwrap();
+                let nested_with = head.with::<u64, _>(|inner| *inner).unwrap();
+                let nested_borrow = *head.borrow::<u64>().unwrap();
+                *outer + nested_get + nested_with + nested_borrow
+            })
+            .unwrap();
+        assert_eq!(sum, 12);
+
+        // Every shared borrow is released: exclusive access resumes.
+        assert_eq!(head.with_mut::<u64, _>(|v| *v += 1), Some(()));
+        assert_eq!(head.get::<u64>(), Some(4));
+    }
+
+    #[test_case]
+    fn with_mut_releases_the_exclusive_borrow() {
         static CELL: ConstLocalCell<u64> = ConstLocalCell::new(0);
         let head = StorageListHead::new();
 
         head.put(CELL.take());
 
-        let inner_get_was_none = head
+        let (contained, ptr) = head
             .with_mut::<u64, _>(|outer| {
                 *outer = 1;
-                let nested_get = head.get::<u64>();
-                let nested_with = head.with_mut::<u64, _>(|_| {
-                    panic!("inner closure must not run while node is unlinked");
-                });
-                nested_get.is_none() && nested_with.is_none()
+                (head.contains::<u64>(), head.as_ptr::<u64>())
             })
             .unwrap();
-        assert!(inner_get_was_none);
-        // Outer mutation persisted.
+        assert!(contained);
+        assert_eq!(ptr, head.as_ptr::<u64>());
+        // Outer mutation persisted and the exclusive borrow is released.
         assert_eq!(head.get::<u64>(), Some(1));
+        assert!(head.remove::<u64>().is_some());
     }
 
     #[test_case]
@@ -393,19 +429,44 @@ mod tests {
         static Z_CELL: ConstLocalCell<Z> = ConstLocalCell::new(Z(3));
         let head = StorageListHead::new();
 
-        // Inserted in order X, Y, Z. (push_node prepends, so head order
-        // ends up Z, Y, X — but lookups don't care.)
+        // Inserted in order X, Y, Z; push_node prepends.
         head.put(X_CELL.take());
         head.put(Y_CELL.take());
         head.put(Z_CELL.take());
 
-        // Touch the middle one. Allowed to reorder; all three must remain
-        // reachable after return.
+        // Touch the middle one; all three must remain reachable after
+        // return.
         head.with_mut::<Y, _>(|y| y.0 = 200).unwrap();
 
         assert_eq!(head.with::<X, _>(|v| v.0), Some(1));
         assert_eq!(head.with::<Y, _>(|v| v.0), Some(200));
         assert_eq!(head.with::<Z, _>(|v| v.0), Some(3));
+    }
+
+    #[test_case]
+    fn set_drops_the_previous_value() {
+        use core::sync::atomic::{AtomicU32, Ordering};
+
+        static DROPS: AtomicU32 = AtomicU32::new(0);
+        struct Counted(#[allow(dead_code)] u32);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        static CELL: ConstLocalCell<Counted> = ConstLocalCell::new(Counted(1));
+        let head = StorageListHead::new();
+
+        head.put(CELL.take());
+
+        assert!(head.set::<Counted>(Counted(2)).is_ok());
+        assert_eq!(DROPS.load(Ordering::Relaxed), 1);
+        let prev = head.replace::<Counted>(Counted(3)).ok().unwrap();
+        assert_eq!(DROPS.load(Ordering::Relaxed), 1);
+        assert_eq!(prev.0, 2);
+        drop(prev);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 2);
+        assert_eq!(head.with::<Counted, _>(|v| v.0), Some(3));
     }
 
     #[test_case]

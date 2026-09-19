@@ -156,9 +156,8 @@ impl<'a> PublishCtx<'a> {
     }
 
     /// Run `f` with shared access to the stored `T`. Returns `None` if
-    /// `T` is absent or if a same-type lookup is already in flight (the
-    /// node is unlinked while the closure runs — see
-    /// [`StorageListHead::with`]).
+    /// `T` is absent. See [`StorageListHead::with`] for the borrow
+    /// semantics.
     #[inline]
     pub fn with<T: 'static, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         self.head.with::<T, R>(f)
@@ -246,9 +245,8 @@ impl<'a> PublishCtx<'a> {
     }
 
     /// Run `f` with exclusive mutable access to the stored `T`. See
-    /// [`StorageListHead::with_mut`] for the unlink-while-borrowed
-    /// semantics. Returns `Err(MissingPrerequisite)` if `T` is absent
-    /// (or, for re-entrant calls, currently unlinked).
+    /// [`StorageListHead::with_mut`] for the borrow semantics. Returns
+    /// `Err(MissingPrerequisite)` if `T` is absent.
     #[inline]
     pub fn with_mut<T: 'static, R>(
         &mut self,
