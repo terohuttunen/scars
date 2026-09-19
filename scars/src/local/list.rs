@@ -76,6 +76,20 @@ impl StorageListHead {
         Some((node.value.get(), BorrowRef::new_mutable(&node.borrow)))
     }
 
+    /// Unlink and return the first node. Clears the node's `next`
+    /// pointer so it can be pushed onto another list.
+    pub(super) fn pop_front(&self) -> Option<&'static StorageListNode> {
+        let cur = self.head.get();
+        if cur.is_null() {
+            return None;
+        }
+        // SAFETY: nodes on the list are 'static.
+        let node: &'static StorageListNode = unsafe { &*cur };
+        self.head.set(node.next.get());
+        node.next.set(core::ptr::null());
+        Some(node)
+    }
+
     #[inline(never)]
     pub(super) fn push_node(&self, node: &'static StorageListNode) {
         // Storage is indexed by type: a different node already mapping

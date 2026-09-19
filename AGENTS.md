@@ -151,6 +151,15 @@ family directory.
 **Tuple impls (`scars/src/tuple.rs`)**
 - `for_each_arity!`: Drives a trait's impls for every tuple arity from one impl macro
 
+**Local storage (`scars/src/local/`)**
+- `LocalStorage`: Type-keyed namespace of the running context (thread, interrupt
+  handler, event handler); entries carry a borrow flag (shared or exclusive borrows)
+- Storage groups: A builder's `share_storage_with(&provider)` merges the two groups'
+  entries into one list, provider being a same-priority handle or a `StorageGroup`
+  static; `LocalExecutor` resolves the published executor through it
+- Builders link cells into their group during `init` with `with_local` /
+  `with_const_local`
+
 **Threading (`scars/src/thread/`)**
 - Thread lifecycle management with static allocation
 - Priority inheritance and ceiling protocols

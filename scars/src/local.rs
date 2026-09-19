@@ -7,9 +7,16 @@
 //! storage. [`LocalExecutor`] is the static-dispatch front-end for the
 //! async executor installed in the current context.
 //!
-//! Same-priority handlers may share a single namespace via the
-//! `with_shared_storage` builder methods, exposed through
-//! [`SharedStorage`] / [`SharedStorageProvider`].
+//! Handlers at one interrupt priority on one core may share a single
+//! namespace: a storage group. A builder's `share_storage_with` joins
+//! the group of a [`SharedStorageProvider`] — another handler's handle,
+//! or a [`StorageGroup`] static — by merging the two groups' entries
+//! into one list. Entries linked before or after the join are visible
+//! to every member alike, and a group that joins another brings its
+//! members along; an entry type present on both sides panics at the
+//! join. Only interrupt-level contexts share; a thread's namespace is
+//! its own. A builder's `with_local` / `with_const_local` link a cell
+//! into the handler's group during `init`.
 //!
 //! # `LocalStorage` quick reference
 //!
@@ -111,4 +118,4 @@ pub use borrow::{LocalRef, LocalRefMut};
 pub use cell::{ConstLocalCell, LocalCell, LocalHandle};
 pub use executor::LocalExecutor;
 pub use publish::{Publish, PublishCtx, PublishError};
-pub use storage::{LocalStorage, SharedStorage, SharedStorageProvider};
+pub use storage::{LocalStorage, SharedStorage, SharedStorageProvider, StorageGroup};

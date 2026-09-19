@@ -34,7 +34,7 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     }
 
     /// Initialize `cell` with `init` and link it into this handler's
-    /// storage. Panics if the storage holds an entry of type `T`.
+    /// storage group. Panics if the group holds an entry of type `T`.
     pub fn with_local<T: 'static>(
         self,
         cell: &'static LocalCell<T>,
@@ -44,21 +44,21 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         self
     }
 
-    /// Take `cell` and link it into this handler's storage. Panics if
-    /// the storage holds an entry of type `T`.
+    /// Take `cell` and link it into this handler's storage group. Panics
+    /// if the group holds an entry of type `T`.
     pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
         self.handler.local_storage.head().put_take(cell);
         self
     }
 
-    pub fn set_shared_storage<S: SharedStorageProvider<PRIO, CORE>>(self, provider: &S) {
-        let head = provider.shared_storage().head();
-        self.handler.local_storage.share_with(head);
-    }
-
-    pub fn with_shared_storage<S: SharedStorageProvider<PRIO, CORE>>(self, provider: &S) -> Self {
-        let head = provider.shared_storage().head();
-        self.handler.local_storage.share_with(head);
+    /// Join `provider`'s storage group: the entries of this handler's
+    /// group and of `provider`'s merge into one namespace, which every
+    /// member of either resolves to from then on. Panics if both groups
+    /// hold an entry of the same type. See [`crate::local`].
+    pub fn share_storage_with<S: SharedStorageProvider<PRIO, CORE>>(self, provider: S) -> Self {
+        self.handler
+            .local_storage
+            .share_with(provider.shared_storage().storage());
         self
     }
 
@@ -163,11 +163,11 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
-    for InterruptHandlerHandle<PRIO, CORE>
+    for &InterruptHandlerHandle<PRIO, CORE>
 {
     fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        // SAFETY: handler runs at PRIO on CORE; sharers run at the
-        // same priority on the same core.
-        unsafe { SharedStorage::from_head(self.raw().local_storage.head()) }
+        // SAFETY: the handler runs at `PRIO` on `CORE`; every builder
+        // that joins its group carries the same parameters.
+        unsafe { SharedStorage::from_storage(&self.raw().local_storage) }
     }
 }

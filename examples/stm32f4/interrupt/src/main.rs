@@ -78,7 +78,7 @@ fn init() {
 
     let exti0 = EXTI0_HANDLER
         .init(Interrupt::EXTI0 as u16)
-        .with_shared_storage(&executor)
+        .share_storage_with(&executor)
         .attach(move || {
             scars::printkln!("EXTI0 interrupt received");
             // Clear EXTI0 interrupt flag (write-1-to-clear)

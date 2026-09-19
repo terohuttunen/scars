@@ -53,8 +53,8 @@ pub(crate) struct RawInterruptHandler {
 
     closure_ptr: *const (),
 
-    /// Local storage. Owns its own list, or may be configured via
-    /// `with_shared_storage` to redirect to another owner's list.
+    /// Local storage; a member of a storage group, joined through the
+    /// builder's `share_storage_with`.
     pub(crate) local_storage: LocalStorage,
 
     /// Pointer to the event handler currently executing on this
