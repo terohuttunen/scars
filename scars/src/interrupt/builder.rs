@@ -33,33 +33,21 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         Self { handler, closure }
     }
 
-    /// Store and initialize with LocalCell (runtime value creation)
+    /// Initialize `cell` with `init` and link it into this handler's
+    /// storage. Panics if the storage holds an entry of type `T`.
     pub fn with_local<T: 'static>(
         self,
-        storage: &'static LocalCell<T>,
-        init_fn: impl FnOnce() -> T,
+        cell: &'static LocalCell<T>,
+        init: impl FnOnce() -> T,
     ) -> Self {
-        let head = self.handler.local_storage.head();
-
-        if head.contains::<T>() {
-            panic!("Type {} already initialized", core::any::type_name::<T>());
-        }
-
-        let _ = head.put_init_with(storage, init_fn);
-
+        self.handler.local_storage.head().put_init_with(cell, init);
         self
     }
 
-    /// Store and initialize with ConstLocalCell (compile-time value)
-    pub fn with_const_local<T: 'static>(self, storage: &'static ConstLocalCell<T>) -> Self {
-        let head = self.handler.local_storage.head();
-
-        if head.contains::<T>() {
-            panic!("Type {} already initialized", core::any::type_name::<T>());
-        }
-
-        let _ = head.put_take(storage);
-
+    /// Take `cell` and link it into this handler's storage. Panics if
+    /// the storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+        self.handler.local_storage.head().put_take(cell);
         self
     }
 

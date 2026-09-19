@@ -15,7 +15,7 @@ use crate::events::{EXECUTOR_WAKEUP_EVENT, Events, raw::RawEventHandler, sender:
 use crate::kernel::hal::CoreId;
 use crate::kernel::scheduler::EventTimer;
 use crate::local::{
-    LocalCell, LocalStorage, Publish, PublishCtx, PublishError, SharedStorage,
+    ConstLocalCell, LocalCell, LocalStorage, Publish, PublishCtx, PublishError, SharedStorage,
     SharedStorageProvider,
 };
 use core::future::Future;
@@ -212,6 +212,28 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
         let raw_static: &'static RawEventHandlerExecutor =
             unsafe { &*(self.raw as *const RawEventHandlerExecutor) };
         raw_static.local_storage().head().publish(raw_static);
+        self
+    }
+
+    /// Initialize `cell` with `init` and link it into the executor's
+    /// storage. Panics if the storage holds an entry of type `T`.
+    pub fn with_local<T: 'static>(
+        self,
+        cell: &'static LocalCell<T>,
+        init: impl FnOnce() -> T,
+    ) -> Self {
+        self.raw
+            .event_handler
+            .local_storage
+            .head()
+            .put_init_with(cell, init);
+        self
+    }
+
+    /// Take `cell` and link it into the executor's storage. Panics if
+    /// the storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+        self.raw.event_handler.local_storage.head().put_take(cell);
         self
     }
 

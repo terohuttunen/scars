@@ -10,7 +10,7 @@ use super::{
 };
 use crate::events::Events;
 use crate::kernel::hal::CoreId;
-use crate::local::{LocalStorage, SharedStorage, SharedStorageProvider};
+use crate::local::{ConstLocalCell, LocalCell, LocalStorage, SharedStorage, SharedStorageProvider};
 use crate::priority::Priority;
 use crate::task::{ExecutorHandle, JoinHandle, TaskHandle};
 use core::future::Future;
@@ -36,6 +36,24 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
         closure: &'static mut MaybeUninit<F>,
     ) -> Self {
         Self { handler, closure }
+    }
+
+    /// Initialize `cell` with `init` and link it into this handler's
+    /// storage. Panics if the storage holds an entry of type `T`.
+    pub fn with_local<T: 'static>(
+        self,
+        cell: &'static LocalCell<T>,
+        init: impl FnOnce() -> T,
+    ) -> Self {
+        self.handler.local_storage.head().put_init_with(cell, init);
+        self
+    }
+
+    /// Take `cell` and link it into this handler's storage. Panics if
+    /// the storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+        self.handler.local_storage.head().put_take(cell);
+        self
     }
 
     pub fn set_shared_storage<S: SharedStorageProvider<PRIO, CORE>>(self, provider: &S) {
