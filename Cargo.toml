@@ -20,6 +20,7 @@ members = [
     "examples/stm32f4/interrupt",
     "examples/stm32f4/minimal",
     "examples/stm32f4/tasking",
+    "examples/stm32f4/timers",
     "examples/sim/hello",
     "scars-fault",
     "scars-fault-macros",
@@ -60,6 +61,7 @@ default-members = [
     "examples/stm32f4/interrupt",
     "examples/stm32f4/minimal",
     "examples/stm32f4/tasking",
+    "examples/stm32f4/timers",
     "examples/sim/hello",
     "scars-fault",
     "scars-fault-macros"]

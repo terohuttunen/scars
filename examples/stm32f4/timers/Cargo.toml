@@ -1,0 +1,15 @@
+[package]
+name = "timers"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# default-features = false: an event-handler-only build, so the image
+# measures the timer set over the `minimal` baseline.
+scars = { path = "../../../scars", default-features = false }
+defmt = "1.0.1"
+
+[features]
+default = []
+chip-stm32f429 = ["scars/chip-stm32f429"]
+chip-stm32f446 = ["scars/chip-stm32f446"]
