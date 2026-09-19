@@ -101,6 +101,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "timer_set"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "events01"
 harness = false
 required-features = ["multithreading"]

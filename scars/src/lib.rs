@@ -8,6 +8,8 @@
 #![feature(sync_unsafe_cell)]
 #![feature(type_alias_impl_trait)]
 #![feature(never_type)]
+// `#[doc(fake_variadic)]` on the tuple impls, see `tuple`; rustdoc alone.
+#![cfg_attr(doc, feature(rustdoc_internals), allow(internal_features))]
 #![reexport_test_harness_main = "test_main"]
 // Miri looks for a Rust entry point in the crate it interprets; the test
 // harness is `no_main` and boots through the HAL's `main` symbol.
@@ -29,6 +31,8 @@ pub mod sync;
 pub mod task;
 pub mod thread;
 pub mod time;
+pub mod timer;
+pub(crate) mod tuple;
 
 // `raii-locks` and `priority-inheritance` each enable `multithreading`
 // via a Cargo dependency edge (see `Cargo.toml`), so they can never be
