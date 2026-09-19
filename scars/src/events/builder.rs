@@ -4,7 +4,7 @@
 //! event handlers.
 
 use super::{
-    handler::{EventHandler, EventHandlerFn},
+    handler::EventHandlerFn,
     raw::RawEventHandler,
     sender::{EventReceiver, EventSender},
 };
@@ -24,7 +24,7 @@ pub struct EventHandlerBuilder<
     F: EventHandlerFn,
     const CORE: CoreId = { CoreId::DEFAULT },
 > {
-    handler: &'static mut RawEventHandler,
+    handler: &'static RawEventHandler,
     closure: &'static mut MaybeUninit<F>,
 }
 
@@ -32,7 +32,7 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
     EventHandlerBuilder<PRIO, F, CORE>
 {
     pub(crate) fn new(
-        handler: &'static mut RawEventHandler,
+        handler: &'static RawEventHandler,
         closure: &'static mut MaybeUninit<F>,
     ) -> Self {
         Self { handler, closure }
@@ -67,20 +67,12 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
         self
     }
 
-    /// Attach a closure to this event handler
+    /// Attach a closure to this event handler. The closure is written
+    /// into the storage the handler's argument points at; no sender
+    /// exists before this returns, so nothing can raise the handler
+    /// part-way through the write.
     pub fn attach(self, closure: F) -> EventHandlerHandle<PRIO, CORE> {
-        let closure_ref = self.closure.write(closure);
-        let closure_ptr = closure_ref as *const F as *mut _;
-        // No lock: the builder owns the only reference to the handler
-        // until it returns a handle, so nothing can observe these writes
-        // part-way. A core-typed lock would also be unusable here, since
-        // a handler bound to another core is built on this one.
-        unsafe {
-            self.handler
-                .attach(EventHandler::<PRIO, F, CORE>::closure_wrapper, closure_ptr)
-        };
-
-        // SAFETY: self.handler is a valid &'static mut from StaticCell
+        self.closure.write(closure);
         EventHandlerHandle {
             handler: NonNull::from(self.handler),
         }
@@ -93,9 +85,7 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
 
     /// `LocalStorage` slot for this event handler.
     pub fn local_storage(&self) -> &'static LocalStorage {
-        // SAFETY: handler is reachable for 'static.
-        let h: &'static RawEventHandler = unsafe { &*(self.handler as *const RawEventHandler) };
-        h.local_storage()
+        self.handler.local_storage()
     }
 }
 
@@ -180,10 +170,44 @@ impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
 mod tests {
     use super::*;
     use crate::events::EventHandler;
+    use crate::khal;
     use crate::local::{ConstLocalCell, LocalCell, StorageGroup};
-    use crate::task::EventHandlerExecutor;
+    use crate::task::{EventHandlerExecutor, TaskPool};
+    use core::future::Ready;
+    use core::task::{Poll, Waker};
 
     const PRIO: Priority = Priority::interrupt(1);
+
+    /// A task spawned through a handler's handle runs on the executor
+    /// its storage group hosts; a group without an executor refuses the
+    /// spawn.
+    #[test_case]
+    fn a_task_spawned_through_the_handle_runs_on_the_groups_executor() {
+        static HANDLER: EventHandler<PRIO, fn()> = EventHandler::new();
+        static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
+        static POOL: TaskPool<Ready<u32>, 2> = TaskPool::new();
+
+        let handler = HANDLER.init().attach(|| {});
+        let task = POOL.alloc().unwrap().attach(|| core::future::ready(1));
+        assert!(handler.spawn(task).is_err());
+
+        // The executor joins the handler's group after the handler is
+        // built; the handle finds it through the group.
+        let _executor = EXECUTOR
+            .init()
+            .share_storage_with(&handler)
+            .publish()
+            .build();
+        let task = POOL.alloc().unwrap().attach(|| core::future::ready(7));
+        let join = handler.spawn(task).ok().unwrap();
+
+        // The spawn raises the executor's handler; its poll runs the task.
+        khal::pump();
+        assert!(join.is_finished());
+        let mut output = Poll::Pending;
+        join.try_read_output(&mut output, Waker::noop());
+        assert_eq!(output, Poll::Ready(7));
+    }
 
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     struct Shared(u32);

@@ -127,9 +127,10 @@ fn earlier(earliest: Option<Instant>, deadline: Instant) -> Option<Instant> {
 /// The kernel resources of a set: its handler and its kernel timer, with
 /// the closures and slots in the generic [`TimerSet`].
 struct RawTimerSet {
-    /// The set's handler. [`TimerSet::init`] attaches `dispatch` through
-    /// the one `&mut` ever formed; the [`Timer`] handles and `dispatch`
-    /// hold shared references from then on.
+    /// The set's handler, running `dispatch`. [`TimerSet::init`] installs
+    /// the set as its argument through the one `&mut` ever formed; the
+    /// [`Timer`] handles and `dispatch` hold shared references from then
+    /// on.
     handler: SyncUnsafeCell<RawEventHandler>,
     /// Claimed by [`TimerSet::init`]; a second call panics. `Relaxed`
     /// suffices: a losing caller reads nothing the winner wrote.
@@ -140,9 +141,9 @@ struct RawTimerSet {
 }
 
 impl RawTimerSet {
-    const fn new(priority: Priority, core: CoreId) -> RawTimerSet {
+    const fn new(priority: Priority, core: CoreId, handler_fn: fn(*mut ())) -> RawTimerSet {
         RawTimerSet {
-            handler: SyncUnsafeCell::new(RawEventHandler::new(priority, core)),
+            handler: SyncUnsafeCell::new(RawEventHandler::new(priority, core, handler_fn)),
             initialized: AtomicBool::new(false),
             event_timer: EventTimer::new(),
         }
@@ -234,21 +235,21 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
             "Timer set priority must be an interrupt priority"
         );
         TimerSet {
-            raw: RawTimerSet::new(PRIO, CORE),
+            raw: RawTimerSet::new(PRIO, CORE, dispatch::<PRIO, Fns, CORE>),
             states: Fns::INIT,
             fns: UnsafeCell::new(MaybeUninit::uninit()),
         }
     }
 
-    /// Install `fns` and the set's handler, and return the handles in
-    /// tuple order. Panics on a second call.
+    /// Install `fns` and the set as the handler's argument, and return
+    /// the handles in tuple order. Panics on a second call.
     pub fn init(&'static self, fns: Fns) -> Fns::Timers {
         if self.raw.initialized.swap(true, Ordering::Relaxed) {
             panic!("TimerSet initialized twice");
         }
         // SAFETY: `initialized` admits one caller, and the handler, the
-        // only reader, cannot run before it is attached and a handle
-        // raises it.
+        // only reader, cannot run before its argument is installed and a
+        // handle raises it.
         unsafe { (*self.fns.get()).write(fns) };
         // SAFETY: `initialized` admits one caller, and no reference to
         // the handler exists yet: the handles made below carry the first
@@ -256,7 +257,7 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
         // alone. `dispatch::<PRIO, Fns, CORE>` casts the pointer back to
         // `Self`, and `self` is `'static`.
         let handler = unsafe { &mut *self.raw.handler.get() };
-        unsafe { handler.attach(dispatch::<PRIO, Fns, CORE>, self as *const Self as *mut ()) };
+        unsafe { handler.set_arg(self as *const Self as *mut ()) };
         let handler: &'static RawEventHandler = handler;
 
         Fns::timers(&|index| Timer {

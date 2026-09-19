@@ -66,7 +66,7 @@ use crate::kernel::hal::CoreId;
 use crate::priority::Priority;
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
-use static_cell::StaticCell;
+use static_cell::ConstStaticCell;
 
 pub trait EventHandlerFn: FnMut() + Send + 'static {}
 
@@ -80,7 +80,7 @@ pub struct EventHandler<
     F: EventHandlerFn,
     const CORE: CoreId = { CoreId::DEFAULT },
 > {
-    handler: StaticCell<RawEventHandler>,
+    handler: ConstStaticCell<RawEventHandler>,
     closure: UnsafeCell<MaybeUninit<F>>,
 }
 
@@ -91,13 +91,19 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
             "Event handler priority must be an interrupt priority"
         );
         EventHandler {
-            handler: StaticCell::new(),
+            handler: ConstStaticCell::new(RawEventHandler::new(PRIO, CORE, Self::closure_wrapper)),
             closure: UnsafeCell::new(MaybeUninit::uninit()),
         }
     }
 
+    /// Claim the handler and return its builder. Panics on a second call.
     pub fn init(&'static self) -> EventHandlerBuilder<PRIO, F, CORE> {
-        let handler = self.handler.init_with(|| RawEventHandler::new(PRIO, CORE));
+        let handler = self.handler.take();
+        // SAFETY: `closure` is `'static`, `closure_wrapper` casts the
+        // pointer back to `F`, and the builder's `attach` writes the value
+        // before a sender exists to raise the handler. `take` admits one
+        // caller and its `&mut` is the only reference to the handler.
+        unsafe { handler.set_arg(self.closure.get() as *mut ()) };
         let closure = unsafe { &mut *self.closure.get() };
         EventHandlerBuilder::new(handler, closure)
     }
@@ -105,8 +111,8 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
     /// C-style wrapper function for the event handler closure
     ///
     /// Because EventHandler is generic on the closure type `F`, a unique wrapper
-    /// function is generated for each closure. `arg_ptr` (passed here as
-    /// `closure_ptr`) is the closure storage pointer set by `attach`.
+    /// function is generated for each closure. `closure_ptr` is the closure
+    /// storage `init` installs as the handler's argument.
     pub(crate) fn closure_wrapper(closure_ptr: *mut ()) {
         let closure = unsafe { &mut *(closure_ptr as *mut F) };
         closure();

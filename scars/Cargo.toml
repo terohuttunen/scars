@@ -321,6 +321,11 @@ harness = false
 required-features = ["async"]
 
 [[test]]
+name = "local_storage_group"
+harness = false
+required-features = ["async"]
+
+[[test]]
 name = "async_task_slot_reuse"
 harness = false
 required-features = ["async", "multithreading"]
