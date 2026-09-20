@@ -49,7 +49,7 @@ impl RawScheduler {
         thread: Pin<&'static RawThread>,
     ) {
         let thread_priority = thread.priority(pkey);
-        if thread.ceiling_lock_priority(pkey).is_none() {
+        if thread.held_ceiling(pkey).is_none() {
             self.ready_queue_mut().insert_after(thread, |queue_thread| {
                 queue_thread.priority.get(pkey) >= thread_priority
             });
@@ -91,8 +91,7 @@ impl RawScheduler {
         thread: &RawThread,
         thread_priority: PriorityOpt,
     ) -> bool {
-        let queue_thread_priority =
-            unsafe { Pin::new_unchecked(thread).ceiling_lock_priority(pkey) };
+        let queue_thread_priority = unsafe { Pin::new_unchecked(thread).held_ceiling(pkey) };
 
         if queue_thread_priority.is_some() && thread_priority.is_some() {
             queue_thread_priority >= thread_priority
@@ -114,7 +113,7 @@ impl RawScheduler {
         }
 
         tracing::thread_ready_end(thread.as_thread_ref());
-        let thread_priority = thread.ceiling_lock_priority(pkey);
+        let thread_priority = thread.held_ceiling(pkey);
         self.blocked_list_mut()
             .insert_after(thread, |queue_thread| {
                 Self::blocked_list_order(pkey, queue_thread, thread_priority)
@@ -129,7 +128,7 @@ impl RawScheduler {
     ) {
         // Reinsert to blocked list
         self.as_mut().blocked_list_mut().remove(thread);
-        let thread_priority = thread.ceiling_lock_priority(pkey);
+        let thread_priority = thread.held_ceiling(pkey);
         self.blocked_list_mut()
             .insert_after(thread, |queue_thread| {
                 Self::blocked_list_order(pkey, queue_thread, thread_priority)
@@ -295,7 +294,7 @@ impl RawScheduler {
         // Whatever threshold is live gets captured into `current_thread`'s
         // saved context below. Force it to match its own held ceiling
         // locks first, in case something else left a different value live.
-        Scheduler::set_ceiling(self.current_thread.ceiling_lock_priority(pkey));
+        Scheduler::set_ceiling(self.current_thread.held_ceiling(pkey));
 
         new.state.set(pkey, ThreadExecutionState::Running);
 
@@ -335,11 +334,11 @@ impl RawScheduler {
 
     fn locks_priority_ceiling(self: Pin<&Self>, pkey: PreemptLockKey<'_>) -> PriorityOpt {
         if let Some(blocked_thread) = self.blocked_list().head() {
-            let blocked_prio = blocked_thread.ceiling_lock_priority(pkey);
-            let current_prio = self.current_thread.ceiling_lock_priority(pkey);
+            let blocked_prio = blocked_thread.held_ceiling(pkey);
+            let current_prio = self.current_thread.held_ceiling(pkey);
             blocked_prio.max(current_prio)
         } else {
-            self.current_thread.ceiling_lock_priority(pkey)
+            self.current_thread.held_ceiling(pkey)
         }
     }
 

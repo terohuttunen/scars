@@ -558,7 +558,7 @@ impl RawThread {
         lock: Pin<&InheritanceLock>,
     ) {
         pkey.check_core(self.core);
-        if self.ceiling_lock_priority(pkey).is_some() {
+        if self.held_ceiling(pkey).is_some() {
             // Inheritance locks may not be acquired while holding any ceiling locks.
             crate::runtime_error!(RuntimeError::InheritanceLockNotAllowed);
         }
@@ -613,26 +613,24 @@ impl RawThread {
         }
     }
 
-    /// Highest lock priority. Returns `PriorityOpt::None if no locks owned by the thread.
-    pub(crate) fn ceiling_lock_priority<'key>(
-        self: Pin<&Self>,
-        pkey: PreemptLockKey<'key>,
-    ) -> PriorityOpt {
+    /// The highest ceiling the thread holds: of its open nesting section
+    /// and of every scoped ceiling lock it owns. `None` with neither.
+    pub(crate) fn held_ceiling<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> PriorityOpt {
         pkey.check_core(self.core);
-        let nesting_lock_priority = self.nesting_lock_priority.get(pkey);
+        let held = self.nesting_lock_priority.get(pkey);
 
         #[cfg(feature = "raii-locks")]
-        let nesting_lock_priority = {
-            let scoped_lock_priority =
+        let held = {
+            let scoped =
                 self.ceiling_locks()
                     .with_pin_key(pkey, |_, list| match list.as_ref().head() {
                         Some(head) => PriorityOpt::from(head.ceiling_priority),
                         None => PriorityOpt::none(),
                     });
-            nesting_lock_priority.max(scoped_lock_priority)
+            held.max(scoped)
         };
 
-        nesting_lock_priority
+        held
     }
 
     /// Whether the thread currently owns any inheritance lock. Used to
@@ -685,7 +683,7 @@ impl RawThread {
 
     fn update_priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> bool {
         pkey.check_core(self.core);
-        let lock_priority = self.ceiling_lock_priority(pkey);
+        let lock_priority = self.held_ceiling(pkey);
 
         let new_priority = self.base_priority.max_valid(lock_priority);
         #[cfg(feature = "priority-inheritance")]

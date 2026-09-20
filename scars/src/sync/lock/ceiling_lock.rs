@@ -1,3 +1,98 @@
+//! Immediate priority ceiling locks.
+//!
+//! A ceiling lock names a priority. Holding it raises the holder's
+//! active priority to that ceiling on the holder's core: an interrupt
+//! ceiling sets the core's interrupt threshold, which masks every
+//! interrupt at or below it and the service call with them, so no
+//! thread switch occurs; a thread ceiling holds the scheduler off every
+//! thread at or below it. A context whose active priority is above the
+//! ceiling may not acquire the lock, so on one core at most one context
+//! holds it at a time and the holder is never displaced by another
+//! candidate. Nothing blocks: contention is excluded by the protocol,
+//! and a violation of the protocol is a fault.
+//!
+//! An interrupt ceiling therefore admits threads and interrupt handlers
+//! alike: a thread inside the section runs with the ceiling's
+//! interrupts masked, and a handler at or below the ceiling inside it
+//! excludes the threads and the other handlers the same way. Data
+//! behind such a lock is shared between the two kinds of context
+//! without a wait on either side, which no blocking mutex offers a
+//! handler.
+//!
+//! Two forms enter a ceiling:
+//!
+//! - The closure-scoped section, [`CeilingLock::with`] /
+//!   [`CoreCeilingLock::with`], needs no instance. It raises the
+//!   calling core's threshold and the caller's nesting ceiling for the
+//!   closure and restores both on return; sections nest, in
+//!   non-decreasing ceiling order. Its key opens cells keyed by the
+//!   lock type.
+//! - The scoped guard, [`CeilingLock::lock`] / [`CoreCeilingLock::lock`],
+//!   acts on a [`RawCeilingLock`] instance: it records the holder in
+//!   `owner` and links the lock into the holder's lock list, ordered by
+//!   ceiling, so guards drop in any order and the holder's active
+//!   priority is the list head. The guard is `!Send`. Available with
+//!   `raii-locks`.
+//!
+//! The lock is per-core. [`CoreCeilingLock<CEILING, CORE>`] checks the
+//! core once at entry through a [`CoreToken<CORE>`];
+//! [`CeilingLock<CEILING>`] stores it at runtime, checks it on the
+//! instance path, and hands out a key carrying the core on the section
+//! path. See the [`lock`](super) module for the rule.
+//!
+//! Errors, each a `RuntimeError`: `CeilingPriorityViolation` for a
+//! caller above the ceiling, `IdleThreadCeilingLock` from the idle
+//! thread, `CeilingLockNotAllowed` from a thread holding an inheritance
+//! lock, `RecursiveLock` for a holder acquiring again,
+//! `LockOwnerViolation` for a release by another context, and
+//! `WrongCore`. A scoped acquisition and release are O(n) in the locks
+//! the holder already holds, for the ordered list insertion.
+//!
+//! A section keying a cell shared by an interrupt handler and a thread:
+//!
+//! ```rust,ignore
+//! const CEILING: Priority = Priority::interrupt(2);
+//! static SAMPLES: LockedCell<u32, CoreCeilingLock<CEILING>> = LockedCell::new(0);
+//!
+//! type TickF = impl InterruptHandlerFn;
+//! type ReaderF = impl ThreadFn;
+//! static TICK: InterruptHandler<{ Priority::interrupt(2) }, TickF> = InterruptHandler::new();
+//! static READER: Thread<{ Priority::thread(1) }, ReaderF> = Thread::new("reader");
+//!
+//! #[scars::init]
+//! #[define_opaque(TickF, ReaderF)]
+//! fn init() {
+//!     // At the ceiling: the section excludes the reader's section.
+//!     TICK.init(Interrupt::TIM2 as u16)
+//!         .attach(|| CoreCeilingLock::<CEILING>::with(|key| SAMPLES.set(key, SAMPLES.get(key) + 1)))
+//!         .enable();
+//!
+//!     // Below the ceiling: the section masks the handler until the
+//!     // closure returns.
+//!     READER
+//!         .init(STACK.init())
+//!         .attach(|| loop {
+//!             let taken = CoreCeilingLock::<CEILING>::with(|key| SAMPLES.replace(key, 0));
+//!             report(taken);
+//!             scars::delay(Duration::from_secs(1));
+//!         })
+//!         .start();
+//! }
+//! ```
+//!
+//! A guard, held across statements and dropped in any order:
+//!
+//! ```rust,ignore
+//! static BUS: CoreCeilingLock<CEILING> = CoreCeilingLock::new();
+//!
+//! let guard = Pin::static_ref(&BUS).lock();
+//! spi.transfer(&mut frame);
+//! drop(guard);
+//! ```
+//!
+//! A `CeilingMutex<T, CEILING>` pairs the guard form with the data it
+//! protects.
+
 #[cfg(feature = "raii-locks")]
 use super::{LockOps, ScopedLock, TryLockResult, Unlock};
 use super::{NestingLock, PreemptLock, TryLockError};
@@ -24,30 +119,40 @@ use core::ops::{Deref, DerefMut};
 use core::pin::Pin;
 use pin_project::pin_project;
 
-/// CeilingLock is a locking primitive that allows raising the priority
-/// of a thread to a ceiling priority while the lock is being held.
+/// Immediate priority ceiling lock, bound to one core.
 ///
-/// At interrupt priorities, the lock will prevent interrupts up to the
-/// ceiling priority when it is being held by a thread. Only one thread at
-/// a time can own the lock, and it must be released by the same thread
-/// that acquired it. Acquiring the lock recursively from the owner
-/// is not allowed. Acquiring the lock in an interrupt handler, raises
-/// the current interrupt threshold to the ceiling to prevent access
-/// from nested interrupts.
+/// Holding the lock raises the holder's active priority to
+/// `ceiling_priority`: for an interrupt ceiling the core's interrupt
+/// threshold masks every interrupt at or below it, and the service call
+/// with them, so no thread switch occurs; for a thread ceiling the
+/// scheduler runs no thread at or below it. A context whose active
+/// priority is above the ceiling may not acquire the lock
+/// (`CeilingPriorityViolation`), so at most one context on the core
+/// ever holds it, and the holder is never preempted by another
+/// candidate. The holder releases it; the idle thread may not acquire
+/// it, and a thread holding an inheritance lock may not either.
+///
+/// The scoped-guard form (`lock`) acts on an instance: it records the
+/// owner and links the lock into the owner's lock list, so that guards
+/// drop in any order. The closure-scoped form (`with`) uses the
+/// associated functions alone: it raises the ceiling for the closure
+/// and restores the previous one on return, with no instance and no
+/// owner.
 pub struct RawCeilingLock {
-    // Ceiling priority
     pub ceiling_priority: Priority,
 
-    // Core this lock is bound to.
+    /// The core the lock excludes on. Every acquisition runs on it.
     pub core: CoreId,
 
-    // The owning thread or interrupt ptr, or null if free
+    /// The holding thread or interrupt handler; null while free. Set by
+    /// the acquirer's compare-exchange from null and cleared by the
+    /// holder's compare-exchange back to null, both on `core`.
     #[cfg(feature = "raii-locks")]
     pub(crate) owner: AtomicPtr<()>,
 
-    // Node for thread lock list.
-    // Only one thread owns the lock at any given time, and
-    // the thread maintains a list of locks it holds.
+    /// Link in the holder's lock list, ordered by ceiling; the list's
+    /// head is the holder's active ceiling. Written under the holder's
+    /// preempt lock (thread) or in the holder's own context (interrupt).
     #[cfg(feature = "raii-locks")]
     lock_list_node: Node<Self, LockListTag>,
 }
@@ -69,25 +174,28 @@ impl RawCeilingLock {
         }
     }
 
+    /// # Safety
+    /// `current_interrupt` is the executing handler, on `self.core`.
     #[cfg(feature = "raii-locks")]
     unsafe fn acquire_scoped_lock_in_interrupt(
         self: Pin<&Self>,
         current_interrupt: Pin<&'static RawInterruptHandler>,
     ) {
-        // Ceiling check: If locking interrupt has priority higher than the
-        // mutex ceiling, then it violates the priority ceiling protocol.
         if current_interrupt.priority() > self.ceiling_priority {
             runtime_error!(RuntimeError::CeilingPriorityViolation);
         }
 
-        // Raise interrupt threshold to ceiling priority BEFORE ownership acquisition
-        // This prevents higher priority interrupts from acquiring the lock before
-        // the lock is released by this interrupt.
+        // The threshold rises before the ownership write: from then on
+        // no interrupt at or below the ceiling runs on this core, so the
+        // only holder the compare-exchange can find is this handler.
         let ceiling_priority_opt = PriorityOpt::from(self.ceiling_priority);
         Scheduler::set_ceiling(ceiling_priority_opt);
 
-        // Atomically acquire ownership and check for recursive lock
         let current_interrupt_ptr = current_interrupt.as_ptr() as *const () as *mut ();
+        // AcqRel pairs with the release's compare-exchange on `owner`:
+        // the holder's lock-list update is visible before the lock reads
+        // as free. The lock is core-bound, so program order carries the
+        // same guarantee; the ordering states the pairing.
         match self.owner.compare_exchange(
             core::ptr::null_mut(),
             current_interrupt_ptr,
@@ -95,13 +203,14 @@ impl RawCeilingLock {
             Ordering::Relaxed,
         ) {
             Ok(_) => {
-                // Successfully acquired the lock
+                // SAFETY: `current_interrupt` is the executing handler
+                // and now the holder; the lock is pinned for as long as
+                // its list node is linked.
                 unsafe {
                     current_interrupt.ceiling_lock_acquired(self);
                 }
-                // Note: No need for additional set_ceiling_threshold call here.
-                // After acquisition, interrupt priority equals lock ceiling priority,
-                // so the threshold is already correctly set.
+                // The acquisition leaves the handler's active priority
+                // at the ceiling, which the threshold already is.
             }
             Err(current_owner) => {
                 if current_owner == current_interrupt_ptr {
@@ -113,39 +222,45 @@ impl RawCeilingLock {
         }
     }
 
+    /// # Safety
+    /// `current_thread` is the executing thread, on `self.core`.
     #[cfg(feature = "raii-locks")]
     unsafe fn acquire_scoped_lock_in_thread(
         self: Pin<&Self>,
         current_thread: Pin<&'static RawThread>,
     ) {
+        // Under the preempt lock against the scheduler's reads of the
+        // thread's priority and lock list.
         PreemptLock::with(|pkey| {
             if current_thread.thread_id == IDLE_THREAD_ID {
                 runtime_error!(RuntimeError::IdleThreadCeilingLock);
             }
 
-            // Ceiling check: If locking thread has priority higher than the
-            // mutex ceiling, then it violates the priority ceiling protocol.
+            // The thread's active priority includes every ceiling it
+            // holds, so a lock below a held ceiling is rejected here.
             if current_thread.priority(pkey) > self.ceiling_priority {
                 runtime_error!(RuntimeError::CeilingPriorityViolation);
             }
 
-            // Priority ceiling protocol and priority inheritance may not
-            // be combined: inheritance could later boost this thread
-            // above the ceiling, breaking the `priority <= ceiling`
-            // invariant the protocol relies on.
+            // A later inheritance boost could lift the thread above the
+            // ceiling, so the two protocols are not combined.
             #[cfg(feature = "priority-inheritance")]
             if current_thread.holds_inheritance_lock(pkey) {
                 runtime_error!(RuntimeError::CeilingLockNotAllowed);
             }
 
-            // Raise interrupt threshold to ceiling priority BEFORE ownership acquisition
-            // This prevents lower or equal priority interrupts and threads from acquiring the lock
-            // before the lock is released.
+            // The ceiling rises before the ownership write. The preempt
+            // lock excludes threads; an interrupt ceiling masks every
+            // interrupt at or below it from here on, and a thread
+            // ceiling leaves interrupts deliverable but faults any that
+            // acquires, in its own ceiling check. So the only holder the
+            // compare-exchange can find is this thread.
             let ceiling_priority_opt = PriorityOpt::from(self.ceiling_priority);
             Scheduler::set_ceiling(ceiling_priority_opt);
 
-            // Atomically acquire ownership and check for recursive lock
             let current_thread_ptr = current_thread.get_ref() as *const _ as *mut ();
+            // AcqRel pairs with the release's compare-exchange on
+            // `owner`, as in `acquire_scoped_lock_in_interrupt`.
             match self.owner.compare_exchange(
                 core::ptr::null_mut(),
                 current_thread_ptr,
@@ -153,13 +268,15 @@ impl RawCeilingLock {
                 Ordering::Relaxed,
             ) {
                 Ok(_) => {
-                    // Successfully acquired the lock
+                    // SAFETY: `current_thread` is the executing thread
+                    // and now the holder, `pkey` is its core's, and the
+                    // lock is pinned for as long as its list node is
+                    // linked.
                     unsafe {
                         current_thread.ceiling_lock_acquired(pkey, self);
                     }
-                    // Note: No need for additional set_ceiling_threshold call here.
-                    // After acquisition, thread priority equals lock ceiling priority,
-                    // so the threshold is already correctly set.
+                    // The acquisition leaves the thread's active priority
+                    // at the ceiling, which the threshold already is.
                 }
                 Err(current_owner) => {
                     if current_owner == current_thread_ptr {
@@ -172,8 +289,14 @@ impl RawCeilingLock {
         })
     }
 
+    /// Acquire for the executing context, recording it as the holder.
+    ///
+    /// # Safety
+    /// `CoreId::current() == self.core`.
     #[cfg(feature = "raii-locks")]
     unsafe fn acquire_scoped_lock(self: Pin<&Self>) {
+        // SAFETY: the context is the executing one, on `self.core` by the
+        // caller's guarantee.
         match Scheduler::current_execution_context() {
             ExecutionContext::Interrupt(current_interrupt) => unsafe {
                 self.acquire_scoped_lock_in_interrupt(current_interrupt)
@@ -184,8 +307,14 @@ impl RawCeilingLock {
         }
     }
 
+    /// Acquire and return the guard that releases on drop. The guard is
+    /// `!Send`: the release runs on the acquiring core.
+    ///
+    /// # Safety
+    /// `CoreId::current() == self.core`.
     #[cfg(feature = "raii-locks")]
-    pub fn lock(self: Pin<&Self>) -> RawCeilingLockGuard<'_> {
+    pub unsafe fn lock(self: Pin<&Self>) -> RawCeilingLockGuard<'_> {
+        // SAFETY: the caller's guarantee.
         unsafe {
             self.acquire_scoped_lock();
         }
@@ -195,37 +324,42 @@ impl RawCeilingLock {
         }
     }
 
+    /// # Safety
+    /// `current_interrupt` is the executing handler, on `self.core`.
     #[cfg(feature = "raii-locks")]
     unsafe fn release_scoped_lock_in_interrupt(
         self: Pin<&Self>,
         current_interrupt: Pin<&'static RawInterruptHandler>,
     ) {
-        // Validate ownership before proceeding
         let current_interrupt_ptr = current_interrupt.as_ptr() as *const () as *mut ();
+        // Relaxed suffices: `owner` is written on this core alone, and
+        // the compare-exchange that clears it is the synchronizing
+        // operation.
         let owner = self.owner.load(Ordering::Relaxed);
 
-        // If lock has not been acquired by any interrupt. Most likely
-        // an attempt to release a lock twice. For example, guard is
-        // used to unlock the lock, and then the guard is dropped.
+        // A free lock is a guard unlocked and then dropped; the `Unlock`
+        // contract admits it.
         if owner.is_null() {
             return;
         }
 
-        // Held by someone else. Fault here, before
-        // `ceiling_lock_released` reaches that owner's lock list,
-        // whose membership assert would fire first.
+        // Faults here, before `ceiling_lock_released` reaches the
+        // holder's lock list, whose membership assertion would fire.
         if owner != current_interrupt_ptr {
             runtime_error!(RuntimeError::LockOwnerViolation);
         }
 
-        // Update internal state (remove from lock list, calculate new priority)
-        // This must happen before clearing ownership to maintain consistency
+        // The lock leaves the holder's list, and the holder's active
+        // priority drops, before the lock reads as free.
+        // SAFETY: `current_interrupt` is the holder, checked above, and
+        // the lock is the pinned one its list links.
         unsafe {
             current_interrupt.ceiling_lock_released(self);
         }
 
-        // Atomically clear ownership to signal lock is available
-        // This should always succeed since we validated ownership above.
+        // AcqRel pairs with the acquire's compare-exchange on `owner`.
+        // Succeeds: the holder was checked above and nothing else writes
+        // `owner` on this core while the ceiling is held.
         self.owner
             .compare_exchange(
                 current_interrupt_ptr,
@@ -235,46 +369,51 @@ impl RawCeilingLock {
             )
             .unwrap_or_else(|_| runtime_error!(RuntimeError::LockOwnerViolation));
 
-        // Set final ceiling threshold based on new interrupt priority
-        // The release_lock method has already updated the interrupt's priority,
-        // so we set the ceiling threshold to the new effective priority
+        // The handler's active priority, with this lock gone, is the
+        // threshold to leave in force.
         let new_priority = current_interrupt.priority();
         let new_ceiling_priority_opt = PriorityOpt::from(new_priority);
         Scheduler::set_ceiling(new_ceiling_priority_opt);
     }
 
+    /// # Safety
+    /// `current_thread` is the executing thread, on `self.core`.
     #[cfg(feature = "raii-locks")]
     unsafe fn release_scoped_lock_in_thread(
         self: Pin<&Self>,
         current_thread: Pin<&'static RawThread>,
     ) {
+        // Under the preempt lock against the scheduler's reads of the
+        // thread's priority and lock list.
         PreemptLock::with(|pkey| {
-            // Validate ownership before proceeding
             let current_thread_ptr = current_thread.get_ref() as *const _ as *mut ();
+            // Relaxed suffices, as in `release_scoped_lock_in_interrupt`.
             let owner = self.owner.load(Ordering::Relaxed);
 
-            // If lock has not been acquired by any thread. Most likely
-            // an attempt to release a lock twice. For example, guard is
-            // used to unlock the lock, and then the guard is dropped.
+            // A free lock is a guard unlocked and then dropped; the
+            // `Unlock` contract admits it.
             if owner.is_null() {
                 return;
             }
 
-            // Held by someone else. Fault here, before
-            // `ceiling_lock_released` reaches that owner's lock list,
-            // whose membership assert would fire first.
+            // Faults here, before `ceiling_lock_released` reaches the
+            // holder's lock list, whose membership assertion would fire.
             if owner != current_thread_ptr {
                 runtime_error!(RuntimeError::LockOwnerViolation);
             }
 
-            // Update internal state (remove from lock list, calculate new priority)
-            // This must happen before clearing ownership to maintain consistency
+            // The lock leaves the holder's list, and the holder's active
+            // priority drops, before the lock reads as free.
+            // SAFETY: `current_thread` is the holder, checked above,
+            // `pkey` is its core's, and the lock is the pinned one its
+            // list links.
             unsafe {
                 current_thread.ceiling_lock_released(pkey, self);
             }
 
-            // Atomically clear ownership to signal lock is available.
-            // This should always succeed since we validated ownership above.
+            // AcqRel pairs with the acquire's compare-exchange on
+            // `owner`. Succeeds: the holder was checked above and nothing
+            // else writes `owner` on this core while the ceiling is held.
             self.owner
                 .compare_exchange(
                     current_thread_ptr,
@@ -284,18 +423,27 @@ impl RawCeilingLock {
                 )
                 .unwrap_or_else(|_| runtime_error!(RuntimeError::LockOwnerViolation));
 
-            // Set final ceiling threshold based on thread's new effective priority
+            // The thread's active priority, with this lock gone, is the
+            // threshold to leave in force: a nesting section still open
+            // or a lock still held keeps its ceiling.
             let new_priority = current_thread.priority(pkey);
             let new_ceiling_priority_opt = PriorityOpt::from(new_priority);
             Scheduler::set_ceiling(new_ceiling_priority_opt);
 
-            // Trigger rescheduling if needed
+            // A thread the ceiling held back may now be the higher one.
             Scheduler::cond_reschedule(pkey);
         });
     }
 
+    /// Release for the executing context. Raises `LockOwnerViolation`
+    /// when another context holds the lock; a free lock is left alone.
+    ///
+    /// # Safety
+    /// `CoreId::current() == self.core`.
     #[cfg(feature = "raii-locks")]
     unsafe fn release_scoped_lock(self: Pin<&Self>) {
+        // SAFETY: the context is the executing one, on `self.core` by the
+        // caller's guarantee.
         match Scheduler::current_execution_context() {
             ExecutionContext::Interrupt(current_interrupt) => unsafe {
                 self.release_scoped_lock_in_interrupt(current_interrupt)
@@ -306,15 +454,20 @@ impl RawCeilingLock {
         }
     }
 
-    pub(crate) unsafe fn acquire_nesting_lock(ceiling: Priority) -> CeilingLockRestoreState {
-        unsafe { Self::try_acquire_nesting_lock(ceiling) }
+    /// Enter a ceiling section at `ceiling` on the calling core. Raises
+    /// `CeilingPriorityViolation` when the caller's active priority is
+    /// above `ceiling`; the thread path raises `IdleThreadCeilingLock`
+    /// from the idle thread and `CeilingLockNotAllowed` from a thread
+    /// holding an inheritance lock. The returned state goes to
+    /// [`release_nesting_lock`](Self::release_nesting_lock).
+    pub(crate) fn acquire_nesting_lock(ceiling: Priority) -> CeilingLockRestoreState {
+        Self::try_acquire_nesting_lock(ceiling)
             .unwrap_or_else(|_| runtime_error!(RuntimeError::CeilingPriorityViolation))
     }
 
-    /// Like [`Self::acquire_nesting_lock`] but returns `Err(())` on
-    /// ceiling violation instead of faulting. Used by `try_with`-style
-    /// callers that prefer to defer rather than panic.
-    pub(crate) unsafe fn try_acquire_nesting_lock(
+    /// [`acquire_nesting_lock`](Self::acquire_nesting_lock), returning
+    /// `Err(())` on a ceiling violation.
+    pub(crate) fn try_acquire_nesting_lock(
         ceiling: Priority,
     ) -> Result<CeilingLockRestoreState, ()> {
         match Scheduler::current_execution_context() {
@@ -331,6 +484,8 @@ impl RawCeilingLock {
                     saved_ceiling,
                 })
             }
+            // Under the preempt lock against the scheduler's reads of the
+            // thread's priority.
             ExecutionContext::Thread(current_thread) => PreemptLock::with(|pkey| {
                 if current_thread.thread_id == IDLE_THREAD_ID {
                     runtime_error!(RuntimeError::IdleThreadCeilingLock);
@@ -338,10 +493,10 @@ impl RawCeilingLock {
                 if current_thread.priority(pkey) > ceiling {
                     return Err(());
                 }
-                // PCP and priority inheritance may not be combined — a
-                // later inheritance boost could lift this thread above
-                // the ceiling. Fault directly (not `Err`, which would
-                // surface as a misleading `CeilingPriorityViolation`).
+                // A later inheritance boost could lift the thread above
+                // the ceiling, so the two protocols are not combined. A
+                // fault, not `Err`: the caller would report the `Err` as
+                // a ceiling violation.
                 #[cfg(feature = "priority-inheritance")]
                 if current_thread.holds_inheritance_lock(pkey) {
                     runtime_error!(RuntimeError::CeilingLockNotAllowed);
@@ -358,6 +513,13 @@ impl RawCeilingLock {
         }
     }
 
+    /// Leave the ceiling section `restore_state` was returned for.
+    ///
+    /// # Safety
+    /// `restore_state` is from the innermost open section on the calling
+    /// context: sections release in reverse order of entry. A state
+    /// released out of order lowers the ceiling under a section still
+    /// open, which exposes the data that section protects.
     pub(crate) unsafe fn release_nesting_lock(restore_state: CeilingLockRestoreState) {
         match Scheduler::current_execution_context() {
             ExecutionContext::Interrupt(current_interrupt) => {
@@ -382,22 +544,28 @@ impl RawCeilingLock {
         }
     }
 
-    /// Like [`Self::try_acquire_nesting_lock`], but lets the kernel
-    /// drain (service-call handler) acquire a wait list's ceiling lock.
+    /// [`try_acquire_nesting_lock`](Self::try_acquire_nesting_lock) for
+    /// the kernel drain: the service-call handler, at interrupt
+    /// priority, unlinking a timed-out or cancelled waiter from a wait
+    /// list.
     ///
-    /// Thread ceilings skip the caller-priority check: it rejects an
-    /// interrupt-context caller above the ceiling, but the drain at
-    /// `Interrupt(0)` only unlinks a waiter, and serializes against the
-    /// thread notifier via the held preempt lock plus the `Protected`
-    /// in-use guard. Interrupt ceilings keep the regular path: there
-    /// the notifier may be an interrupt, excluded only by the ceiling
-    /// masking it — which the drain (below the ceiling) gets by
-    /// acquiring normally, and which the preempt lock could not provide.
-    pub(crate) unsafe fn kernel_try_acquire_nesting_lock(
+    /// A thread ceiling is below every interrupt, so the regular check
+    /// rejects the drain as a caller above the ceiling. The drain acts
+    /// for the waiting thread, not for itself. Its only competitor is a
+    /// notifier thread on this core inside the same wait list. The
+    /// drain holds the preempt lock, which excludes that thread; a
+    /// notifier preempted inside its closure is caught by the list's
+    /// `in_use` guard. A thread ceiling therefore admits the drain
+    /// without the check and raises the ceiling as usual.
+    ///
+    /// An interrupt ceiling keeps the check: there a notifier may be an
+    /// interrupt handler, which only the ceiling's mask excludes, and
+    /// the drain, below the ceiling, acquires as any caller does.
+    pub(crate) fn kernel_try_acquire_nesting_lock(
         ceiling: Priority,
     ) -> Result<CeilingLockRestoreState, ()> {
         if ceiling.is_interrupt() {
-            return unsafe { Self::try_acquire_nesting_lock(ceiling) };
+            return Self::try_acquire_nesting_lock(ceiling);
         }
         match Scheduler::current_execution_context() {
             ExecutionContext::Interrupt(current_interrupt) => {
@@ -424,23 +592,26 @@ impl RawCeilingLock {
     }
 }
 
+/// Guard of a scoped acquisition; releases on drop. `!Send` and
+/// `!Sync`: the release runs on the acquiring core.
 #[cfg(feature = "raii-locks")]
 pub struct RawCeilingLockGuard<'lock> {
     lock: Pin<&'lock RawCeilingLock>,
-    // Core-affine: `Drop` releases on the current core, so the guard must be
-    // released on the core that acquired it. `!Send` (+ `!Sync`).
     _phantom: PhantomData<*const ()>,
 }
 
 #[cfg(feature = "raii-locks")]
 impl<'lock> Unlock for RawCeilingLockGuard<'lock> {
     unsafe fn unlock(&mut self) {
+        // SAFETY: the guard is `!Send`, so it is on the core `lock` was
+        // acquired on.
         unsafe {
             self.lock.release_scoped_lock();
         }
     }
 
     fn relock(&mut self) {
+        // SAFETY: as in `unlock`.
         unsafe { self.lock.acquire_scoped_lock() }
     }
 }
@@ -464,19 +635,23 @@ impl<'lock> DerefMut for RawCeilingLockGuard<'lock> {
 #[cfg(feature = "raii-locks")]
 impl Drop for RawCeilingLockGuard<'_> {
     fn drop(&mut self) {
+        // SAFETY: a guard already unlocked finds the lock free, which
+        // `release_scoped_lock` admits.
         unsafe {
             self.unlock();
         }
     }
 }
 
+/// What a ceiling section restores on release. Not `Copy`: one release
+/// per section.
 pub struct CeilingLockRestoreState {
-    /// Acquirer's own priority before this acquire. Floored at the
-    /// acquirer's base priority, so it can't go as low as the real
-    /// hardware ceiling sometimes needs to.
+    /// The acquirer's nesting ceiling before the section; `None` outside
+    /// any section.
     saved_priority: PriorityOpt,
-    /// Hardware ceiling actually in effect before this acquire, with no
-    /// such floor. Restored verbatim on release.
+    /// The core's interrupt threshold before the section, which a
+    /// scoped lock held across the section may have set below the
+    /// acquirer's own priority.
     saved_ceiling: PriorityOpt,
 }
 
@@ -511,30 +686,37 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
         }
     }
 
+    /// Acquire and return the guard. Raises `WrongCore` off `raw.core`,
+    /// and the errors of [`RawCeilingLock`]'s acquisition.
     #[cfg(feature = "raii-locks")]
     pub fn lock(self: Pin<&Self>) -> CeilingLockGuard<'_, CEILING> {
         hal::check_core(self.raw.core);
+        // SAFETY: the core was checked.
         unsafe { self.lock_unchecked() }
     }
 
     /// Acquire without the wrong-core check.
     ///
     /// # Safety
-    ///
-    /// Caller must ensure `CoreId::current() == self.raw.core`. Use a
-    /// CORE-typed wrapper ([`CoreCeilingLock<CEILING, CORE>`]) that
-    /// vends a [`CoreToken<CORE>`] for a safe entry point.
+    /// `CoreId::current() == self.raw.core`. [`CoreCeilingLock`] proves
+    /// it through a [`CoreToken<CORE>`].
     #[cfg(feature = "raii-locks")]
     #[inline(always)]
     pub unsafe fn lock_unchecked(self: Pin<&Self>) -> CeilingLockGuard<'_, CEILING> {
         let this = self.project_ref();
-        let raw_guard = this.raw.lock();
+        // SAFETY: the caller's guarantee.
+        let raw_guard = unsafe { this.raw.lock() };
         CeilingLockGuard { raw: raw_guard }
     }
 
+    /// Release without a guard.
+    ///
+    /// # Safety
+    /// `CoreId::current() == self.raw.core`.
     #[cfg(feature = "raii-locks")]
     pub unsafe fn unlock(self: Pin<&Self>) {
         let this = self.project_ref();
+        // SAFETY: the caller's guarantee.
         unsafe {
             this.raw.release_scoped_lock();
         }
@@ -547,12 +729,14 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
     /// inheritance lock.
     #[inline(always)]
     pub fn with<R>(f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R) -> R {
-        let restore_state = unsafe { RawCeilingLock::acquire_nesting_lock(CEILING) };
+        let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
         // SAFETY: the section is the calling core's.
         let key = unsafe { CeilingLockKey::new(CoreId::current()) };
 
         let result = f(key);
 
+        // SAFETY: the state of the section entered above; `f` returned,
+        // so every section it opened is closed.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         result
     }
@@ -562,11 +746,12 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
     pub fn try_with<R>(
         f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R,
     ) -> Result<R, TryLockError> {
-        let restore_state = unsafe { RawCeilingLock::try_acquire_nesting_lock(CEILING) }
+        let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
         // SAFETY: the section is the calling core's.
         let key = unsafe { CeilingLockKey::new(CoreId::current()) };
         let result = f(key);
+        // SAFETY: as in `with`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }
@@ -601,6 +786,7 @@ pub struct CeilingLockGuard<'lock, const CEILING: Priority> {
 #[cfg(feature = "raii-locks")]
 impl<'lock, const CEILING: Priority> Unlock for CeilingLockGuard<'lock, CEILING> {
     unsafe fn unlock(&mut self) {
+        // SAFETY: the raw guard's own contract.
         unsafe {
             self.raw.unlock();
         }
@@ -646,16 +832,19 @@ impl<const CEILING: Priority> NestingLock for CeilingLock<CEILING> {
     }
 
     fn kernel_try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
-        let restore_state = unsafe { RawCeilingLock::kernel_try_acquire_nesting_lock(CEILING) }
+        let restore_state = RawCeilingLock::kernel_try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
         // SAFETY: the section is the calling core's.
         let key = unsafe { CeilingLockKey::new(CoreId::current()) };
         let result = f(key);
+        // SAFETY: as in `CeilingLock::with`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }
 
     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {
+        // SAFETY: the trait's contract: a section is open on the calling
+        // core.
         unsafe { CeilingLockKey::new(CoreId::current()) }
     }
 }
@@ -725,19 +914,27 @@ impl<const CEILING: Priority, const CORE: CoreId> CoreCeilingLock<CEILING, CORE>
         }
     }
 
+    /// Acquire and return the guard. Raises `WrongCore` off `CORE`, and
+    /// the errors of [`RawCeilingLock`]'s acquisition.
     #[cfg(feature = "raii-locks")]
     pub fn lock(self: Pin<&Self>) -> CoreCeilingLockGuard<'_, CEILING, CORE> {
         let _core = CoreToken::<CORE>::current();
-        // SAFETY: `CoreToken::<CORE>::current()` verified
-        // `CoreId::current() == CORE`, and `self.inner.raw.core == CORE`
-        // by construction (`Self::new()` reflects CORE into the inner).
+        // SAFETY: `inner` is pinned with `self`. The token proved
+        // `CoreId::current() == CORE`, and `inner.raw.core == CORE` by
+        // `new`.
         let inner = unsafe { self.map_unchecked(|s| &s.inner) };
         let inner_guard = unsafe { inner.lock_unchecked() };
         CoreCeilingLockGuard { inner: inner_guard }
     }
 
+    /// Release without a guard.
+    ///
+    /// # Safety
+    /// `CoreId::current() == CORE`.
     #[cfg(feature = "raii-locks")]
     pub unsafe fn unlock(self: Pin<&Self>) {
+        // SAFETY: `inner` is pinned with `self`; the core is the
+        // caller's guarantee.
         let inner = unsafe { self.map_unchecked(|s| &s.inner) };
         unsafe {
             inner.unlock();
@@ -764,11 +961,13 @@ impl<const CEILING: Priority, const CORE: CoreId> CoreCeilingLock<CEILING, CORE>
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CoreCeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> R {
-        let restore_state = unsafe { RawCeilingLock::acquire_nesting_lock(CEILING) };
+        let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
+        // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CoreCeilingLockKey::new() };
 
         let result = f(key);
 
+        // SAFETY: as in `CeilingLock::with`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         result
     }
@@ -780,10 +979,12 @@ impl<const CEILING: Priority, const CORE: CoreId> CoreCeilingLock<CEILING, CORE>
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CoreCeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> Result<R, TryLockError> {
-        let restore_state = unsafe { RawCeilingLock::try_acquire_nesting_lock(CEILING) }
+        let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
+        // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CoreCeilingLockKey::new() };
         let result = f(key);
+        // SAFETY: as in `CeilingLock::with`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }
@@ -813,6 +1014,7 @@ impl<'lock, const CEILING: Priority, const CORE: CoreId> Unlock
     for CoreCeilingLockGuard<'lock, CEILING, CORE>
 {
     unsafe fn unlock(&mut self) {
+        // SAFETY: the inner guard's own contract.
         unsafe {
             self.inner.unlock();
         }
@@ -855,15 +1057,19 @@ impl<const CEILING: Priority, const CORE: CoreId> NestingLock for CoreCeilingLoc
     }
 
     fn kernel_try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
-        let restore_state = unsafe { RawCeilingLock::kernel_try_acquire_nesting_lock(CEILING) }
+        let restore_state = RawCeilingLock::kernel_try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
+        // SAFETY: the section is open on the calling core, which the
+        // trait's `with` on this type checked is `CORE`.
         let key = unsafe { CoreCeilingLockKey::new() };
         let result = f(key);
+        // SAFETY: as in `CeilingLock::with`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }
 
     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {
+        // SAFETY: the trait's contract: a section is open on `CORE`.
         unsafe { CoreCeilingLockKey::new() }
     }
 }
@@ -883,6 +1089,9 @@ pub struct CoreCeilingLockKey<
 }
 
 impl<'key, const CEILING: Priority, const CORE: CoreId> CoreCeilingLockKey<'key, CEILING, CORE> {
+    /// # Safety
+    /// The caller must be inside a ceiling section at `CEILING` on
+    /// `CORE`.
     #[inline(always)]
     pub unsafe fn new() -> Self {
         CoreCeilingLockKey {
