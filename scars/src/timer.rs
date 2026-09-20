@@ -25,7 +25,8 @@
 //!
 //! Closures run in the handler's interrupt context at `PRIO`, mutually
 //! exclusive with each other and with the set's own bookkeeping, and may
-//! not block.
+//! not block. They see the handler's local storage: the builder links
+//! cells into it and joins storage groups, as a handler's builder does.
 //!
 //! ```rust,ignore
 //! type TimersF = impl TimerTuple;
@@ -34,7 +35,7 @@
 //! #[scars::init]
 //! #[define_opaque(TimersF)]
 //! fn init() {
-//!     let (blink, sample) = TIMERS.init((
+//!     let (blink, sample) = TIMERS.init().attach((
 //!         |deadline| { toggle_led(); Some(deadline + Duration::from_millis(500)) },
 //!         |_| { let _ = samples.try_send(read_adc()); None },
 //!     ));
@@ -48,14 +49,15 @@ use crate::cell::LockedCell;
 use crate::events::{Events, raw::RawEventHandler, sender::EventReceiver};
 use crate::kernel::hal::{self, CoreId};
 use crate::kernel::scheduler::EventTimer;
+use crate::local::{ConstLocalCell, LocalCell, SharedStorageProvider};
 use crate::priority::Priority;
 use crate::sync::InterruptLock;
-use crate::sync::atomic::{AtomicBool, Ordering};
 use crate::time::Instant;
 use crate::tuple::for_each_arity;
-use core::cell::{SyncUnsafeCell, UnsafeCell};
+use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
+use static_cell::ConstStaticCell;
 
 /// Event the kernel timer sends to the set's handler when the earliest
 /// deadline elapses.
@@ -74,7 +76,7 @@ impl<F: FnMut(Instant) -> Option<Instant> + Send + 'static> TimerFn for F {}
 /// A tuple of closures, `(F0,)` through `(F0, …, F11)`, one timer each.
 pub trait TimerTuple: Send + 'static {
     /// One [`TimerState`] per element, in tuple order.
-    type States: AsRef<[TimerState]> + 'static;
+    type States: AsRef<[TimerState]> + Send + 'static;
 
     /// The states with every timer disarmed.
     const INIT: Self::States;
@@ -124,95 +126,99 @@ fn earlier(earliest: Option<Instant>, deadline: Instant) -> Option<Instant> {
     Some(earliest.map_or(deadline, |e| e.min(deadline)))
 }
 
-/// The kernel resources of a set: its handler and its kernel timer, with
-/// the closures and slots in the generic [`TimerSet`].
-struct RawTimerSet {
-    /// The set's handler, running `dispatch`. [`TimerSet::init`] installs
-    /// the set as its argument through the one `&mut` ever formed; the
-    /// [`Timer`] handles and `dispatch` hold shared references from then
-    /// on.
-    handler: SyncUnsafeCell<RawEventHandler>,
-    /// Claimed by [`TimerSet::init`]; a second call panics. `Relaxed`
-    /// suffices: a losing caller reads nothing the winner wrote.
-    initialized: AtomicBool,
+/// A set behind its `PRIO` and `CORE`: the handler, the kernel timer,
+/// the slots and the closures. Lives in the [`TimerSet`]'s cell; the
+/// handler's argument is its address.
+struct RawTimerSet<Fns: TimerTuple> {
+    /// The set's handler, running `dispatch`.
+    handler: RawEventHandler,
     /// The kernel timer, armed by `dispatch` alone for the earliest
     /// deadline in the set.
     event_timer: EventTimer,
+    states: Fns::States,
+    /// Written by [`TimerSetBuilder::attach`] before a handle exists to
+    /// raise the handler; read and run by the handler alone from then on.
+    fns: UnsafeCell<MaybeUninit<Fns>>,
 }
 
-impl RawTimerSet {
-    const fn new(priority: Priority, core: CoreId, handler_fn: fn(*mut ())) -> RawTimerSet {
+impl<Fns: TimerTuple> RawTimerSet<Fns> {
+    const fn new(priority: Priority, core: CoreId, handler_fn: fn(*mut ())) -> Self {
         RawTimerSet {
-            handler: SyncUnsafeCell::new(RawEventHandler::new(priority, core, handler_fn)),
-            initialized: AtomicBool::new(false),
+            handler: RawEventHandler::new(priority, core, handler_fn),
             event_timer: EventTimer::new(),
+            states: Fns::INIT,
+            fns: UnsafeCell::new(MaybeUninit::uninit()),
         }
     }
 
-    fn handler(&'static self) -> &'static RawEventHandler {
-        // SAFETY: the one `&mut` is formed and dropped inside `init`;
-        // every other access is shared.
-        unsafe { &*self.handler.get() }
-    }
-
-    /// One pass of the set's handler: for every expired timer, run its
-    /// closure through `run` and write the returned deadline into the
-    /// slot; then arm the kernel timer for the earliest deadline left in
-    /// `states`. O(n) in the set's timers. The interrupt lock is held
-    /// per slot for a constant-time step; the closures, the clock read
-    /// and the kernel re-arm run with interrupts enabled.
+    /// Install the set's own address as its handler's argument.
     ///
-    /// A slot written by a [`Timer`] while this pass runs, by an
-    /// interrupt above the handler's priority, raised the handler
-    /// again, so the next pass reads it.
-    fn dispatch(
-        &'static self,
-        states: &'static [TimerState],
-        run: &mut dyn FnMut(usize, Instant) -> Option<Instant>,
-    ) {
-        let handler = self.handler();
-        handler.consume_events(EXPIRED | RECONFIGURED);
+    /// # Safety
+    /// The set must never move afterwards.
+    unsafe fn init(&mut self) {
+        let arg_ptr = self as *mut Self as *mut ();
+        // SAFETY: `dispatch` casts the pointer back to `Self`, whose
+        // handler-side state is synchronized for any context.
+        unsafe { self.handler.init(arg_ptr) };
+    }
+}
 
-        let now = Instant::now();
-        let mut earliest: Option<Instant> = None;
-        for (index, state) in states.iter().enumerate() {
-            // Under the interrupt lock against the handle's writes: an
-            // expired timer moves to `Running` in the step that decides
-            // to run it, so a later `arm` or `cancel` is told apart from
-            // the closure's result.
-            let fired = InterruptLock::with(|ikey| match state.slot.get(ikey) {
-                Slot::Armed(deadline) if deadline <= now => {
-                    state.slot.set(ikey, Slot::Running);
-                    Some(deadline)
-                }
-                Slot::Armed(deadline) => {
-                    earliest = earlier(earliest, deadline);
-                    None
-                }
-                Slot::Idle | Slot::Running => None,
-            });
+/// One pass of a set's handler: for every expired timer, run its
+/// closure through `run` and write the returned deadline into the slot;
+/// then arm the kernel timer for the earliest deadline left in `states`.
+/// O(n) in the set's timers. The interrupt lock is held per slot for a
+/// constant-time step; the closures, the clock read and the kernel
+/// re-arm run with interrupts enabled.
+///
+/// A slot written by a [`Timer`] while this pass runs, by an interrupt
+/// above the handler's priority, raised the handler again, so the next
+/// pass reads it.
+fn dispatch_pass(
+    handler: &'static RawEventHandler,
+    event_timer: Pin<&'static EventTimer>,
+    states: &[TimerState],
+    run: &mut dyn FnMut(usize, Instant) -> Option<Instant>,
+) {
+    handler.consume_events(EXPIRED | RECONFIGURED);
 
-            let Some(deadline) = fired else {
-                continue;
-            };
+    let now = Instant::now();
+    let mut earliest: Option<Instant> = None;
+    for (index, state) in states.iter().enumerate() {
+        // Under the interrupt lock against the handle's writes: an
+        // expired timer moves to `Running` in the step that decides
+        // to run it, so a later `arm` or `cancel` is told apart from
+        // the closure's result.
+        let fired = InterruptLock::with(|ikey| match state.slot.get(ikey) {
+            Slot::Armed(deadline) if deadline <= now => {
+                state.slot.set(ikey, Slot::Running);
+                Some(deadline)
+            }
+            Slot::Armed(deadline) => {
+                earliest = earlier(earliest, deadline);
+                None
+            }
+            Slot::Idle | Slot::Running => None,
+        });
 
-            let next = run(index, deadline);
+        let Some(deadline) = fired else {
+            continue;
+        };
 
-            InterruptLock::with(|ikey| {
-                if let Slot::Running = state.slot.get(ikey) {
-                    state.slot.set(ikey, next.map_or(Slot::Idle, Slot::Armed));
-                }
-                if let Slot::Armed(deadline) = state.slot.get(ikey) {
-                    earliest = earlier(earliest, deadline);
-                }
-            });
-        }
+        let next = run(index, deadline);
 
-        let event_timer = Pin::static_ref(&self.event_timer);
-        match earliest {
-            Some(deadline) => event_timer.arm(deadline, handler.sender(), EXPIRED),
-            None => event_timer.cancel(),
-        }
+        InterruptLock::with(|ikey| {
+            if let Slot::Running = state.slot.get(ikey) {
+                state.slot.set(ikey, next.map_or(Slot::Idle, Slot::Armed));
+            }
+            if let Slot::Armed(deadline) = state.slot.get(ikey) {
+                earliest = earlier(earliest, deadline);
+            }
+        });
+    }
+
+    match earliest {
+        Some(deadline) => event_timer.arm(deadline, handler.sender(), EXPIRED),
+        None => event_timer.cancel(),
     }
 }
 
@@ -221,11 +227,7 @@ impl RawTimerSet {
 /// interrupt priority; asserted by `new`.
 pub struct TimerSet<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId = { CoreId::DEFAULT }>
 {
-    raw: RawTimerSet,
-    states: Fns::States,
-    /// Written by [`init`](Self::init) before the handler is attached;
-    /// read and run by the handler alone from then on.
-    fns: UnsafeCell<MaybeUninit<Fns>>,
+    raw: ConstStaticCell<RawTimerSet<Fns>>,
 }
 
 impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, Fns, CORE> {
@@ -235,61 +237,95 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
             "Timer set priority must be an interrupt priority"
         );
         TimerSet {
-            raw: RawTimerSet::new(PRIO, CORE, dispatch::<PRIO, Fns, CORE>),
-            states: Fns::INIT,
-            fns: UnsafeCell::new(MaybeUninit::uninit()),
+            raw: ConstStaticCell::new(RawTimerSet::new(PRIO, CORE, dispatch::<Fns>)),
         }
     }
 
-    /// Install `fns` and the set as the handler's argument, and return
-    /// the handles in tuple order. Panics on a second call.
-    pub fn init(&'static self, fns: Fns) -> Fns::Timers {
-        if self.raw.initialized.swap(true, Ordering::Relaxed) {
-            panic!("TimerSet initialized twice");
-        }
-        // SAFETY: `initialized` admits one caller, and the handler, the
-        // only reader, cannot run before its argument is installed and a
-        // handle raises it.
-        unsafe { (*self.fns.get()).write(fns) };
-        // SAFETY: `initialized` admits one caller, and no reference to
-        // the handler exists yet: the handles made below carry the first
-        // shared ones, and the kernel reaches the handler through those
-        // alone. `dispatch::<PRIO, Fns, CORE>` casts the pointer back to
-        // `Self`, and `self` is `'static`.
-        let handler = unsafe { &mut *self.raw.handler.get() };
-        unsafe { handler.init(self as *const Self as *mut ()) };
-        let handler: &'static RawEventHandler = handler;
+    /// Claim the set and return its builder. Panics on a second call.
+    pub fn init(&'static self) -> TimerSetBuilder<PRIO, Fns, CORE> {
+        let raw = self.raw.take();
+        // SAFETY: the set stays in its static cell.
+        unsafe { raw.init() };
+        TimerSetBuilder { raw }
+    }
+}
 
+/// Configures a [`TimerSet`] between `init` and `attach`.
+#[must_use = "a claimed set has no timers until `attach`"]
+pub struct TimerSetBuilder<
+    const PRIO: Priority,
+    Fns: TimerTuple,
+    const CORE: CoreId = { CoreId::DEFAULT },
+> {
+    raw: &'static mut RawTimerSet<Fns>,
+}
+
+impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<PRIO, Fns, CORE> {
+    /// Initialize `cell` with `init` and link it into the set's storage
+    /// group. Panics if the group holds an entry of type `T`.
+    pub fn with_local<T: 'static>(
+        self,
+        cell: &'static LocalCell<T>,
+        init: impl FnOnce() -> T,
+    ) -> Self {
+        self.raw
+            .handler
+            .local_storage()
+            .head()
+            .put_init_with(cell, init);
+        self
+    }
+
+    /// Take `cell` and link it into the set's storage group. Panics if
+    /// the group holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+        self.raw.handler.local_storage().head().put_take(cell);
+        self
+    }
+
+    /// Join `provider`'s storage group: the entries of the set's group
+    /// and of `provider`'s merge into one namespace, which every member
+    /// of either resolves to from then on. Panics if both groups hold an
+    /// entry of the same type. See [`crate::local`].
+    pub fn share_storage_with<S: SharedStorageProvider<PRIO, CORE>>(self, provider: S) -> Self {
+        self.raw
+            .handler
+            .local_storage()
+            .share_with(provider.shared_storage().storage());
+        self
+    }
+
+    /// Install `fns` and return the handles in tuple order.
+    pub fn attach(self, fns: Fns) -> Fns::Timers {
+        self.raw.fns.get_mut().write(fns);
+        let raw: &'static RawTimerSet<Fns> = self.raw;
         Fns::timers(&|index| Timer {
-            handler,
-            state: &self.states.as_ref()[index],
+            handler: &raw.handler,
+            state: &raw.states.as_ref()[index],
         })
     }
 }
 
-// SAFETY: `fns` is written by `init` before the handler can run and
-// touched by the handler alone after; the slots are locked cells; the
-// handler is shared after the `&mut` in `init` is dropped; the rest are
-// atomics and `Sync` kernel objects.
-unsafe impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> Sync
-    for TimerSet<PRIO, Fns, CORE>
-{
-}
-
-/// Handler body: a [`RawTimerSet::dispatch`] pass over the set's slots,
-/// running closures from `fns`.
-fn dispatch<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId>(set_ptr: *mut ()) {
-    // SAFETY: `set_ptr` is the `&'static TimerSet<PRIO, Fns, CORE>` that
-    // `init` attached.
-    let set = unsafe { &*(set_ptr as *const TimerSet<PRIO, Fns, CORE>) };
-    set.raw
-        .dispatch(set.states.as_ref(), &mut |index, deadline| {
-            // SAFETY: `init` wrote the closures before attaching the handler,
-            // and the handler is the only context that reaches them: it is
-            // mutually exclusive with itself.
-            let fns = unsafe { (*set.fns.get()).assume_init_mut() };
+/// Handler body: a [`dispatch_pass`] over the set's slots, running the
+/// closures from `fns`.
+fn dispatch<Fns: TimerTuple>(raw_ptr: *mut ()) {
+    // SAFETY: `raw_ptr` is the set's own address, installed by `init`;
+    // the set lives in a static cell.
+    let raw = unsafe { &*(raw_ptr as *const RawTimerSet<Fns>) };
+    // SAFETY: the set never moves.
+    let event_timer = unsafe { Pin::new_unchecked(&raw.event_timer) };
+    dispatch_pass(
+        &raw.handler,
+        event_timer,
+        raw.states.as_ref(),
+        &mut |index, deadline| {
+            // SAFETY: `attach` wrote the closures before a handle could
+            // raise the handler, and the handler is the only context that
+            // reaches them: it is mutually exclusive with itself.
+            let fns = unsafe { (*raw.fns.get()).assume_init_mut() };
             fns.run(index, deadline)
-        });
+        },
+    );
 }
 
 /// Handle to one timer of a [`TimerSet`]. `Copy`; usable from any
@@ -383,7 +419,7 @@ mod tests {
     use super::*;
     use crate::khal;
     use crate::sync::OnceLock;
-    use crate::sync::atomic::AtomicU32;
+    use crate::sync::atomic::{AtomicU32, Ordering};
     use crate::time::Duration;
 
     const PRIO: Priority = Priority::interrupt(1);
@@ -400,7 +436,7 @@ mod tests {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         static SET: TimerSet<PRIO, OnceF> = TimerSet::new();
 
-        let (timer,) = SET.init((|_| {
+        let (timer,) = SET.init().attach((|_| {
             RUNS.fetch_add(1, Ordering::SeqCst);
             None
         },));
@@ -434,7 +470,7 @@ mod tests {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         static SET: TimerSet<PRIO, PeriodicF> = TimerSet::new();
 
-        let (timer,) = SET.init((|deadline| {
+        let (timer,) = SET.init().attach((|deadline| {
             RUNS.fetch_add(1, Ordering::SeqCst);
             Some(deadline + PERIOD)
         },));
@@ -486,7 +522,7 @@ mod tests {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         static SET: TimerSet<PRIO, RepeatF> = TimerSet::new();
 
-        let (timer,) = SET.init((|deadline| {
+        let (timer,) = SET.init().attach((|deadline| {
             RUNS.fetch_add(1, Ordering::SeqCst);
             Some(deadline)
         },));
@@ -517,7 +553,7 @@ mod tests {
         static TIMER: OnceLock<Timer, InterruptLock> = OnceLock::new();
         static SET: TimerSet<PRIO, RacedF> = TimerSet::new();
 
-        let (timer,) = SET.init((|deadline| {
+        let (timer,) = SET.init().attach((|deadline| {
             let timer = *TIMER.get().unwrap();
             assert!(!timer.is_armed());
             timer.arm(deadline + PERIOD * 5u64);
@@ -535,5 +571,45 @@ mod tests {
             khal::state().wakeup,
             Some((first + PERIOD * 5u64).as_ticks())
         );
+    }
+
+    type ReachF = impl TimerTuple;
+
+    /// A set that joined an executor's group reaches the executor from
+    /// a timer closure through `LocalExecutor::get`, and a cell the
+    /// set's builder linked through `LocalStorage`.
+    #[test_case]
+    #[define_opaque(ReachF)]
+    fn a_closure_reaches_the_group_of_the_set() {
+        use crate::local::{ConstLocalCell, LocalExecutor, LocalStorage};
+        use crate::task::EventHandlerExecutor;
+
+        #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+        struct Tag(u32);
+        const RAISED: Events = 1 << 3;
+
+        static SEEN: AtomicU32 = AtomicU32::new(0);
+        static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
+        static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
+        static SET: TimerSet<PRIO, ReachF> = TimerSet::new();
+
+        let executor = EXECUTOR.init().publish().build();
+        let (timer,) = SET
+            .init()
+            .with_const_local(&TAG)
+            .share_storage_with(&executor)
+            .attach((|_| {
+                SEEN.store(LocalStorage::get::<Tag>().unwrap().0, Ordering::SeqCst);
+                LocalExecutor::get().send_events(RAISED);
+                None
+            },));
+
+        timer.arm(Instant::now() + PERIOD);
+        khal::pump();
+        khal::advance(PERIOD.as_ticks());
+        khal::pump();
+
+        assert_eq!(SEEN.load(Ordering::SeqCst), 42);
+        assert_eq!(executor.event_handler().consume_events(RAISED), RAISED);
     }
 }

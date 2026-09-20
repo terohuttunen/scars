@@ -52,7 +52,7 @@ fn init() {
     let periodic_sender = sender.clone();
     let one_shot_sender = sender.clone();
     let cancelled_sender = sender;
-    let (periodic, one_shot, cancelled) = TIMERS.init((
+    let (periodic, one_shot, cancelled) = TIMERS.init().attach((
         move |deadline| {
             // try_send: blocking is forbidden in interrupt context.
             let _ = periodic_sender.try_send(PERIODIC);

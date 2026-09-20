@@ -146,7 +146,8 @@ family directory.
 
 **Timers (`scars/src/timer.rs`)**
 - `TimerSet<PRIO, (f0, …)>`: One timer per closure, multiplexed onto one `EventTimer`
-  and one event handler; a closure returns its next deadline
+  and one event handler; a closure returns its next deadline. `init()` returns a
+  builder like the handlers'; `attach(fns)` returns the `Timer` handles
 
 **Tuple impls (`scars/src/tuple.rs`)**
 - `for_each_arity!`: Drives a trait's impls for every tuple arity from one impl macro
@@ -157,8 +158,8 @@ family directory.
 - Storage groups: A builder's `share_storage_with(&provider)` merges the two groups'
   entries into one list, provider being a same-priority handle or a `StorageGroup`
   static; `LocalExecutor` resolves the published executor through it
-- Every builder (thread, interrupt, event handler, executor) links cells into its
-  namespace during `init` with `with_local` / `with_const_local`
+- Every builder (thread, interrupt, event handler, executor, timer set) links cells
+  into its namespace during `init` with `with_local` / `with_const_local`
 
 **Threading (`scars/src/thread/`)**
 - Thread lifecycle management with static allocation

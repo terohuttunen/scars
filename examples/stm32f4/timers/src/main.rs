@@ -53,7 +53,7 @@ fn init() {
     EXTI.imr().write(|w| w.mr0().set_bit());
     EXTI.rtsr().write(|w| w.tr0().set_bit());
 
-    let (blink, red) = TIMERS.init((
+    let (blink, red) = TIMERS.init().attach((
         |deadline| {
             if gpiog().odr().read().odr13().bit_is_set() {
                 gpiog().bsrr().write(|w| w.br13().set_bit());
