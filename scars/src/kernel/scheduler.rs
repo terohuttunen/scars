@@ -1,3 +1,41 @@
+//! Per-core scheduler: one core's thread run queues, kernel timer queue,
+//! deferred-work queue and pending event-handler queue, and the service
+//! call that drains them.
+//!
+//! One [`Scheduler`] per core, installed by `start_on` before the core's
+//! first thread runs and reached through `CoreId::current()`. Its
+//! [`RawScheduler`] is a [`Protected`] under the core's [`PreemptLock`]:
+//! every queue move, thread state change and timer reposition happens
+//! inside one borrow of it, on the owning core, with the core's key.
+//!
+//! Invariants held across the module:
+//!
+//! - A thread is in at most one run queue, by state: `Ready` in
+//!   `ready_queue`, `Blocked` in `blocked_list`, `Running` as
+//!   `current_thread`; `Created` and `Started` threads are in none. The
+//!   idle thread is never queued: it is `Ready` whenever it is not
+//!   running.
+//! - `ready_queue` is ordered by descending priority. Within a priority
+//!   band a lock holder or a preempted thread is ahead of the rest,
+//!   which keep arrival order.
+//! - `blocked_list` is ordered by descending held ceiling, so its head
+//!   carries the highest ceiling any blocked thread holds.
+//! - The current thread is switched out only for a ready thread above
+//!   every ceiling held by the current and the blocked threads, or for
+//!   the idle thread.
+//! - The kernel timer queue is ordered by deadline and the hardware
+//!   alarm is programmed for its head.
+//!
+//! Work that arrives outside the raw borrow is a request: a reschedule
+//! kind ORed into `pending_reschedule_kind`, an entry posted to the
+//! deferred-work queue, or a handler queued for its events. The service
+//! call, [`Scheduler::process_pending_work`], applies them on the
+//! owning core under the preempt lock. A request made with the lock
+//! free pends the service call; one made while the lock is held is
+//! pended by the lock's release. Reschedule requests are made on the
+//! owning core from any context; deferred work and event queueing
+//! accept any core.
+
 pub mod event_queue;
 #[cfg(feature = "multithreading")]
 mod threads;
@@ -44,6 +82,8 @@ pub use work_queue::{PendingWorkEntry, PendingWorkHandler, RawPendingWorkEntry};
 
 use super::hal::current_thread_context;
 
+/// Tag of the run-queue link in [`RawThread`] and of the deferred-work
+/// queue link in [`RawPendingWorkEntry`].
 pub struct ExecStateTag {}
 
 impl LinkedListTag for ExecStateTag {}
@@ -52,6 +92,8 @@ unsafe extern "C" {
     static _isr_stack_end: u8;
 }
 
+/// The context the calling code runs in on the calling core: the
+/// interrupt handler being dispatched, or the current thread.
 pub(crate) enum ExecutionContext {
     Interrupt(Pin<&'static RawInterruptHandler>),
     Thread(Pin<&'static RawThread>),
@@ -63,10 +105,17 @@ pub(crate) enum ExecutionContext {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimedOut;
 
+/// Reschedule kinds. ORed into `Scheduler::pending_reschedule_kind` by
+/// the requesters and applied together by `RawScheduler::reschedule`.
 const RESCHEDULE_KIND_NONE: usize = 0;
+/// Switch to a ready thread above the current thread's priority.
 const RESCHEDULE_KIND_YIELD_TO_HIGHER: usize = 1;
+/// Switch to a ready thread at or above the current thread's priority;
+/// the current thread re-enters its band at the tail.
 #[cfg(feature = "multithreading")]
 const RESCHEDULE_KIND_YIELD_TO_EQUAL: usize = 2;
+/// Suspend the current thread on the wait it armed; see
+/// `RawScheduler::block_current`.
 #[cfg(feature = "multithreading")]
 pub(crate) const RESCHEDULE_KIND_BLOCK_CURRENT: usize = 4;
 
@@ -88,33 +137,43 @@ fn min_option(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
+/// One core's queues. Every method runs inside the `Protected` borrow
+/// of the core's [`Scheduler`] with the core's preempt-lock key, so the
+/// queues and the thread states they imply change under one lock.
 pub struct RawScheduler {
-    // When thread execution state is Ready or Blocked, it is in the ready
-    // queue or the blocked list respectively. Threads in Created or Started
-    // state are not yet in any scheduler queue. On state Running, the thread
-    // is the `current_thread`.
-
-    // Threads that are ready to run are in the ready_queue sorted in descending
-    // priority order.
+    /// Threads in `Ready` state, by descending priority; within a band a
+    /// lock holder or a preempted thread ahead of the rest, which keep
+    /// arrival order. Written by `insert_to_ready_queue`,
+    /// `reinsert_to_ready_queue`, and the pops of `reschedule_threads`
+    /// and `pop_next_eligible`.
     #[cfg(feature = "multithreading")]
     ready_queue: LinkedList<RawThread, ExecStateTag>,
 
-    // Threads that are blocked in wait list, or waiting for timed wakeup, are in blocked
-    // list sorted in descending lock priority order.
+    /// Threads in `Blocked` state, waiting on a wait list or a deadline,
+    /// by descending held ceiling; a thread holding none sorts after
+    /// every holder, in arrival order. Written by
+    /// `insert_to_blocked_queue`, `reinsert_to_blocked_queue`,
+    /// `try_wakeup_thread` and `try_resume_thread`.
     #[cfg(feature = "multithreading")]
     blocked_list: LinkedList<RawThread, ExecStateTag>,
 
-    // Currently running thread on state Running. Without multithreading the idle
-    // thread is the only context, so `current_thread()` returns it instead.
+    /// The thread in `Running` state. Written by `switch_thread`.
     #[cfg(feature = "multithreading")]
     current_thread: Pin<&'static RawThread>,
 
-    // A wakeup-time sorted queue of timers that are waiting to be woken up at a specific time.
+    /// Armed kernel timers by ascending deadline; the hardware alarm is
+    /// programmed for the head. Written by `timer_reconfigured` and the
+    /// expiry drain in `reschedule`.
     timer_queue: TimerQueue,
 
+    /// The core's idle thread. Never queued; runs whenever no ready
+    /// thread is eligible.
     idle_thread: Pin<&'static RawThread>,
 }
 
+// SAFETY: the thread references are `Send` by `RawThread: Sync`; the
+// lists hold pointers to `'static` threads and timers and are reached
+// only through the owning core's `Protected`, under its preempt lock.
 unsafe impl Send for RawScheduler {}
 
 impl RawScheduler {
@@ -131,8 +190,8 @@ impl RawScheduler {
         }
     }
 
-    /// The currently running thread. Without multithreading this is always the
-    /// idle thread (the sole execution context).
+    /// The thread in `Running` state. Without `multithreading` the idle
+    /// thread is the sole thread context.
     #[cfg(feature = "multithreading")]
     fn current_thread(self: Pin<&Self>) -> Pin<&'static RawThread> {
         self.current_thread
@@ -144,23 +203,27 @@ impl RawScheduler {
     }
 
     fn timer_queue(self: Pin<&Self>) -> Pin<&LinkedList<RawKernelTimer, TimerQueueTag>> {
+        // SAFETY: structural pin projection; the list never moves out of
+        // the pinned scheduler.
         unsafe { self.map_unchecked(|s| &s.timer_queue) }
     }
 
     pub(crate) fn timer_queue_mut(
         self: Pin<&mut Self>,
     ) -> Pin<&mut LinkedList<RawKernelTimer, TimerQueueTag>> {
+        // SAFETY: as in `timer_queue`.
         unsafe { self.map_unchecked_mut(|s| &mut s.timer_queue) }
     }
 
+    /// Program the hardware alarm for the earliest pending deadline: the
+    /// timer queue's head and, with `execution-time-monitor`, the running
+    /// thread's budget. Disables the alarm when there is none.
     pub(crate) fn reprogram_alarm(self: Pin<&Self>, pkey: PreemptLockKey<'_>) {
         let wall = self
             .timer_queue()
             .head()
             .and_then(|t| t.get_deadline(pkey))
             .map(|d| d.tick);
-        // Merge the running thread's CPU-budget deadline (if any) so the
-        // single hardware alarm fires for whichever comes first.
         #[cfg(feature = "execution-time-monitor")]
         let deadline = min_option(wall, self.current_monitor_deadline(pkey));
         #[cfg(not(feature = "execution-time-monitor"))]
@@ -210,58 +273,52 @@ impl RawScheduler {
 }
 
 impl RawScheduler {
-    /// Drains the timer queue, firing every expired timer (which delivers
-    /// its events to the registered handler). With `multithreading`, then
-    /// runs `reschedule_threads` to apply any thread block, yield, or
-    /// context switch indicated by `kind`.
+    /// Apply a pending reschedule: expire every kernel timer whose
+    /// deadline has passed, program the alarm for the next one, and,
+    /// with `multithreading`, apply `kind` through `reschedule_threads`.
+    /// Runs in the service call. Bounded by the number of expired timers.
     fn reschedule<'key>(mut self: Pin<&mut Self>, pkey: PreemptLockKey<'key>, kind: usize) {
-        // Fire the running thread's monitor budget if it has been reached,
-        // before the wakeup drain or `reschedule_threads` can change
-        // `current_thread`. Its CPU clock was refreshed at this interrupt's
-        // entry boundary.
+        // Checks the thread the interrupt preempted, ahead of any switch.
         #[cfg(feature = "execution-time-monitor")]
         self.as_ref().check_monitor(pkey);
 
-        // Wakeup sleeping threads that should have been woken up
         let now = Instant::now();
         loop {
-            if let Some(sleeping_thread) = self.as_ref().timer_queue().head() {
-                if let Some(wakeup_time) = sleeping_thread.get_deadline(pkey) {
-                    if wakeup_time > now {
-                        // No more threads to wake up
-                        set_alarm(Some(wakeup_time.tick));
+            if let Some(timer) = self.as_ref().timer_queue().head() {
+                if let Some(deadline) = timer.get_deadline(pkey) {
+                    if deadline > now {
+                        set_alarm(Some(deadline.tick));
                         break;
                     }
                 }
             } else {
-                // Wakeup queue is empty, disable wakeup
                 set_alarm(None);
                 break;
             }
 
-            if let Some(suspended) = self.as_mut().timer_queue_mut().pop_front() {
-                self.as_mut().wakeup_timer(pkey, suspended)
+            if let Some(expired) = self.as_mut().timer_queue_mut().pop_front() {
+                self.as_mut().wakeup_timer(pkey, expired)
             }
         }
 
-        // Without multithreading there is no thread to block, yield, or
-        // switch, so `kind` is unused.
+        // Without `multithreading` there is no thread to block, yield or
+        // switch.
         #[cfg(not(feature = "multithreading"))]
         let _ = kind;
 
         #[cfg(feature = "multithreading")]
         self.as_mut().reschedule_threads(pkey, kind);
 
-        // Re-merge the alarm with the current thread's CPU budget and the next
-        // wall-clock wakeup, reflecting any context switch just made.
+        // The budget deadline belongs to the thread switched in.
         #[cfg(feature = "execution-time-monitor")]
         self.as_ref().reprogram_alarm(pkey);
     }
 
+    /// Every thread of the core: the idle thread, the current thread,
+    /// the ready queue and the blocked list.
     #[cfg(feature = "multithreading")]
     pub(crate) fn threads(self: Pin<&Self>) -> impl Iterator<Item = Pin<&RawThread>> {
-        // When the idle thread is current it would otherwise appear
-        // twice (it is never in the ready queue).
+        // The idle thread is listed once, as `idle_thread`.
         let current = (self.current_thread.thread_id != self.idle_thread.thread_id)
             .then_some(self.current_thread);
         Some(self.idle_thread)
@@ -271,12 +328,12 @@ impl RawScheduler {
             .chain(self.blocked_list().cursor_front())
     }
 
-    // Without multithreading the idle thread is the only context.
     #[cfg(not(feature = "multithreading"))]
     pub(crate) fn threads(self: Pin<&Self>) -> impl Iterator<Item = Pin<&RawThread>> {
         Some(self.idle_thread).into_iter()
     }
 
+    /// A [`ThreadInfo`] snapshot of every thread of the core.
     pub fn thread_info<'a, 'key: 'a>(
         self: Pin<&'a Self>,
         pkey: PreemptLockKey<'key>,
@@ -287,32 +344,40 @@ impl RawScheduler {
 
 use crate::kernel::hal::NUM_CORES;
 
+/// Per-core flag that the core's slot in `SCHEDULERS` is written. Set by
+/// `start_on` with `Release` after the write; read by `is_initialized`
+/// with `Acquire`, so a reader that observes `true` observes the
+/// instance.
 static SCHEDULER_INITIALIZED: [AtomicBool; NUM_CORES] =
     [const { AtomicBool::new(false) }; NUM_CORES];
 
+/// One [`Scheduler`] per core, written once by that core's `start_on`.
 static SCHEDULERS: [SyncUnsafeCell<MaybeUninit<Scheduler>>; NUM_CORES] =
     [const { SyncUnsafeCell::new(MaybeUninit::uninit()) }; NUM_CORES];
 
-/// Per-core scheduler.The per-core instance is selected via the SCHEDULERS
-/// static array indexed by `CoreId::current()`.
+/// One core's scheduler: its request queues and its `RawScheduler`.
+/// `instance` selects the calling core's from `SCHEDULERS`.
 pub struct Scheduler {
-    // Core this scheduler instance belongs to. Set at construction in
-    // `start_on`. Used for cross-core dispatch (e.g. waking a thread on
-    // its own core's scheduler) and debug-asserts.
+    /// The core the instance serves; its index in `SCHEDULERS`.
     pub core: CoreId,
 
-    /// Work that could not be completed because of a lock.
-    /// The operations will be completed when the preemption lock is released.
+    /// Operations on threads and timers posted from any context or core.
+    /// Drained by the service call under the preempt lock; an entry
+    /// whose wait list a preempted thread holds is re-queued and
+    /// retried when that thread releases the list's lock.
     deferred_work_queue: WorkQueue,
 
-    /// Event handlers with pending events that need processing
+    /// Interrupt-priority event handlers with events to run. Drained by
+    /// the service call, each handler in its own context.
     pending_events: PendingEventsQueue,
 
-    // The kind of pending reschedule. Rescheduling may be triggered by different
-    // events, but they are always executed either at the end of interrupt handling,
-    // or when the preemption lock is released.
+    /// OR of the `RESCHEDULE_KIND_*` requested since the last drain.
+    /// Written by `set_pending_reschedule`, read by
+    /// `is_reschedule_pending` and taken by `process_pending_work`, all
+    /// on the owning core, so `Relaxed` suffices.
     pending_reschedule_kind: AtomicUsize,
 
+    /// The queues, under the core's preempt lock.
     raw: Protected<RawScheduler, PreemptLock>,
 }
 
@@ -327,35 +392,42 @@ impl Scheduler {
         }
     }
 
+    /// Install `core`'s scheduler and start its idle thread. Runs once
+    /// per core, on that core, before any thread or interrupt handler of
+    /// the core runs. Never returns.
     pub(super) fn start_on(core: crate::kernel::hal::CoreId) -> ! {
         let idle_thread = crate::kernel::idle::init_idle_thread(core);
+        // SAFETY: the slot is written once, here, before
+        // `SCHEDULER_INITIALIZED` publishes it and before any reader on
+        // this core runs; no reference to it exists.
         unsafe {
             let _ =
                 (&mut *SCHEDULERS[core.as_usize()].get()).write(Scheduler::new(core, idle_thread));
         }
         SCHEDULER_INITIALIZED[core.as_usize()].store(true, Ordering::Release);
-        // Seed the execution-time charging origin before the first thread
-        // runs, so the first interrupt charges the idle thread only the
-        // time it actually ran, not the entire since-boot tick count.
+        // The charging origin is seeded before the first thread runs, so
+        // the first interrupt charges the idle thread the time it ran.
         #[cfg(feature = "execution-time")]
         crate::kernel::execution_time::init_account_start();
         let idle_context = idle_thread.context.as_ptr() as *mut _;
         start_first_thread(idle_context)
     }
 
-    /// True once `start_on` has finished installing the calling core's
-    /// scheduler instance. Reading scheduler state on a core whose
-    /// scheduler has not yet been started is undefined behaviour, so
-    /// the kernel fault handler uses it to dispatch to a
-    /// `BootstrapContext` instead.
+    /// True once `start_on` has installed the calling core's scheduler.
+    /// The kernel fault handler reads it to select a `BootstrapContext`
+    /// for a fault taken before that point, when the slot is
+    /// uninitialized.
     pub(crate) fn is_initialized() -> bool {
         let core = CoreId::current().as_usize();
         SCHEDULER_INITIALIZED[core].load(Ordering::Acquire)
     }
 
+    /// The calling core's scheduler.
     fn instance() -> &'static Scheduler {
-        // SAFETY: The scheduler for this core is initialized in `start_on`.
         let core = CoreId::current().as_usize();
+        // SAFETY: every caller runs on the calling core after its
+        // `start_on` wrote the slot, in program order; the slot is never
+        // written again.
         unsafe { (&*SCHEDULERS[core].get()).assume_init_ref() }
     }
 
@@ -363,48 +435,53 @@ impl Scheduler {
         Pin::static_ref(Scheduler::instance())
     }
 
-    /// Borrow the scheduler instance belonging to `core`. The caller is
-    /// responsible for ensuring that core's scheduler has been started;
-    /// this is used by cross-core dispatch paths where the scheduler is
-    /// known to be live.
+    /// The scheduler of `core`, for a cross-core post.
     fn instance_for(core: crate::kernel::hal::CoreId) -> &'static Scheduler {
+        // SAFETY: the HAL's initialization launches every core and waits
+        // for its `start_on` before the default core runs `init`, so
+        // every slot is written before any caller runs.
         unsafe { (&*SCHEDULERS[core.as_usize()].get()).assume_init_ref() }
     }
 
     fn raw_pin(self: Pin<&'static Self>) -> Pin<&'static Protected<RawScheduler, PreemptLock>> {
-        // SAFETY: `raw` is a field of the pinned per-core Scheduler.
+        // SAFETY: structural pin projection; `raw` never moves out of the
+        // pinned scheduler.
         unsafe { self.map_unchecked(|s| &s.raw) }
     }
 
-    /// The calling core's currently-running thread, as a raw static
-    /// reference. Used by execution-time accounting at interrupt boundaries,
-    /// where the preempt lock is not held. The read is sound on the local core
-    /// only: a context switch always runs from inside an interrupt context, so
-    /// none is in flight at an outermost boundary.
+    /// The calling core's running thread, read without the preempt lock.
+    /// For execution-time accounting at interrupt boundaries: a context
+    /// switch runs inside an interrupt, so none is in flight at an
+    /// outermost boundary and `current_thread` is stable there.
     #[cfg(feature = "execution-time")]
     pub(crate) fn current_thread_raw() -> &'static RawThread {
+        // SAFETY: the read is of a field written only by `switch_thread`,
+        // which runs in the syscall and service-call handlers of this
+        // core; the caller's interrupt boundary is outside both.
         unsafe { Pin::new_unchecked(&*Scheduler::instance().raw.as_ptr()) }
             .current_thread()
             .get_ref()
     }
 
-    /// Reprogram the local-core alarm given the preempt lock, from outside a
-    /// scheduler borrow. Used by the execution-time monitor controls, which run
-    /// synchronously in thread context under [`PreemptLock`]. The shared read of
-    /// the scheduler is sound on the local core: `timer_queue` is mutated only
-    /// under the preempt lock (held here), and no `&mut RawScheduler` is live in
-    /// thread context.
+    /// `reprogram_alarm` from thread context, holding the preempt lock.
     #[cfg(feature = "execution-time-monitor")]
     pub(crate) fn reprogram_alarm_local(pkey: PreemptLockKey<'_>) {
+        // SAFETY: `timer_queue` is written only under the preempt lock,
+        // which `pkey` holds, and no `&mut RawScheduler` is live in
+        // thread context.
         unsafe { Pin::new_unchecked(&*Scheduler::instance().raw.as_ptr()) }.reprogram_alarm(pkey);
     }
 
+    /// The context of the calling code on the calling core. Any context.
     pub(crate) fn current_execution_context() -> ExecutionContext {
         match current_interrupt() {
+            // SAFETY: interrupt handlers are `'static` and never move.
             Some(interrupt_context) => ExecutionContext::Interrupt(unsafe {
                 Pin::new_unchecked(interrupt_context.as_ref())
             }),
             None => ExecutionContext::Thread(
+                // SAFETY: as in `current_thread_raw`: the caller is in
+                // thread context, so no switch is in flight on this core.
                 unsafe { Pin::new_unchecked(&*Scheduler::instance().raw.as_ptr()) }
                     .current_thread(),
             ),
@@ -424,11 +501,16 @@ impl Scheduler {
         }
     }
 
-    /// Set ceiling priority, updating the hardware threshold.
+    /// Write `ceiling` to the hardware threshold.
     pub(crate) fn set_ceiling(ceiling: PriorityOpt) {
         crate::interrupt::set_ceiling_threshold(ceiling);
     }
 
+    /// Re-queue `thread` on its core after its effective priority
+    /// changed: a ready thread at its new band, a blocked thread at its
+    /// new ceiling rank and its new wait-list rank. Pends a yield when
+    /// the ready queue's head outranks the current thread. Raises
+    /// `RecursiveLock` from inside a scheduler borrow.
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn thread_priority_changed<'key>(
         pkey: PreemptLockKey<'key>,
@@ -445,7 +527,6 @@ impl Scheduler {
                             if pin_scheduler.current_thread.priority(pkey)
                                 < ready_thread.priority(pkey)
                             {
-                                // Rescheduling will be executed when preemption lock is released
                                 Self::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER);
                             }
                         }
@@ -458,13 +539,13 @@ impl Scheduler {
             })
     }
 
+    /// Pend a yield when the ready queue's head outranks the current
+    /// thread. For a lock release that may have lowered the current
+    /// thread's priority. Skipped inside a scheduler borrow: the drain
+    /// that releases a kernel-acquired ceiling lock from there makes its
+    /// own preemption check.
     #[cfg(feature = "multithreading")]
     pub(crate) fn cond_reschedule<'key>(pkey: PreemptLockKey<'key>) {
-        // May be reached while the raw scheduler is already borrowed:
-        // kernel drain code releases a kernel-acquired ceiling lock
-        // from inside a scheduler borrow, and the release path lands
-        // here. Those paths perform their own preemption checks, so
-        // skip silently instead of raising `RecursiveLock`.
         let _ = Self::pin_instance()
             .raw_pin()
             .try_with_pin_key(pkey, |pkey, scheduler| {
@@ -472,24 +553,21 @@ impl Scheduler {
 
                 if let Some(ready_thread) = pin_scheduler.ready_queue().head() {
                     if pin_scheduler.current_thread.priority(pkey) < ready_thread.priority(pkey) {
-                        // Rescheduling will be executed when preemption lock is released
                         Self::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER);
                     }
                 }
             });
     }
 
-    // Without multithreading there is no ready queue to yield to; a ceiling-lock
-    // release can never make a higher-priority thread runnable.
+    /// Without `multithreading` there is no ready queue to yield to.
     #[cfg(not(feature = "multithreading"))]
     pub(crate) fn cond_reschedule(_pkey: PreemptLockKey<'_>) {}
 
+    /// Request a reschedule of `kind` on the calling core. Any context.
+    /// Pends the service call when the preempt lock is free; a held
+    /// lock's release pends it. Raises `BlockingForbidden` for
+    /// `RESCHEDULE_KIND_BLOCK_CURRENT` while the lock is held.
     pub(crate) fn set_pending_reschedule(kind: usize) {
-        // The service call cannot run while the preempt lock is held, so
-        // a drain-driven block never commits: the caller returns still
-        // armed. A looping caller then re-arms an entry that is already
-        // linked, and the rest return without having waited. Reject it
-        // here, as the delay and event-wait paths do.
         #[cfg(feature = "multithreading")]
         if (kind & RESCHEDULE_KIND_BLOCK_CURRENT) != 0 && !is_preempt_allowed() {
             crate::runtime_error!(RuntimeError::BlockingForbidden);
@@ -500,33 +578,25 @@ impl Scheduler {
             .pending_reschedule_kind
             .fetch_or(kind, Ordering::Relaxed);
 
-        // If preemption lock is being held, context switch is not allowed until
-        // preemption lock is released. Pending reschedule will be handled at
-        // that time.
         if is_preempt_allowed() {
             hal::pend_service_call();
         }
     }
 
+    /// Whether a reschedule is requested on the calling core.
     pub(crate) fn is_reschedule_pending() -> bool {
         let scheduler = Scheduler::instance();
         scheduler.pending_reschedule_kind.load(Ordering::Relaxed) != RESCHEDULE_KIND_NONE
     }
 
-    /// Post `ops` to `target`'s `deferred_work_queue`. Producer-safe
-    /// from any core; [`AtomicWorkQueue`] is MPSC.
+    /// Post `ops` for `pending_work` to `target`'s deferred-work queue.
+    /// Any context, any core. Pends `target`'s service call, except for
+    /// a same-core post under a held preempt lock, which the lock's
+    /// release pends.
     ///
-    /// The service call is pended on `target` whenever the post might
-    /// otherwise sit: remote targets always need the IPI; same-core
-    /// posts made outside a held preempt lock need a local pend so a
-    /// drain runs without waiting for an unrelated lock release. A
-    /// same-core post inside a held preempt lock skips the pend — the
-    /// lock's release path drains the queue.
-    ///
-    /// The handler's [`PendingWorkHandler::complete`] runs under
-    /// `target`'s preempt lock and owns any ceiling-based re-deferral,
-    /// which it expresses by calling this function again from inside
-    /// the dispatch.
+    /// The entry's [`PendingWorkHandler::complete`] runs under `target`'s
+    /// preempt lock and re-ORs the ops it cannot complete into the
+    /// entry's mask for the next drain.
     #[cfg(feature = "multithreading")]
     pub(crate) fn schedule_deferred_operation_on(
         target: CoreId,
@@ -543,17 +613,20 @@ impl Scheduler {
         }
     }
 
+    /// Whether the calling core's deferred-work queue holds a new post.
+    /// Excludes entries re-queued by a drain, which
+    /// [`retry_deferred_work`](Self::retry_deferred_work) covers.
     pub(crate) fn is_deferred_work_pending() -> bool {
         let scheduler = Scheduler::instance();
         scheduler.deferred_work_queue.work_pending()
     }
 
-    /// Retry trigger for deferred kernel work. Called when a thread
-    /// releases a wait list's nesting lock: a wake the drain re-queued
-    /// because that thread held the list (the `Protected` in-use guard)
-    /// can proceed once the guard clears, so pend a fresh drain. Gated
-    /// on `is_preempt_allowed` so a drain's own preempt-lock release
-    /// never re-pends the service call it is running in.
+    /// Pend a drain for the entries a previous drain re-queued. Called
+    /// by a thread releasing a wait list's nesting lock: an entry
+    /// re-queued because that thread held the list can complete once
+    /// the list is free. Skipped while the preempt lock is held, so a
+    /// drain's own release does not re-pend the service call it runs
+    /// in.
     pub(crate) fn retry_deferred_work() {
         let scheduler = Scheduler::instance();
         if scheduler.deferred_work_queue.has_deferred() && is_preempt_allowed() {
@@ -561,35 +634,30 @@ impl Scheduler {
         }
     }
 
-    /// Drain everything the local kernel has queued for dispatch:
-    /// pending event handlers, deferred-work queue, and any pending
-    /// reschedule. Single entry point for both `_kernel_syscall_handler`
-    /// and `_kernel_service_call_handler`. Resolves the local scheduler
-    /// once and reuses it across all three sweeps.
+    /// Drain the calling core's requests: the pending event handlers,
+    /// the deferred-work queue, and the pending reschedule. The body of
+    /// the service call; runs in its interrupt context. Bounded by the
+    /// queued handlers, the queued entries and the expired timers.
+    ///
+    /// The event handlers run outside the preempt lock, each in its own
+    /// context. The two other sweeps borrow the raw scheduler; when a
+    /// preempted thread holds the preempt lock, the deferred work stays
+    /// queued and the reschedule kind is put back, and that thread's
+    /// release pends the service call again. An entry the drain
+    /// re-queued behind a held wait list is retried by
+    /// [`retry_deferred_work`](Self::retry_deferred_work) on the
+    /// holder's release.
     pub(crate) fn process_pending_work() {
         let scheduler: &'static Scheduler = Scheduler::instance();
         let raw_pin = Pin::static_ref(scheduler).raw_pin();
 
-        // Pending event-handler queue. No preempt lock needed; handlers
-        // run in their own event-handler context.
         scheduler.pending_events.process_pending_events();
 
-        // Deferred-work queue. One drain pass per entry; bail when
-        // someone else holds the preempt lock (their release path
-        // will pick up the rest). Entries blocked behind a ceiling
-        // stay queued behind the `deferred` marker and are retried
-        // when a ceiling lock is released — not by re-pending from
-        // here, which would spin the service call against a ceiling
-        // held by the preempted thread.
         if scheduler.deferred_work_queue.has_work() {
             let _ = raw_pin
                 .try_with_pin(|pkey, raw| scheduler.deferred_work_queue.complete_work(pkey, raw));
         }
 
-        // Pending reschedule. Take the kind and apply it under the raw
-        // lock; if another context holds that lock, put the bits back
-        // and re-pend so its release path picks them up. `Relaxed`: the
-        // word is written, read and taken on the owning core only.
         let kind = scheduler
             .pending_reschedule_kind
             .swap(RESCHEDULE_KIND_NONE, Ordering::Relaxed);
@@ -598,8 +666,6 @@ impl Scheduler {
                 .try_with_pin(|pkey, raw| raw.reschedule(pkey, kind))
                 .is_err()
             {
-                // Re-pend without going through `set_pending_reschedule`,
-                // which would re-resolve the instance.
                 scheduler
                     .pending_reschedule_kind
                     .fetch_or(kind, Ordering::Relaxed);
@@ -613,14 +679,12 @@ impl Scheduler {
 
 #[cfg(feature = "multithreading")]
 impl Scheduler {
-    // Thread or ISR context
+    /// Make `thread` ready on its core. Any context, any core. Completes
+    /// inline when the caller is on the thread's core and can borrow the
+    /// raw scheduler; every other case posts `OP_RESUME` to the thread's
+    /// core, whose drain runs `try_resume_thread`.
     pub(crate) fn resume_thread(thread: Pin<&'static RawThread>) {
         if thread.core != CoreId::current() {
-            // Foreign-core target: drop the op onto the owning core's
-            // deferred-work queue. The target's
-            // `RawThread::PendingWorkHandler::complete` will run
-            // `sched.try_resume_thread(pkey, this)` against its own
-            // scheduler instance, honoring every per-core invariant.
             thread.schedule_deferred_op(RawThread::OP_RESUME);
             return;
         }
@@ -628,15 +692,12 @@ impl Scheduler {
             .raw_pin()
             .try_with_pin(|pkey, raw| raw.try_resume_thread(pkey, thread));
         match result {
-            // Lock acquired and operation completed inline.
             Ok(Ok(())) => (),
-            // Lock acquired but the ceiling blocked us; defer through
-            // the work queue.
+            // The wait list is held: the drain retries on its release.
             Ok(Err(())) => {
                 thread.schedule_deferred_op(RawThread::OP_RESUME);
             }
-            // Lock held by another context — defer; the lock-release
-            // path will drain.
+            // The raw scheduler is held: its release pends the drain.
             Err(_) => {
                 thread.schedule_deferred_op(RawThread::OP_RESUME);
             }
@@ -659,8 +720,8 @@ impl Scheduler {
 }
 
 impl Scheduler {
-    // Pre-emption
-    // ISR context
+    /// The alarm interrupt's request: expire the timers and yield to a
+    /// thread they made ready.
     pub(crate) fn wakeup_scheduler_isr() {
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER);
     }
@@ -668,18 +729,17 @@ impl Scheduler {
 
 #[cfg(feature = "multithreading")]
 impl Scheduler {
-    // Yield current thread
-    // ISR context
+    /// The yield syscall's request: switch to a ready thread at or above
+    /// the current priority.
     pub(crate) fn yield_current_thread_isr() {
-        // Yielding can switch to another thread with equal priority
         Scheduler::set_pending_reschedule(
             RESCHEDULE_KIND_YIELD_TO_EQUAL | RESCHEDULE_KIND_YIELD_TO_HIGHER,
         );
     }
 
-    /// Commit-site helper: stash `deadline` on the current thread so
-    /// `block_current`'s `take_pending_block_deadline` picks it up.
-    /// Must be called from thread context.
+    /// Record `deadline` for the current thread's next drain-driven
+    /// block; `block_current` takes it. Thread context; raises
+    /// `InterruptHandlerViolation` from an interrupt handler.
     pub(crate) fn set_current_pending_block_deadline(deadline: Option<Instant>) {
         PreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t.set_pending_block_deadline(pkey, deadline),
@@ -690,8 +750,9 @@ impl Scheduler {
     }
 
     /// Unlink the current thread from the wait list it armed on and
-    /// clear the arm. For an arm that is abandoned instead of committed
-    /// to a block; the wake paths disarm themselves.
+    /// clear the arm, for an arm abandoned without a block. Thread
+    /// context; an interrupt handler or an unarmed thread returns. The
+    /// wake paths disarm the arms they consume.
     pub(crate) fn disarm_current_wait() {
         PreemptLock::with(|pkey| {
             let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
@@ -710,6 +771,9 @@ impl Scheduler {
         });
     }
 
+    /// Take the current thread's timed-out flag: `Err(TimedOut)` when
+    /// the timer ended its last block. Any context; an interrupt handler
+    /// reads `Ok`.
     pub(crate) fn take_last_wait_timed_out() -> Result<(), TimedOut> {
         PreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => {
@@ -744,6 +808,8 @@ impl Scheduler {
     }
 }
 
+/// Print every thread of the calling core. Any context outside a
+/// scheduler borrow; raises `RecursiveLock` inside one.
 #[allow(dead_code)]
 pub fn print_threads() {
     printkln!("NAME       PRI  STATUS ENTRY");

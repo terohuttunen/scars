@@ -1,5 +1,14 @@
-//! Thread scheduling: the ready and blocked run queues and the
-//! block/yield/switch logic. Compiled only with `multithreading`.
+//! Thread scheduling: the run queues of one core and the wake, block,
+//! yield and switch operations on them.
+//!
+//! Every function runs inside the core's raw scheduler borrow with the
+//! core's preempt-lock key; the queue invariants are those of
+//! [`RawScheduler`]. A switch writes the next thread's context pointer
+//! for the architecture's exception return; the switch itself happens
+//! when the syscall or service call returns. A wake from a wait list
+//! needs the list's lock: `try_wakeup_thread` and `try_resume_thread`
+//! return `Err(())` when a preempted thread holds it, and the caller
+//! defers the operation to the deferred-work queue.
 
 use super::{
     ExecStateTag, RESCHEDULE_KIND_BLOCK_CURRENT, RESCHEDULE_KIND_YIELD_TO_EQUAL,
@@ -19,31 +28,37 @@ use core::pin::Pin;
 // Field projections and queue operations.
 impl RawScheduler {
     pub(super) fn ready_queue(self: Pin<&Self>) -> Pin<&LinkedList<RawThread, ExecStateTag>> {
+        // SAFETY: structural pin projection; the list never moves out of
+        // the pinned scheduler.
         unsafe { self.map_unchecked(|s| &s.ready_queue) }
     }
 
     fn ready_queue_mut(self: Pin<&mut Self>) -> Pin<&mut LinkedList<RawThread, ExecStateTag>> {
+        // SAFETY: as in `ready_queue`.
         unsafe { self.map_unchecked_mut(|s| &mut s.ready_queue) }
     }
 
     pub(super) fn blocked_list(self: Pin<&Self>) -> Pin<&LinkedList<RawThread, ExecStateTag>> {
+        // SAFETY: structural pin projection; the list never moves out of
+        // the pinned scheduler.
         unsafe { self.map_unchecked(|s| &s.blocked_list) }
     }
 
     fn blocked_list_mut(self: Pin<&mut Self>) -> Pin<&mut LinkedList<RawThread, ExecStateTag>> {
+        // SAFETY: as in `blocked_list`.
         unsafe { self.map_unchecked_mut(|s| &mut s.blocked_list) }
     }
 
     fn current_thread_mut(self: Pin<&mut Self>) -> &mut Pin<&'static RawThread> {
+        // SAFETY: `current_thread` is a `Copy` reference, not a pinned
+        // field; writing it moves nothing out of the scheduler.
         unsafe { &mut self.get_unchecked_mut().current_thread }
     }
 
-    // Queue operations.
-    /// Insert `thread` into the ready queue at its priority. A thread
-    /// holding a lock goes to the head of its priority band so it can
-    /// finish its critical section; a preempted thread goes to the
-    /// head so it resumes ahead of its equals; any other goes to the
-    /// tail, so equal priorities take turns.
+    /// Link `thread` into the ready queue at its priority. A lock holder
+    /// or a preempted thread enters at the head of its priority band;
+    /// any other at the tail. Bounded by the ready threads at or above
+    /// the priority.
     fn insert_by_priority(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -62,8 +77,9 @@ impl RawScheduler {
         }
     }
 
-    /// Make `thread` ready; `preempted` selects the head of its
-    /// priority band.
+    /// Set `thread` `Ready` and queue it; `preempted` selects the head
+    /// of its priority band. The idle thread is set `Ready` and not
+    /// queued.
     fn insert_to_ready_queue(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -72,41 +88,46 @@ impl RawScheduler {
     ) {
         thread.state.set(pkey, ThreadExecutionState::Ready);
         if thread.thread_id == self.idle_thread.thread_id {
-            // Idle thread is always ready, but it is never inserted to ready queue.
             return;
         }
         tracing::thread_ready_begin(thread.as_thread_ref());
         self.insert_by_priority(pkey, thread, preempted);
     }
 
-    // Reinsert when priority changes
+    /// Move a ready `thread` to the band of its current priority, at the
+    /// tail.
     #[cfg(feature = "priority-inheritance")]
     pub(super) fn reinsert_to_ready_queue(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
     ) {
-        // Reinsert to ready queue
         self.as_mut().ready_queue_mut().remove(thread);
         self.insert_by_priority(pkey, thread, false);
     }
 
+    /// Blocked-list order: whether a queued `thread` stays ahead of one
+    /// holding `thread_priority`. A holder sorts by descending ceiling;
+    /// every holder sorts ahead of the non-holders, which keep arrival
+    /// order.
     fn blocked_list_order(
         pkey: PreemptLockKey<'_>,
         thread: &RawThread,
         thread_priority: PriorityOpt,
     ) -> bool {
+        // SAFETY: threads are `'static` and never move.
         let queue_thread_priority = unsafe { Pin::new_unchecked(thread).held_ceiling(pkey) };
 
         if queue_thread_priority.is_some() && thread_priority.is_some() {
             queue_thread_priority >= thread_priority
         } else {
-            // A queued thread holding a lock sorts ahead of one holding
-            // none; two lock-free threads keep their arrival order.
             queue_thread_priority.is_some()
         }
     }
 
+    /// Set `thread` `Blocked` and link it into the blocked list at its
+    /// held ceiling. Raises `IdleThreadSuspend` for the idle thread.
+    /// Bounded by the blocked threads ahead of it.
     fn insert_to_blocked_queue(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -125,13 +146,17 @@ impl RawScheduler {
             });
     }
 
+    /// Move a blocked `thread` to its current held-ceiling rank, and to
+    /// its current waiting priority in the wait list it is queued on.
+    /// A wait list held by a preempted thread defers the reorder to
+    /// `OP_REINSERT_WAIT_QUEUE`, which applies the priority current at
+    /// its drain.
     #[cfg(feature = "priority-inheritance")]
     pub(super) fn reinsert_to_blocked_queue(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
     ) {
-        // Reinsert to blocked list
         self.as_mut().blocked_list_mut().remove(thread);
         let thread_priority = thread.held_ceiling(pkey);
         self.blocked_list_mut()
@@ -139,12 +164,10 @@ impl RawScheduler {
                 Self::blocked_list_order(pkey, queue_thread, thread_priority)
             });
 
-        // If thread is waiting in a queue, reinsert at its new priority.
-        // If the queue's lock isn't acquirable from this context, defer
-        // the reorder — the deferred-op path retries with the
-        // then-current priority.
         if let Some(handle) = thread.wait_queue.get(pkey) {
             let entry = thread.get_wait_entry();
+            // SAFETY: `handle` was written by the arm of the wait the
+            // thread is blocked in, so it refers to a live wait list.
             if unsafe { handle.try_reinsert(thread.waiting_priority(pkey), entry) }.is_err() {
                 thread.schedule_deferred_op(RawThread::OP_REINSERT_WAIT_QUEUE);
             }
@@ -154,8 +177,15 @@ impl RawScheduler {
 
 // Thread scheduling.
 impl RawScheduler {
-    /// Try to wakeup a thread. If removing the thread
-    /// from the wait queue is not safe right now, returns Err(()).
+    /// Wake `thread` at the end of its deadline: unlink it from the wait
+    /// list it is queued on, mark the wait timed out when this wake
+    /// unlinked the entry or the wait is an event wait, and make the
+    /// thread ready when it is blocked. `Err(())` when a preempted
+    /// thread holds the wait list; nothing has changed, and the caller
+    /// defers the wake.
+    /// Raises `IdleThreadSuspend` for the idle thread. Pends a yield
+    /// when the woken thread outranks the current thread and every
+    /// held ceiling.
     pub(crate) fn try_wakeup_thread(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -165,17 +195,13 @@ impl RawScheduler {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
-        // Remove thread from a wait queue if it is waiting in one. If
-        // the queue's lock isn't acquirable from this context, return
-        // Err(()) so the caller can defer.
-        //
-        // The per-thread timed-out flag is set only when this wake
-        // actually unlinked the entry: then the timer terminated the
-        // wait. If a notifier already popped the entry, the notify
-        // won and the wait must not report `TimedOut` (the notifier
-        // may have transferred a resource to this thread).
+        // The timed-out flag is set only when this wake unlinked the
+        // entry. An entry a notifier popped ends the wait as notified:
+        // the notifier may have transferred a resource to the thread.
         if let Some(handle) = thread.wait_queue.get(pkey) {
             let wait_entry = thread.get_wait_entry();
+            // SAFETY: `handle` was written by the arm of the wait the
+            // thread is blocked in, so it refers to a live wait list.
             let removed = unsafe { handle.try_remove(pkey, wait_entry)? };
             thread.disarm_wait(pkey);
             if removed {
@@ -183,11 +209,16 @@ impl RawScheduler {
             }
         }
 
-        // Set timeout flag if thread has current wait events (indicating it timed out)
+        // An event wait publishes its `WaitEvents` for the duration of
+        // the wait; the outcome is written there.
         let wait_events_ptr = thread
             .current_wait_events
             .load(crate::sync::atomic::Ordering::SeqCst);
         if !wait_events_ptr.is_null() {
+            // SAFETY: the pointer is published by the waiting thread in
+            // its syscall and cleared by it after the wait returns; the
+            // `WaitEvents` lives in that thread's frame for the whole
+            // interval, and the thread is blocked while the timer fires.
             let wait_events = unsafe { &*wait_events_ptr };
             wait_events.set_outcome(crate::events::WaitOutcome::TimedOut);
         }
@@ -197,10 +228,9 @@ impl RawScheduler {
                 self.as_mut().blocked_list_mut().remove(thread);
                 self.as_mut().insert_to_ready_queue(pkey, thread, false);
 
-                // Pend a preemption check. From the timer drain inside
-                // `reschedule` this costs one extra service call; from
-                // the deferred-work dispatch it is the only thing that
-                // schedules the woken thread at all.
+                // From the timer drain inside `reschedule` the pend costs
+                // one further service call; from the deferred-work drain
+                // it is what schedules the woken thread.
                 let current_priority = self.current_thread.priority(pkey);
                 let locks_priority = self.as_ref().locks_priority_ceiling(pkey);
                 let min_priority = current_priority.max_valid(locks_priority);
@@ -214,34 +244,31 @@ impl RawScheduler {
         Ok(())
     }
 
-    /// Try to resume a thread. If removing the thread
-    /// from the wait queue is not safe right now, returns Err(()).
+    /// Make `thread` ready: unlink it from the wait list it is queued
+    /// on, cancel its deadline, and queue it when it is blocked or
+    /// started. A ready or running thread is left as it is; a created
+    /// thread has no context to run. `Err(())` when a preempted thread
+    /// holds the wait list; nothing has changed, and the caller defers
+    /// the resume. Pends a yield when the thread outranks the current
+    /// thread and every held ceiling.
     pub(crate) fn try_resume_thread(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
     ) -> Result<(), ()> {
-        // Remove thread from a wait queue if it is waiting in one. If
-        // the queue's lock isn't acquirable from this context, return
-        // Err(()) so the caller can defer.
         if let Some(handle) = thread.wait_queue.get(pkey) {
             let wait_entry = thread.get_wait_entry();
+            // SAFETY: as in `try_wakeup_thread`.
             let _removed = unsafe { handle.try_remove(pkey, wait_entry)? };
             thread.disarm_wait(pkey);
         }
 
         match thread.state.get(pkey) {
-            ThreadExecutionState::Ready | ThreadExecutionState::Running => {
-                // Thread is already in ready queue or running
-            }
+            ThreadExecutionState::Ready | ThreadExecutionState::Running => {}
             ThreadExecutionState::Blocked => {
-                // Clear any wakeup deadline; this also removes the timer from
-                // the timer queue and reprograms the alarm.
                 thread.set_wakeup_deadline(pkey, self.as_mut(), None);
-                // Cancel any deferred OP_WAKEUP: if the timer already fired
-                // and deferred its wakeup to the work queue, this notify wins
-                // and the pending mask entry must not fire against this thread's
-                // next wait.
+                // A wake the timer deferred to the work queue is
+                // cancelled: it would end the thread's next wait.
                 thread
                     .get_pending_work()
                     .pending_mask
@@ -249,10 +276,7 @@ impl RawScheduler {
                 self.as_mut().blocked_list_mut().remove(thread);
                 self.as_mut().insert_to_ready_queue(pkey, thread, false);
             }
-            ThreadExecutionState::Created => {
-                // Created thread does not yet have a closure, so it cannot be resumed
-                // until it becomes Started.
-            }
+            ThreadExecutionState::Created => {}
             ThreadExecutionState::Started => {
                 self.as_mut().insert_to_ready_queue(pkey, thread, false);
             }
@@ -267,6 +291,8 @@ impl RawScheduler {
         Ok(())
     }
 
+    /// Block a switched-out `thread`: arm its deadline, when there is
+    /// one, and link it into the blocked list.
     fn block_thread(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -277,28 +303,35 @@ impl RawScheduler {
         self.insert_to_blocked_queue(pkey, thread);
     }
 
+    /// Raise `KernelError::StackOverflow` when the current thread's
+    /// stack canary is gone.
     fn check_stack_overflow(&self) {
+        // SAFETY: `current_thread` has been attached, and `attach` writes
+        // the stack.
         if !unsafe { self.current_thread.stack.assume_init_ref() }.is_alive() {
             let error = KernelError::StackOverflow {
                 thread_name: self.current_thread.name,
+                // SAFETY: as for `is_alive`.
                 stack_size: unsafe { self.current_thread.stack.assume_init_ref().size() },
             };
             handle_kernel_error(&error);
         }
     }
 
+    /// Make `new` the current thread and return the thread switched out,
+    /// set `Ready`; the caller queues it. Writes `new`'s context pointer
+    /// for the exception return that performs the switch. Raises
+    /// `KernelError::StackOverflow` for the thread switched out.
     fn switch_thread(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         new: Pin<&'static RawThread>,
     ) -> Pin<&'static RawThread> {
-        // Whenever current thread is switched out, check its stack canary for
-        // stack overflow that could have occurred during the thread execution.
         self.check_stack_overflow();
 
-        // Whatever threshold is live gets captured into `current_thread`'s
-        // saved context below. Force it to match its own held ceiling
-        // locks first, in case something else left a different value live.
+        // The exception return saves the live threshold into the
+        // switched-out thread's context; the value saved is the one its
+        // held ceilings dictate.
         Scheduler::set_ceiling(self.current_thread.held_ceiling(pkey));
 
         new.state.set(pkey, ThreadExecutionState::Running);
@@ -318,10 +351,11 @@ impl RawScheduler {
         old
     }
 
-    /// Highest-priority ready thread that outranks every ceiling held by
-    /// the current or blocked threads, or the idle thread if none does.
-    /// A thread at or below a held ceiling must not run: it could take
-    /// the same lock and violate the immediate-ceiling protocol.
+    /// Pop the ready thread to run in place of a blocking current
+    /// thread: the ready queue's head when it outranks every held
+    /// ceiling, the idle thread when it does not. A thread at or below
+    /// a held ceiling could take the held lock, which the
+    /// immediate-ceiling protocol excludes.
     fn pop_next_eligible(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -337,6 +371,8 @@ impl RawScheduler {
             .unwrap_or(self.idle_thread)
     }
 
+    /// The highest ceiling held by the current thread or any blocked
+    /// thread: the blocked list's head holds the highest of the blocked.
     fn locks_priority_ceiling(self: Pin<&Self>, pkey: PreemptLockKey<'_>) -> PriorityOpt {
         if let Some(blocked_thread) = self.blocked_list().head() {
             let blocked_prio = blocked_thread.held_ceiling(pkey);
@@ -347,19 +383,15 @@ impl RawScheduler {
         }
     }
 
-    /// Applies the thread-scheduling outcome of a reschedule once the
-    /// timer queue has been drained: blocks the current thread, or
-    /// switches to the highest-priority eligible ready thread, per `kind`.
+    /// Apply `kind`: block the current thread, or switch to the ready
+    /// queue's head when it qualifies. A block that commits ends the
+    /// reschedule; one a wake already cancelled falls through to the
+    /// yield bits.
     pub(super) fn reschedule_threads<'key>(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'key>,
         kind: usize,
     ) {
-        // Drain-driven block: the commit site has armed the wait and
-        // written `pending_block_deadline`. When the block commits,
-        // any yield bits ORed in are moot (we switched away). On the
-        // gate path (a notifier already disarmed the wait) fall
-        // through so co-pended yield bits are still honored.
         if (kind & RESCHEDULE_KIND_BLOCK_CURRENT) != 0 {
             if self.as_mut().block_current(pkey) {
                 return;
@@ -370,23 +402,15 @@ impl RawScheduler {
         }
 
         let current_priority = self.current_thread.priority(pkey);
-        // Threads at or below any held mutex's ceiling cannot run while
-        // the holder is still in its critical section — otherwise they
-        // could try to take the same mutex and the immediate-ceiling
-        // protocol would be violated (panic at ceiling_lock.rs:140).
-        // The blocking primitives below (`delay_thread_until`,
-        // `wait_current_thread`, `wait_current_thread_event`) apply the
-        // same filter; yield must do so too or a `thread_yield()` from
-        // a boosted holder can hand the CPU to a same-priority peer
-        // that immediately panics inside `lock()`.
+        // The switch-in candidate must outrank every held ceiling: a
+        // yield from a holder must not hand the core to a peer that would
+        // take the held lock.
         let locks_ceiling = self
             .as_ref()
             .locks_priority_ceiling(pkey)
             .unwrap_or_default(Priority::MIN);
 
         let next = if (kind & RESCHEDULE_KIND_YIELD_TO_EQUAL) != 0 {
-            // Any thread at or above current priority, but strictly
-            // above any held lock's ceiling.
             self.as_mut()
                 .ready_queue_mut()
                 .pop_front_if(|ready| {
@@ -395,8 +419,6 @@ impl RawScheduler {
                 })
                 .unwrap_or(self.current_thread)
         } else if (kind & RESCHEDULE_KIND_YIELD_TO_HIGHER) != 0 {
-            // Any thread strictly above current priority, and above
-            // any held lock's ceiling.
             self.as_mut()
                 .ready_queue_mut()
                 .pop_front_if(|ready| {
@@ -417,6 +439,9 @@ impl RawScheduler {
         }
     }
 
+    /// Block the current thread until `wakeup_time` and switch to the
+    /// next eligible thread. Raises `IdleThreadSuspend` for the idle
+    /// thread.
     pub(super) fn delay_thread_until(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -433,30 +458,25 @@ impl RawScheduler {
             .block_thread(pkey, previous, Some(wakeup_time));
     }
 
-    /// Drain-driven block: invoked from `reschedule` when the
-    /// `RESCHEDULE_KIND_BLOCK_CURRENT` bit is set. The commit site
-    /// (`Protected::with_barrier{,_until}`) is responsible for
-    /// enqueuing the thread on a wait list (arming `wait_queue`) and
-    /// for writing `pending_block_deadline` before pending the kind.
-    /// Returns `true` if the current thread was suspended, `false` on
-    /// the gate path (the wait was already disarmed by a wake).
+    /// Commit the block the current thread requested with
+    /// `RESCHEDULE_KIND_BLOCK_CURRENT`: the requester armed a wait list
+    /// and, for a deadlined block, wrote `pending_block_deadline` before
+    /// pending. `true` when the thread is suspended; `false` when a wake
+    /// disarmed the wait between the request and the drain, in which
+    /// case the deadline is dropped and the timed-out flag stays as the
+    /// wake left it.
+    /// Raises `IdleThreadSuspend` for the idle thread.
     fn block_current(mut self: Pin<&mut Self>, pkey: PreemptLockKey<'_>) -> bool {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
-        // Gate: notify or timer may have removed us between commit and
-        // drain. Drop the deadline the commit site wrote (an untimed
-        // block must not pick it up later) and let `wait_timed_out`
-        // stay as the wake path left it.
         if self.current_thread.wait_queue.get(pkey).is_none() {
             let _ = self.current_thread.take_pending_block_deadline(pkey);
             return false;
         }
 
-        // From here we definitely suspend. Reset the per-thread
-        // timed-out flag so the post-wake read reflects only this
-        // suspend.
+        // The flag reports this suspend alone.
         self.current_thread.set_wait_timed_out(pkey, false);
 
         let deadline = self.current_thread.take_pending_block_deadline(pkey);
@@ -469,6 +489,23 @@ impl RawScheduler {
         true
     }
 
+    /// The event-wait syscall: complete the wait from the pending events
+    /// when they satisfy it, report `WouldBlock` when they do not and
+    /// the call may not suspend, and block the current thread until
+    /// `deadline` otherwise. A wait that may suspend raises
+    /// `IdleThreadSuspend` for the idle thread; whether it may follows
+    /// from `nonblocking` and the wait's options alone, never from the
+    /// events pending at the call.
+    ///
+    /// The wait is published in `current_wait_events` before the pending
+    /// events are read, and a sender ORs its events before it reads the
+    /// publication, both `SeqCst`: one side observes the other, so a
+    /// send that lands during the call either satisfies the read here
+    /// or resumes the thread. A resume posted while the syscall holds
+    /// the preempt lock is drained at the lock's release, after the
+    /// block. A suspended wait leaves its events pending: a partly
+    /// matched `wait_all` keeps what it collected, and the waiter takes
+    /// them after the syscall returns.
     pub(crate) fn wait_current_thread_event(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -476,12 +513,10 @@ impl RawScheduler {
         deadline: Option<Instant>,
         nonblocking: bool,
     ) {
+        // SAFETY: `wait_events` is the syscall argument, a `WaitEvents`
+        // in the calling thread's frame, live until the syscall returns.
         let wait_events = unsafe { &*wait_events };
 
-        // Whether this call is permitted to suspend. It follows from the
-        // entry point and the context's options alone, never from the
-        // events that happen to be pending, so the idle rule below does
-        // not depend on timing.
         let may_suspend = !nonblocking && !wait_events.no_wait();
 
         if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
@@ -490,8 +525,6 @@ impl RawScheduler {
 
         let waiting_thread = self.current_thread;
 
-        // Publish the wait before reading pending events: a sender that
-        // interleaves from here on sees it and pends a resume.
         waiting_thread
             .current_wait_events
             .store(wait_events as *const _ as *mut _, Ordering::SeqCst);
@@ -499,8 +532,6 @@ impl RawScheduler {
         let all_pending = waiting_thread.pending_events.load(Ordering::SeqCst);
 
         if wait_events.should_resume(all_pending) {
-            // Satisfied without suspending: take the events here and retract
-            // the published wait.
             wait_events.consume_pending_events(waiting_thread);
             waiting_thread
                 .current_wait_events
@@ -509,24 +540,12 @@ impl RawScheduler {
         }
 
         if !may_suspend {
-            // Not satisfied, and not permitted to suspend: take nothing.
-            // A partly matched `wait_all` keeps what it collected, and
-            // `return_all` does not sweep up events it never waited for.
             wait_events.set_outcome(crate::events::WaitOutcome::WouldBlock);
             waiting_thread
                 .current_wait_events
                 .store(core::ptr::null_mut(), Ordering::SeqCst);
             return;
         }
-
-        // Suspending: leave `pending_events` alone. A partially matched
-        // `wait_all` must keep its collected events pending, because the wake
-        // paths re-test the whole set. The waiter consumes in `finalize_wait`.
-        //
-        // Note: If there is a send_events call from ISR between the above
-        // operations and blocking of the thread, then the ISR will put the
-        // thread into pending resume queue, and the thread will be unblocked
-        // when the preemption lock is released.
 
         let next = self.as_mut().pop_next_eligible(pkey);
 

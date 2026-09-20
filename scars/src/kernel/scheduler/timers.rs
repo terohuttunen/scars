@@ -245,6 +245,8 @@ impl<H: KernelTimerHandler> KernelTimer<H> {
 
     /// Pin projection to the inner [`RawKernelTimer`].
     pub fn raw_pin(self: Pin<&Self>) -> Pin<&RawKernelTimer> {
+        // SAFETY: structural pin projection; `raw` never moves out of the
+        // pinned timer.
         unsafe { self.map_unchecked(|t| &t.raw) }
     }
 }
@@ -298,10 +300,13 @@ impl EventTimer {
     }
 
     fn get_timer(self: Pin<&Self>) -> Pin<&KernelTimer<EventTimer>> {
+        // SAFETY: structural pin projection; `timer` never moves out of
+        // the pinned event timer.
         unsafe { self.map_unchecked(|t| &t.timer) }
     }
 
     pub(crate) fn get_pending_work(self: Pin<&Self>) -> Pin<&RawPendingWorkEntry> {
+        // SAFETY: as in `get_timer`.
         let typed: Pin<&PendingWorkEntry<EventTimer>> =
             unsafe { self.map_unchecked(|t| &t.pending_work) };
         typed.raw()
@@ -336,11 +341,11 @@ impl EventTimer {
         self.set_pending(None);
     }
 
-    /// Stage `config` in `pending` under the interrupt lock. If the
-    /// preempt lock is acquirable, apply via [`reconfigure`]; otherwise
-    /// queue [`pending_work`] for deferred application by the
-    /// scheduler. Runs on the timer's core, so the calling core's
-    /// scheduler is the timer's.
+    /// Stage `config` in `pending` under the interrupt lock and apply it
+    /// through [`reconfigure`](Self::reconfigure) when the preempt lock
+    /// is free; a held preempt lock defers the application to
+    /// `OP_RECONFIGURE` on the deferred-work queue. Runs on the timer's
+    /// core, so the calling core's scheduler is the timer's.
     fn set_pending(self: Pin<&'static Self>, config: Option<EventTimerConfig>) {
         InterruptLock::with(|ikey| self.pending.set(ikey, config));
         if Scheduler::pin_instance()
@@ -348,8 +353,7 @@ impl EventTimer {
             .try_with_pin(|pkey, raw| self.reconfigure(pkey, raw))
             .is_err()
         {
-            // Required before queueing: a pending_work entry with a null
-            // receiver is skipped on dispatch.
+            // An entry with no receiver is skipped by the drain.
             self.pending_work.set_receiver(self);
             Scheduler::instance()
                 .deferred_work_queue
@@ -408,15 +412,16 @@ impl KernelTimerHandler for EventTimer {
     }
 }
 
-// Internal types contain `Cell` and `*const R` raw pointers that are
-// not auto-`Sync`. All field access is gated by a kernel lock.
+// SAFETY: `current` is under the preempt lock, `pending` under the
+// interrupt lock, the kernel timer's node under the preempt lock of its
+// core, and the work entry is atomic.
 unsafe impl Sync for EventTimer {}
 unsafe impl Send for EventTimer {}
 
 impl RawScheduler {
-    /// Reposition `timer` in [`TimerQueue`] for its currently-set
-    /// deadline and reprogram the hardware alarm. The caller must have
-    /// already written the deadline.
+    /// Reposition `timer` in [`TimerQueue`] for the deadline written to
+    /// it and reprogram the hardware alarm. Bounded by the armed timers
+    /// ahead of the deadline.
     pub(crate) fn timer_reconfigured(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -436,12 +441,15 @@ impl RawScheduler {
         self.as_ref().reprogram_alarm(pkey);
     }
 
+    /// Dispatch an expired `timer`, unlinked from the queue by the
+    /// caller. The callback pends any reschedule it needs.
     pub(crate) fn wakeup_timer(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         timer: Pin<&RawKernelTimer>,
     ) {
+        // SAFETY: a receiver is published by `KernelTimer::arm` from a
+        // `Pin<&'static H>`, so it is live and pinned.
         unsafe { timer.expire(self.as_mut(), pkey) };
-        // Note: does not check for need to reschedule, as this is called from reschedule.
     }
 }

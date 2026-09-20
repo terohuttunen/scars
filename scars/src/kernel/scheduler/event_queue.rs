@@ -1,3 +1,14 @@
+//! Pending event-handler queue: interrupt-priority event handlers with
+//! events to run, queued from any context or core and run by the
+//! owning core's service call, each at its own priority in its own
+//! context.
+//!
+//! The queue is MPSC and holds each handler at most once: a send to a
+//! queued handler adds to its pending events and leaves it queued. The
+//! drain runs outside the preempt lock; a handler runs with the
+//! interrupt threshold raised to its priority, which is the ceiling
+//! its closure-scoped locks rely on.
+
 use crate::events::context::event_handler_context;
 use crate::events::{Events, raw::RawEventHandler};
 use crate::kernel::atomic_queue::AtomicQueue;
@@ -9,16 +20,17 @@ use crate::kernel::hal::CoreId;
 
 use super::{Scheduler, hal};
 
+/// Tag of the pending-events link in [`RawEventHandler`].
 pub struct PendingNotifyTag {}
 
 impl LinkedListTag for PendingNotifyTag {}
 
-/// Pending event processing queue
-///
-/// This manages the queue of event handlers that have pending events and need
-/// to be processed by the scheduler. It ensures thread-safe queuing and processing
-/// of events with proper priority management.
+/// One core's queue of event handlers with events to run.
 pub struct PendingEventsQueue {
+    /// A handler has been queued since the last drain. Stored `Release`
+    /// by `queue_event_handler` after the push and taken `AcqRel` by the
+    /// drain's loop condition, so the drain observes the pushed handler
+    /// and a push during a drain re-runs the loop.
     events_pending: AtomicBool,
     queue: AtomicQueue<RawEventHandler, PendingNotifyTag>,
 }
@@ -31,10 +43,9 @@ impl PendingEventsQueue {
         }
     }
 
-    /// Queue an event processing.
+    /// Queue `handler` when it is not queued. Any context, any core.
     pub fn queue_event_handler(&'static self, handler: Pin<&'static RawEventHandler>) {
         if handler.pending_event_processing_node.is_linked() {
-            // Event processing already queued for this handler
             return;
         }
 
@@ -42,31 +53,31 @@ impl PendingEventsQueue {
         self.events_pending.store(true, Ordering::Release);
     }
 
-    /// Process all pending events
-    ///
-    /// Events are processed in their proper event handler context to ensure
-    /// correct priority and local storage.
+    /// Run every queued handler in its own context at its priority.
+    /// Runs in the service call, outside the preempt lock. Bounded by
+    /// the queued handlers plus those queued during the drain.
     pub fn process_pending_events(&'static self) {
         use crate::interrupt::interrupt_context;
         use crate::kernel::hal;
 
         let interrupt = match crate::interrupt::current_interrupt() {
+            // SAFETY: the service call's own handler, live for the call.
             Some(mut interrupt) => unsafe { interrupt.as_mut() },
             _ => panic!("Not in interrupt context"),
         };
 
         while self.events_pending.swap(false, Ordering::AcqRel) {
             while let Some(pending_event_handler) = self.queue.pop_front() {
-                // Save current interrupt threshold
                 let saved_threshold = hal::get_interrupt_threshold();
 
-                // Set threshold to interrupt's priority for proper ceiling protocol
                 let interrupt_priority = pending_event_handler.get_ref().priority();
                 if let crate::priority::Priority::Interrupt(prio) = interrupt_priority {
                     hal::set_interrupt_threshold(prio);
                 }
 
-                // Process events in the event handler's own context
+                // SAFETY: `interrupt` is the service call's own handler
+                // and `pending_event_handler` is `'static`; the single
+                // drain of the core runs one execution at a time.
                 unsafe {
                     event_handler_context(
                         interrupt,
@@ -78,40 +89,35 @@ impl PendingEventsQueue {
                     );
                 }
 
-                // Restore original interrupt threshold
                 hal::set_interrupt_threshold(saved_threshold);
             }
         }
     }
 }
 
+// SAFETY: the queue is atomic and the flag is an atomic; handlers are
+// `'static`.
 unsafe impl Sync for PendingEventsQueue {}
 
-/// Scheduler event processing API
 impl Scheduler {
-    /// Send an event to an event handler, queueing it for processing if needed
+    /// Add `events` to `handler`'s pending set and, for an
+    /// interrupt-priority handler, queue it on its core. A
+    /// thread-priority handler is run by the thread that waits on it.
+    /// Any context, any core.
     pub(crate) fn send_event(
         handler: Pin<&'static RawEventHandler>,
         events: crate::events::Events,
     ) {
-        // Add events to the event handler's pending set
         handler.add_pending_events(events);
 
-        // Thread-level event handlers are executed synchronously
-        // by a thread that is waiting on the event handler. Interrupt
-        // level handlers are scheduled by the kernel.
         if handler.priority().is_interrupt() {
-            // Queue the event handler for processing
             Self::queue_pending_events(handler);
         }
     }
 
-    /// Queue an event handler for deferred event processing on the core
-    /// it is bound to.
-    ///
-    /// The handler runs at its own interrupt threshold and through its own
-    /// `LocalStorage`, both of which are per-core, so it has to be queued
-    /// and dispatched where it belongs rather than where the send happened.
+    /// Queue `event_handler` on its core and pend that core's service
+    /// call. The handler's threshold and local storage are per-core, so
+    /// it runs where it is bound. Any context, any core.
     pub(crate) fn queue_pending_events(event_handler: Pin<&'static RawEventHandler>) {
         let target = event_handler.core;
         Scheduler::instance_for(target)
