@@ -114,7 +114,7 @@ impl RawScheduler {
     ) {
         thread.state.set(pkey, ThreadExecutionState::Blocked);
         if thread.thread_id == self.idle_thread.thread_id {
-            panic!("Idle thread may not block");
+            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
         tracing::thread_ready_end(thread.as_thread_ref());
@@ -162,7 +162,7 @@ impl RawScheduler {
         thread: Pin<&'static RawThread>,
     ) -> Result<(), ()> {
         if thread.thread_id == self.idle_thread.thread_id {
-            panic!("Idle thread may not be woken up");
+            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
         // Remove thread from a wait queue if it is waiting in one. If
@@ -423,7 +423,7 @@ impl RawScheduler {
         wakeup_time: Instant,
     ) {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
-            panic!("Idle thread cannot block");
+            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
         let next = self.as_mut().pop_next_eligible(pkey);
@@ -442,7 +442,7 @@ impl RawScheduler {
     /// the gate path (the wait was already disarmed by a wake).
     fn block_current(mut self: Pin<&mut Self>, pkey: PreemptLockKey<'_>) -> bool {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
-            panic!("Idle thread cannot block");
+            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
         // Gate: notify or timer may have removed us between commit and
@@ -485,7 +485,7 @@ impl RawScheduler {
         let may_suspend = !nonblocking && !wait_events.no_wait();
 
         if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
-            panic!("Idle thread cannot block");
+            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
         let waiting_thread = self.current_thread;

@@ -32,9 +32,10 @@ pub enum KernelError {
 /// of the kernel API by the application.
 #[derive(Fault)]
 pub enum RuntimeError {
-    /// Idle task may not suspend, because it has to be always ready to run.
-    /// Some task must always be able to run if others are suspended.
-    IdleTaskSuspend,
+    /// Attempt to block the idle thread, which must stay ready so the
+    /// core always has a thread to run. Raised by every blocking wait
+    /// and delay reached from the idle thread, `init` included.
+    IdleThreadSuspend,
 
     /// Attempt to access mutex from a thread with higher than mutex ceiling
     /// priority.
@@ -53,6 +54,9 @@ pub enum RuntimeError {
     /// Forbidden operation in interrupt handler
     InterruptHandlerViolation,
 
+    /// Attempt to block while holding the preempt lock: the service
+    /// call that commits the block cannot run until the lock is
+    /// released.
     BlockingForbidden,
 
     /// Attempt to use ceiling locking in idle task

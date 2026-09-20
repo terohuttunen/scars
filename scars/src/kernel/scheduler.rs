@@ -642,20 +642,18 @@ impl Scheduler {
         }
     }
 
-    // Delay
-    // ISR context
-    /// Puts the current thread into scheduler sleep queue to be woken up later at given time.
+    /// Block the current thread until `wakeup_time`. Runs in the
+    /// syscall handler. Raises `BlockingForbidden` when the calling
+    /// thread holds the preempt lock and `IdleThreadSuspend` from the
+    /// idle thread.
     pub(crate) fn delay_thread_until(wakeup_time: Instant) {
-        match Self::pin_instance()
+        if Self::pin_instance()
             .raw_pin()
             .try_with_pin(|pkey, raw| raw.delay_thread_until(pkey, wakeup_time))
+            .is_err()
         {
-            Ok(()) => (),
-            Err(_) => {
-                // Error: Thread is trying to sleep while it holds the preempt lock.
-                panic!("Thread is trying to sleep while it holds the preempt lock");
-            }
-        };
+            crate::runtime_error!(RuntimeError::BlockingForbidden);
+        }
     }
 }
 
@@ -724,18 +722,23 @@ impl Scheduler {
         })
     }
 
+    /// Wait for events on the current thread. Runs in the syscall
+    /// handler. Raises `BlockingForbidden` when the calling thread
+    /// holds the preempt lock, and `IdleThreadSuspend` from the idle
+    /// thread when the wait may suspend.
     pub(crate) fn wait_current_thread_event_isr(
         wait_events: *mut crate::WaitEvents,
         deadline: Option<Instant>,
         nonblocking: bool,
     ) {
-        match Self::pin_instance().raw_pin().try_with_pin(|pkey, raw| {
-            raw.wait_current_thread_event(pkey, wait_events, deadline, nonblocking)
-        }) {
-            Ok(()) => (),
-            Err(_) => {
-                panic!("Thread is trying to wait for events while it holds the preempt lock");
-            }
+        if Self::pin_instance()
+            .raw_pin()
+            .try_with_pin(|pkey, raw| {
+                raw.wait_current_thread_event(pkey, wait_events, deadline, nonblocking)
+            })
+            .is_err()
+        {
+            crate::runtime_error!(RuntimeError::BlockingForbidden);
         }
     }
 }

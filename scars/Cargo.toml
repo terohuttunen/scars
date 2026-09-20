@@ -226,6 +226,16 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_delay_under_preempt_lock"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_idle_delay"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_lock_owner"
 harness = false
 required-features = ["raii-locks"]
