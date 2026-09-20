@@ -588,10 +588,11 @@ impl Scheduler {
 
         // Pending reschedule. Take the kind and apply it under the raw
         // lock; if another context holds that lock, put the bits back
-        // and re-pend so its release path picks them up.
+        // and re-pend so its release path picks them up. `Relaxed`: the
+        // word is written, read and taken on the owning core only.
         let kind = scheduler
             .pending_reschedule_kind
-            .swap(RESCHEDULE_KIND_NONE, Ordering::AcqRel);
+            .swap(RESCHEDULE_KIND_NONE, Ordering::Relaxed);
         if kind != RESCHEDULE_KIND_NONE {
             if raw_pin
                 .try_with_pin(|pkey, raw| raw.reschedule(pkey, kind))

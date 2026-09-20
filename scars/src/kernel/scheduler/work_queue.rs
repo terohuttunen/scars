@@ -211,7 +211,10 @@ impl AtomicWorkQueue {
                     any_deferred = true;
                     break;
                 }
-                let ops = pending.pending_mask.swap(0, Ordering::AcqRel);
+                // `Relaxed`: a read-modify-write reads the latest value in
+                // the mask's modification order, and the bits carry no
+                // payload.
+                let ops = pending.pending_mask.swap(0, Ordering::Relaxed);
                 let completed = pending.as_ref().complete(pkey, raw_scheduler.as_mut(), ops);
                 if !completed {
                     // Wait list held by a concurrent thread; retry on
