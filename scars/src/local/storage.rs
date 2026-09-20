@@ -247,20 +247,19 @@ impl LocalStorage {
 }
 
 /// Token for a storage group at interrupt priority `PRIO` on core
-/// `CORE`. Both bounds matter: a group's members must run mutually
-/// exclusively, which is the case for handlers at the same priority
-/// pinned to the same core. Passed to a builder's `share_storage_with`
-/// to join the group.
+/// `CORE`, produced by a [`SharedStorageProvider`] for the builder
+/// joining the group. Both bounds matter: a group's members must run
+/// mutually exclusively, which is the case for handlers at the same
+/// priority pinned to the same core.
 #[derive(Copy, Clone)]
 pub struct SharedStorage<const PRIO: Priority, const CORE: CoreId> {
     storage: &'static LocalStorage,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> SharedStorage<PRIO, CORE> {
-    /// # Safety
-    /// Caller asserts that every context reaching `storage` runs at
-    /// priority `PRIO` on core `CORE`.
-    pub(crate) const unsafe fn from_storage(storage: &'static LocalStorage) -> Self {
+    /// Wrap `storage`; a [`StorageGroupMember`] vouches for `PRIO` and
+    /// `CORE`.
+    pub(crate) const fn from_storage(storage: &'static LocalStorage) -> Self {
         Self { storage }
     }
 
@@ -269,20 +268,29 @@ impl<const PRIO: Priority, const CORE: CoreId> SharedStorage<PRIO, CORE> {
     }
 }
 
-/// Source of a [`SharedStorage`] for same-priority, same-core storage
-/// sharing. Implemented for references to the handles of interrupt
-/// handlers, event handlers and event handler executors, for
-/// `&'static` [`StorageGroup`], and for [`SharedStorage`] itself.
-pub trait SharedStorageProvider<const PRIO: Priority, const CORE: CoreId> {
+/// The crate-internal half of [`SharedStorageProvider`]: the builders
+/// alone obtain a group's token.
+///
+/// # Safety
+/// Every context reaching the storage of the returned token runs at
+/// priority `PRIO` on core `CORE`.
+pub(crate) unsafe trait StorageGroupMember<const PRIO: Priority, const CORE: CoreId> {
     fn shared_storage(&self) -> SharedStorage<PRIO, CORE>;
 }
 
-impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
-    for SharedStorage<PRIO, CORE>
+/// Source of a [`SharedStorage`] for same-priority, same-core storage
+/// sharing, accepted by a builder's `share_storage_with`. Implemented
+/// for references to the handles of interrupt handlers, event handlers
+/// and event handler executors, and for `&'static` [`StorageGroup`].
+#[allow(private_bounds)]
+pub trait SharedStorageProvider<const PRIO: Priority, const CORE: CoreId>:
+    StorageGroupMember<PRIO, CORE>
 {
-    fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        *self
-    }
+}
+
+impl<const PRIO: Priority, const CORE: CoreId, T: StorageGroupMember<PRIO, CORE>>
+    SharedStorageProvider<PRIO, CORE> for T
+{
 }
 
 /// A storage group with no context of its own, for handlers at
@@ -317,13 +325,13 @@ impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
 // `init`.
 unsafe impl<const PRIO: Priority, const CORE: CoreId> Sync for StorageGroup<PRIO, CORE> {}
 
-impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
+// SAFETY: the group is typed by `PRIO` and `CORE`; every builder that
+// joins it carries the same parameters.
+unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
     for &'static StorageGroup<PRIO, CORE>
 {
     fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        // SAFETY: the group is typed by `PRIO` and `CORE`; every builder
-        // that joins it carries the same parameters.
-        unsafe { SharedStorage::from_storage(&self.storage) }
+        SharedStorage::from_storage(&self.storage)
     }
 }
 

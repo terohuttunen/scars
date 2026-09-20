@@ -16,7 +16,7 @@ use crate::kernel::hal::CoreId;
 use crate::kernel::scheduler::EventTimer;
 use crate::local::{
     ConstLocalCell, LocalCell, LocalStorage, Publish, PublishCtx, PublishError, SharedStorage,
-    SharedStorageProvider,
+    SharedStorageProvider, StorageGroupMember,
 };
 use core::future::Future;
 use core::pin::Pin;
@@ -246,11 +246,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
     pub fn priority(&self) -> Priority {
         self.raw.priority()
     }
-
-    /// Local storage of the executor's event handler.
-    pub fn local_storage(&self) -> &LocalStorage {
-        self.raw.local_storage()
-    }
 }
 
 /// Owner of an initialized [`EventHandlerExecutor`].
@@ -279,11 +274,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, 
         self.raw().handle()
     }
 
-    /// Local storage of the executor's event handler.
-    pub fn local_storage(&self) -> &'static LocalStorage {
-        self.raw().local_storage()
-    }
-
     /// The interrupt priority the poll cycle runs at.
     pub fn priority(&self) -> Priority {
         self.raw().priority()
@@ -301,13 +291,13 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, 
     }
 }
 
-impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
+// SAFETY: the executor runs at `PRIO` on `CORE`; every builder that joins
+// its group carries the same parameters.
+unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
     for &EventHandlerExecutorHandle<PRIO, CORE>
 {
     fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        // SAFETY: the executor runs at `PRIO` on `CORE`; every builder
-        // that joins its group carries the same parameters.
-        unsafe { SharedStorage::from_storage(self.raw().local_storage()) }
+        SharedStorage::from_storage(self.raw().local_storage())
     }
 }
 

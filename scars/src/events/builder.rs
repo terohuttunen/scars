@@ -11,7 +11,9 @@ use super::{
 };
 use crate::events::Events;
 use crate::kernel::hal::CoreId;
-use crate::local::{ConstLocalCell, LocalCell, LocalStorage, SharedStorage, SharedStorageProvider};
+use crate::local::{
+    ConstLocalCell, LocalCell, SharedStorage, SharedStorageProvider, StorageGroupMember,
+};
 use crate::priority::Priority;
 use crate::task::{ExecutorHandle, JoinHandle, TaskHandle};
 use core::future::Future;
@@ -83,11 +85,6 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
     pub fn base_priority(&self) -> Priority {
         self.handler.priority()
     }
-
-    /// `LocalStorage` slot for this event handler.
-    pub fn local_storage(&self) -> &'static LocalStorage {
-        self.handler.local_storage()
-    }
 }
 
 /// Initialized event handler after it has been built
@@ -133,11 +130,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
         Ok(executor.spawn(task))
     }
 
-    /// `LocalStorage` slot for this event handler.
-    pub fn local_storage(&self) -> &'static LocalStorage {
-        self.raw().local_storage()
-    }
-
     /// Get the base priority
     pub fn base_priority(&self) -> Priority {
         self.raw().priority()
@@ -162,13 +154,13 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
 unsafe impl<const PRIO: Priority, const CORE: CoreId> Send for EventHandlerHandle<PRIO, CORE> {}
 unsafe impl<const PRIO: Priority, const CORE: CoreId> Sync for EventHandlerHandle<PRIO, CORE> {}
 
-impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
+// SAFETY: the handler runs at `PRIO` on `CORE`; every builder that joins
+// its group carries the same parameters.
+unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
     for &EventHandlerHandle<PRIO, CORE>
 {
     fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        // SAFETY: the handler runs at `PRIO` on `CORE`; every builder
-        // that joins its group carries the same parameters.
-        unsafe { SharedStorage::from_storage(&self.raw().local_storage) }
+        SharedStorage::from_storage(&self.raw().local_storage)
     }
 }
 
@@ -177,10 +169,12 @@ mod tests {
     use super::*;
     use crate::events::EventHandler;
     use crate::khal;
-    use crate::local::{ConstLocalCell, LocalCell, StorageGroup};
+    use crate::local::{ConstLocalCell, LocalCell, LocalStorage, StorageGroup};
+    use crate::sync::atomic::{AtomicU32, Ordering};
     use crate::task::{EventHandlerExecutor, TaskPool};
     use core::future::Ready;
-    use core::task::{Poll, Waker};
+    use core::pin::Pin;
+    use core::task::{Context, Poll, Waker};
 
     const PRIO: Priority = Priority::interrupt(1);
 
@@ -216,60 +210,97 @@ mod tests {
     }
 
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-    struct Shared(u32);
-
-    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     struct Tag(u32);
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     struct Limit(u32);
 
+    /// What a handler's closure read from its own namespace, keyed by
+    /// the handler: the group's entries are reached from inside the
+    /// context alone. On the mock khal a raised handler runs inside
+    /// `khal::pump`.
+    static SEEN: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+    const NONE: u32 = u32::MAX;
+
+    fn record(index: usize) {
+        let value = LocalStorage::get::<Tag>().map_or(NONE, |tag| tag.0);
+        SEEN[index].store(value, Ordering::Relaxed);
+    }
+
+    fn seen(index: usize) -> Option<u32> {
+        match SEEN[index].load(Ordering::Relaxed) {
+            NONE => None,
+            value => Some(value),
+        }
+    }
+
     /// The event handler and executor builders link cells into their
-    /// groups.
+    /// groups; the handler reads both from its context, and a task on
+    /// the executor reads both from the executor's.
     #[test_case]
     fn builders_link_cells_into_the_group() {
         static HANDLER: EventHandler<PRIO, fn()> = EventHandler::new();
         static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
         static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
         static LIMIT: LocalCell<Limit> = LocalCell::new();
+        static POOL: TaskPool<ReadEntries, 1> = TaskPool::new();
 
-        let handler = HANDLER.init().with_const_local(&TAG).attach(|| {});
+        /// Reads the entries from the polling context.
+        struct ReadEntries;
+        impl Future for ReadEntries {
+            type Output = (Option<Tag>, Option<Limit>);
+            fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+                Poll::Ready((LocalStorage::get::<Tag>(), LocalStorage::get::<Limit>()))
+            }
+        }
+
+        let handler = HANDLER.init().with_const_local(&TAG).attach(|| {
+            assert_eq!(LocalStorage::get::<Tag>(), Some(Tag(42)));
+            assert_eq!(LocalStorage::get::<Limit>(), Some(Limit(3)));
+            record(0);
+        });
         let executor = EXECUTOR
             .init()
             .with_local(&LIMIT, || Limit(3))
             .share_storage_with(&handler)
             .build();
 
-        for storage in [handler.local_storage(), executor.local_storage()] {
-            assert_eq!(storage.head().get::<Tag>(), Some(Tag(42)));
-            assert_eq!(storage.head().get::<Limit>(), Some(Limit(3)));
-        }
+        handler.send_events(1);
+        khal::pump();
+        assert_eq!(seen(0), Some(42));
+
+        let join = executor.spawn(POOL.alloc().unwrap().attach(|| ReadEntries));
+        khal::pump();
+        let mut output = Poll::Pending;
+        join.try_read_output(&mut output, Waker::noop());
+        assert_eq!(output, Poll::Ready((Some(Tag(42)), Some(Limit(3)))));
     }
 
     /// A handler joins a group by a handle or by a group static, and a
     /// group whose root has members joins another: an entry linked
-    /// before any join is reachable from every member afterwards.
+    /// before any join is read by every member afterwards.
     #[test_case]
     fn handlers_joining_by_handle_and_by_group_share_one_namespace() {
         static A: EventHandler<PRIO, fn()> = EventHandler::new();
         static B: EventHandler<PRIO, fn()> = EventHandler::new();
         static C: EventHandler<PRIO, fn()> = EventHandler::new();
+        static D: EventHandler<PRIO, fn()> = EventHandler::new();
         static GROUP: StorageGroup<PRIO> = StorageGroup::new();
-        static CELL: ConstLocalCell<Shared> = ConstLocalCell::new(Shared(7));
+        static CELL: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(7));
 
-        let a = A.init().with_const_local(&CELL).attach(|| {});
-        let b = B.init().share_storage_with(&a).attach(|| {});
-        let c = C.init().share_storage_with(&GROUP).attach(|| {});
-        // `a` is the root of {a, b}; it joins {c, GROUP}.
-        a.local_storage()
-            .share_with((&c).shared_storage().storage());
+        let a = A.init().with_const_local(&CELL).attach(|| record(0));
+        let b = B.init().share_storage_with(&a).attach(|| record(1));
+        let c = C.init().share_storage_with(&GROUP).attach(|| record(2));
+        // `a` is the root of {a, b}; it joins {c, GROUP} through `d`.
+        let _d = D
+            .init()
+            .share_storage_with(&a)
+            .share_storage_with(&c)
+            .attach(|| {});
 
-        let group_head = (&GROUP).shared_storage().storage().head();
         for handle in [&a, &b, &c] {
-            assert!(core::ptr::eq(handle.local_storage().head(), group_head));
-            assert_eq!(
-                handle.local_storage().head().get::<Shared>(),
-                Some(Shared(7))
-            );
+            handle.send_events(1);
         }
+        khal::pump();
+        assert_eq!([seen(0), seen(1), seen(2)], [Some(7); 3]);
     }
 }

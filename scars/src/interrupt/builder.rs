@@ -5,7 +5,9 @@
 
 use super::{InterruptHandler, InterruptHandlerFn, InterruptNumber, RawInterruptHandler};
 use crate::kernel::hal::CoreId;
-use crate::local::{ConstLocalCell, LocalCell, LocalStorage, SharedStorage, SharedStorageProvider};
+use crate::local::{
+    ConstLocalCell, LocalCell, SharedStorage, SharedStorageProvider, StorageGroupMember,
+};
 use crate::priority::Priority;
 use crate::sync::lock::interrupt_lock::CoreInterruptLock;
 
@@ -109,11 +111,6 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
         unsafe { self.handler.as_ref() }
     }
 
-    /// `LocalStorage` slot for this handler.
-    pub fn local_storage(&self) -> &'static LocalStorage {
-        &self.raw().local_storage
-    }
-
     /// Enable the interrupt at the hardware level.
     pub fn enable(&self) {
         let handler = self.raw();
@@ -150,12 +147,12 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
     }
 }
 
-impl<const PRIO: Priority, const CORE: CoreId> SharedStorageProvider<PRIO, CORE>
+// SAFETY: the handler runs at `PRIO` on `CORE`; every builder that joins
+// its group carries the same parameters.
+unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
     for &InterruptHandlerHandle<PRIO, CORE>
 {
     fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        // SAFETY: the handler runs at `PRIO` on `CORE`; every builder
-        // that joins its group carries the same parameters.
-        unsafe { SharedStorage::from_storage(&self.raw().local_storage) }
+        SharedStorage::from_storage(&self.raw().local_storage)
     }
 }
