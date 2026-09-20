@@ -40,30 +40,35 @@ impl RawScheduler {
 
     // Queue operations.
     /// Insert `thread` into the ready queue at its priority. A thread
-    /// holding a lock goes to the front of its priority band so it can
-    /// finish its critical section; one holding none goes to the back,
-    /// so equal priorities take turns.
+    /// holding a lock goes to the head of its priority band so it can
+    /// finish its critical section; a preempted thread goes to the
+    /// head so it resumes ahead of its equals; any other goes to the
+    /// tail, so equal priorities take turns.
     fn insert_by_priority(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
+        preempted: bool,
     ) {
         let thread_priority = thread.priority(pkey);
-        if thread.held_ceiling(pkey).is_none() {
+        if preempted || thread.held_ceiling(pkey).is_some() {
             self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) >= thread_priority
+                queue_thread.priority.get(pkey) > thread_priority
             });
         } else {
             self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) > thread_priority
+                queue_thread.priority.get(pkey) >= thread_priority
             });
         }
     }
 
+    /// Make `thread` ready; `preempted` selects the head of its
+    /// priority band.
     fn insert_to_ready_queue(
         self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
+        preempted: bool,
     ) {
         thread.state.set(pkey, ThreadExecutionState::Ready);
         if thread.thread_id == self.idle_thread.thread_id {
@@ -71,7 +76,7 @@ impl RawScheduler {
             return;
         }
         tracing::thread_ready_begin(thread.as_thread_ref());
-        self.insert_by_priority(pkey, thread);
+        self.insert_by_priority(pkey, thread, preempted);
     }
 
     // Reinsert when priority changes
@@ -83,7 +88,7 @@ impl RawScheduler {
     ) {
         // Reinsert to ready queue
         self.as_mut().ready_queue_mut().remove(thread);
-        self.insert_by_priority(pkey, thread);
+        self.insert_by_priority(pkey, thread, false);
     }
 
     fn blocked_list_order(
@@ -190,7 +195,7 @@ impl RawScheduler {
         match thread.state.get(pkey) {
             ThreadExecutionState::Blocked => {
                 self.as_mut().blocked_list_mut().remove(thread);
-                self.as_mut().insert_to_ready_queue(pkey, thread);
+                self.as_mut().insert_to_ready_queue(pkey, thread, false);
 
                 // Pend a preemption check. From the timer drain inside
                 // `reschedule` this costs one extra service call; from
@@ -242,14 +247,14 @@ impl RawScheduler {
                     .pending_mask
                     .fetch_and(!RawThread::OP_WAKEUP, Ordering::Relaxed);
                 self.as_mut().blocked_list_mut().remove(thread);
-                self.as_mut().insert_to_ready_queue(pkey, thread);
+                self.as_mut().insert_to_ready_queue(pkey, thread, false);
             }
             ThreadExecutionState::Created => {
                 // Created thread does not yet have a closure, so it cannot be resumed
                 // until it becomes Started.
             }
             ThreadExecutionState::Started => {
-                self.as_mut().insert_to_ready_queue(pkey, thread);
+                self.as_mut().insert_to_ready_queue(pkey, thread, false);
             }
         }
 
@@ -405,7 +410,10 @@ impl RawScheduler {
 
         if next.thread_id != self.current_thread.thread_id {
             let previous = self.as_mut().switch_thread(pkey, next);
-            self.insert_to_ready_queue(pkey, previous);
+            // A thread that yielded takes its turn behind its equals; a
+            // preempted one resumes ahead of them.
+            let preempted = (kind & RESCHEDULE_KIND_YIELD_TO_EQUAL) == 0;
+            self.insert_to_ready_queue(pkey, previous, preempted);
         }
     }
 
