@@ -20,7 +20,6 @@ use crate::local::{
 };
 use core::future::Future;
 use core::pin::Pin;
-use core::ptr::NonNull;
 use static_cell::ConstStaticCell;
 
 pub struct RawEventHandlerExecutor {
@@ -108,6 +107,12 @@ impl RawEventHandlerExecutor {
     }
 }
 
+// SAFETY: the executor lives in a static cell and is mutated by `init`
+// alone before its handler can run; after that only from its handler on
+// `CORE`, apart from the atomic pending-ready queue and the event word.
+unsafe impl Send for RawEventHandlerExecutor {}
+unsafe impl Sync for RawEventHandlerExecutor {}
+
 impl Executor for RawEventHandlerExecutor {
     const SUPPORTS_EVENTS: bool = true;
 
@@ -175,11 +180,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
     }
 }
 
-// SAFETY: `init` runs once. After `build`, the executor is mutated only
-// from its handler on `CORE`, apart from the atomic pending-ready queue and
-// the event word.
-unsafe impl<const PRIO: Priority, const CORE: CoreId> Sync for EventHandlerExecutor<PRIO, CORE> {}
-
 /// Configures an [`EventHandlerExecutor`] between `init` and `build`.
 pub struct EventHandlerExecutorBuilder<
     const PRIO: Priority,
@@ -237,9 +237,7 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
 
     /// Return the executor's handle.
     pub fn build(self) -> EventHandlerExecutorHandle<PRIO, CORE> {
-        EventHandlerExecutorHandle {
-            raw: NonNull::from(self.raw),
-        }
+        EventHandlerExecutorHandle { raw: self.raw }
     }
 
     /// The interrupt priority the poll cycle runs at.
@@ -248,19 +246,17 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
     }
 }
 
-/// Owner of an initialized [`EventHandlerExecutor`].
+/// Owner of a built [`EventHandlerExecutor`].
 pub struct EventHandlerExecutorHandle<
     const PRIO: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
 > {
-    raw: NonNull<RawEventHandlerExecutor>,
+    raw: &'static RawEventHandlerExecutor,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, CORE> {
     fn raw(&self) -> &'static RawEventHandlerExecutor {
-        // SAFETY: `raw` is the `&'static` the builder held; the target
-        // lives in a static cell and never moves.
-        unsafe { self.raw.as_ref() }
+        self.raw
     }
 
     /// Spawn a task onto this executor. Any context; the future moves to

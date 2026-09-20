@@ -19,7 +19,6 @@ use crate::task::{ExecutorHandle, JoinHandle, TaskHandle};
 use core::future::Future;
 
 use core::mem::MaybeUninit;
-use core::ptr::NonNull;
 
 /// Event handler builder for configuration before attachment
 pub struct EventHandlerBuilder<
@@ -77,7 +76,7 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
     pub fn attach(self, closure: F) -> EventHandlerHandle<PRIO, CORE> {
         self.closure.write(closure);
         EventHandlerHandle {
-            handler: NonNull::from(self.handler),
+            handler: self.handler,
         }
     }
 
@@ -87,22 +86,14 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
     }
 }
 
-/// Initialized event handler after it has been built
-///
-/// Uniquely owned reference to an event handler
+/// Owner of an attached [`EventHandler`](super::EventHandler).
 pub struct EventHandlerHandle<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
-    handler: NonNull<RawEventHandler>,
+    handler: &'static RawEventHandler,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
-    /// Get a static reference to the raw event handler
-    ///
-    /// # Safety
-    /// The NonNull pointer is guaranteed to be valid for 'static lifetime
-    /// as it was created from a StaticCell.
     fn raw(&self) -> &'static RawEventHandler {
-        // SAFETY: self.handler points to data in a StaticCell with 'static lifetime
-        unsafe { self.handler.as_ref() }
+        self.handler
     }
 
     /// Spawn a task onto the executor published in this handler's
@@ -150,9 +141,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
         self.raw().sender()
     }
 }
-
-unsafe impl<const PRIO: Priority, const CORE: CoreId> Send for EventHandlerHandle<PRIO, CORE> {}
-unsafe impl<const PRIO: Priority, const CORE: CoreId> Sync for EventHandlerHandle<PRIO, CORE> {}
 
 // SAFETY: the handler runs at `PRIO` on `CORE`; every builder that joins
 // its group carries the same parameters.
@@ -302,5 +290,24 @@ mod tests {
         }
         khal::pump();
         assert_eq!([seen(0), seen(1), seen(2)], [Some(7); 3]);
+    }
+}
+
+#[cfg(test)]
+mod send_tests {
+    use super::*;
+    use crate::interrupt::InterruptHandlerHandle;
+    use crate::task::EventHandlerExecutorHandle;
+
+    const PRIO: Priority = Priority::interrupt(1);
+
+    /// The handles hold `'static` references to `Sync` kernel objects,
+    /// so they move and share between contexts.
+    #[test_case]
+    fn handles_are_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<EventHandlerHandle<PRIO>>();
+        assert_send_sync::<InterruptHandlerHandle<PRIO>>();
+        assert_send_sync::<EventHandlerExecutorHandle<PRIO>>();
     }
 }

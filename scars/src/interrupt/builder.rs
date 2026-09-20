@@ -12,7 +12,6 @@ use crate::priority::Priority;
 use crate::sync::lock::interrupt_lock::CoreInterruptLock;
 
 use core::mem::MaybeUninit;
-use core::ptr::NonNull;
 
 /// Interrupt builder for configuration before attachment
 pub struct InterruptBuilder<
@@ -78,7 +77,7 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
             )
         });
         InterruptHandlerHandle {
-            handler: NonNull::from(self.handler),
+            handler: self.handler,
         }
     }
 
@@ -93,22 +92,14 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     }
 }
 
-/// Initialized interrupt handler after attachment
-///
-/// Uniquely owned reference to an interrupt handler
+/// Owner of an attached [`InterruptHandler`].
 pub struct InterruptHandlerHandle<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
-    handler: NonNull<RawInterruptHandler>,
+    handler: &'static RawInterruptHandler,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE> {
-    /// Get a static reference to the raw interrupt handler
-    ///
-    /// # Safety
-    /// The NonNull pointer is guaranteed to be valid for 'static lifetime
-    /// as it was created from a StaticCell.
     fn raw(&self) -> &'static RawInterruptHandler {
-        // SAFETY: self.handler points to data in a StaticCell with 'static lifetime
-        unsafe { self.handler.as_ref() }
+        self.handler
     }
 
     /// Enable the interrupt at the hardware level.
