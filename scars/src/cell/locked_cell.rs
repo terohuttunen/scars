@@ -4,7 +4,7 @@ pub use crate::cell::refcell::{BorrowFlag, BorrowRef};
 use crate::sync::{NestingLock, Once};
 use core::cell::{Cell, UnsafeCell};
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
+use core::mem::{ManuallyDrop, MaybeUninit};
 use core::ops::{Deref, DerefMut};
 use core::pin::Pin;
 
@@ -385,23 +385,30 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
         }
     }
 
+    /// The value, if initialized. The cell is not dropped.
     pub fn into_inner(self) -> Option<T> {
-        if self.once.is_completed() {
-            let key = unsafe { L::get_key_unchecked() };
-            let value = unsafe { self.value.replace(key, MaybeUninit::uninit()).assume_init() };
-            Some(value)
+        let this = ManuallyDrop::new(self);
+        if this.once.is_completed() {
+            // SAFETY: `is_completed` acquires the initializing write;
+            // `this` is never dropped, so this is the value's one move.
+            Some(unsafe { this.value.as_ptr().read().assume_init() })
         } else {
             None
         }
     }
 
+    /// The value, if initialized, leaving the cell uninitialized.
     pub fn take(&mut self) -> Option<T> {
+        core::mem::replace(self, Self::new()).into_inner()
+    }
+}
+
+impl<T, L: NestingLock> Drop for LockedOnceCell<T, L> {
+    fn drop(&mut self) {
         if self.once.is_completed() {
-            let key = unsafe { L::get_key_unchecked() };
-            let value = unsafe { self.value.replace(key, MaybeUninit::uninit()).assume_init() };
-            Some(value)
-        } else {
-            None
+            // SAFETY: `is_completed` acquires the initializing write, and
+            // `&mut self` excludes every other access.
+            unsafe { self.value.get_mut().assume_init_drop() }
         }
     }
 }
@@ -497,5 +504,63 @@ impl<T: Default, L: NestingLock> Default for LockedPinRefCell<T, L> {
 impl<T, L: NestingLock> From<T> for LockedPinRefCell<T, L> {
     fn from(t: T) -> LockedPinRefCell<T, L> {
         LockedPinRefCell::new(t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::PreemptLock;
+    use crate::sync::atomic::{AtomicU32, Ordering};
+
+    static DROPS: AtomicU32 = AtomicU32::new(0);
+
+    struct Counted(u32);
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn set<T>(cell: &LockedOnceCell<T, PreemptLock>, value: T) {
+        assert!(PreemptLock::with(|key| cell.set(key, value)).is_ok());
+    }
+
+    #[test_case]
+    fn take_leaves_the_cell_uninitialized() {
+        let mut cell: LockedOnceCell<u32, PreemptLock> = LockedOnceCell::new();
+        assert_eq!(cell.take(), None);
+        set(&cell, 7);
+        assert_eq!(cell.take(), Some(7));
+        assert_eq!(cell.get(), None);
+        assert_eq!(cell.take(), None);
+        set(&cell, 8);
+        assert_eq!(cell.get(), Some(&8));
+    }
+
+    #[test_case]
+    fn drop_runs_the_value_destructor_once() {
+        let before = DROPS.load(Ordering::Relaxed);
+        let cell: LockedOnceCell<Counted, PreemptLock> = LockedOnceCell::new();
+        drop(cell);
+        assert_eq!(DROPS.load(Ordering::Relaxed), before);
+
+        let cell: LockedOnceCell<Counted, PreemptLock> = LockedOnceCell::new();
+        set(&cell, Counted(1));
+        drop(cell);
+        assert_eq!(DROPS.load(Ordering::Relaxed), before + 1);
+    }
+
+    #[test_case]
+    fn into_inner_moves_the_value_out() {
+        let before = DROPS.load(Ordering::Relaxed);
+        let cell: LockedOnceCell<Counted, PreemptLock> = LockedOnceCell::new();
+        set(&cell, Counted(3));
+        let value = cell.into_inner().expect("initialized");
+        assert_eq!(DROPS.load(Ordering::Relaxed), before);
+        assert_eq!(value.0, 3);
+        drop(value);
+        assert_eq!(DROPS.load(Ordering::Relaxed), before + 1);
     }
 }
