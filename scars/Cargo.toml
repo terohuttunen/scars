@@ -376,6 +376,11 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "fault_async_wrong_executor"
+harness = false
+required-features = ["async"]
+
+[[test]]
 name = "async_barrier"
 harness = false
 required-features = ["async", "multithreading"]
