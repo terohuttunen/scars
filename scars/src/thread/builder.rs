@@ -2,6 +2,7 @@ use super::IDLE_THREAD_ID;
 use super::{RawThread, ThreadExecutionState, ThreadFn, ThreadRef};
 use crate::kernel::hal::Context;
 use crate::kernel::stack::StackRefMut;
+use crate::local::{ConstLocalCell, LocalCell};
 use crate::priority::Priority;
 use crate::sync::atomic::{AtomicU32, Ordering};
 use core::mem::MaybeUninit;
@@ -27,6 +28,24 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
             closure,
             stack,
         }
+    }
+
+    /// Initialize `cell` with `init` and link it into the thread's
+    /// storage. Panics if the storage holds an entry of type `T`.
+    pub fn with_local<T: 'static>(
+        self,
+        cell: &'static LocalCell<T>,
+        init: impl FnOnce() -> T,
+    ) -> Self {
+        self.thread.local_storage.head().put_init_with(cell, init);
+        self
+    }
+
+    /// Take `cell` and link it into the thread's storage. Panics if the
+    /// storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+        self.thread.local_storage.head().put_take(cell);
+        self
     }
 
     /// Attach `closure` and set up the thread's context: `main_fn`, fixed

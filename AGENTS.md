@@ -157,8 +157,8 @@ family directory.
 - Storage groups: A builder's `share_storage_with(&provider)` merges the two groups'
   entries into one list, provider being a same-priority handle or a `StorageGroup`
   static; `LocalExecutor` resolves the published executor through it
-- Builders link cells into their group during `init` with `with_local` /
-  `with_const_local`
+- Every builder (thread, interrupt, event handler, executor) links cells into its
+  namespace during `init` with `with_local` / `with_const_local`
 
 **Threading (`scars/src/thread/`)**
 - Thread lifecycle management with static allocation
