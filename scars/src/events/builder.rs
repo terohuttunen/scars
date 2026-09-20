@@ -20,7 +20,9 @@ use core::future::Future;
 
 use core::mem::MaybeUninit;
 
-/// Event handler builder for configuration before attachment
+/// Configures an [`EventHandler`](super::EventHandler) between `init` and
+/// `attach`.
+#[must_use = "a claimed handler runs nothing until `attach`"]
 pub struct EventHandlerBuilder<
     const PRIO: Priority,
     F: EventHandlerFn,

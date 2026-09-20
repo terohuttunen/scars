@@ -11,6 +11,8 @@ use scars_khal::ContextInfo;
 
 static NEXT_FREE_THREAD_ID: AtomicU32 = AtomicU32::new(IDLE_THREAD_ID);
 
+/// Configures a [`Thread`](super::Thread) between `init` and `attach`.
+#[must_use = "a claimed thread runs nothing until `attach`"]
 pub struct ThreadBuilder<const PRIO: Priority, F: ThreadFn> {
     thread: &'static mut RawThread,
     closure: &'static mut MaybeUninit<F>,

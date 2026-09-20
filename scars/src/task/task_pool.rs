@@ -77,6 +77,7 @@ impl<F: Future, const N: usize> TaskAlloc for &'static TaskPool<F, N> {
 }
 
 /// A claimed cell awaiting its future.
+#[must_use = "a claimed cell holds no task until `attach`"]
 pub struct TaskBuilder<F: Future + 'static> {
     /// The claimed cell. A pointer: stale wakers may read the cell's
     /// control block at any time, so no reference into the cell is held.

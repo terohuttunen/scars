@@ -13,7 +13,8 @@ use crate::sync::lock::interrupt_lock::CoreInterruptLock;
 
 use core::mem::MaybeUninit;
 
-/// Interrupt builder for configuration before attachment
+/// Configures an [`InterruptHandler`] between `init` and `attach`.
+#[must_use = "a claimed handler runs nothing until `attach`"]
 pub struct InterruptBuilder<
     const PRIO: Priority,
     F: InterruptHandlerFn,

@@ -181,6 +181,7 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
 }
 
 /// Configures an [`EventHandlerExecutor`] between `init` and `build`.
+#[must_use = "a claimed executor is reached through the handle `build` returns"]
 pub struct EventHandlerExecutorBuilder<
     const PRIO: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
