@@ -36,7 +36,7 @@ static THREAD0_STACK: Stack<STACK_SIZE> = Stack::new();
 static THREAD0: Thread<THREAD_PRIORITY, Thread0F> = Thread::new("thread0");
 
 static HANDLER0: EventHandler<HANDLER_PRIORITY, HandlerF> = EventHandler::new();
-static TIMER0: EventTimer = EventTimer::new();
+static TIMER0: EventTimer = EventTimer::new(scars::CoreId::DEFAULT);
 
 static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");

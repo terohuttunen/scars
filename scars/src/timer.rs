@@ -145,7 +145,7 @@ impl<Fns: TimerTuple> RawTimerSet<Fns> {
     const fn new(priority: Priority, core: CoreId, handler_fn: fn(*mut ())) -> Self {
         RawTimerSet {
             handler: RawEventHandler::new(priority, core, handler_fn),
-            event_timer: EventTimer::new(),
+            event_timer: EventTimer::new(core),
             states: Fns::INIT,
             fns: UnsafeCell::new(MaybeUninit::uninit()),
         }

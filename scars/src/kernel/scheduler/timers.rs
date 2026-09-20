@@ -9,10 +9,10 @@
 //!
 //! The module is layered:
 //!
-//! - [`RawTimer`] is the type-erased queue node: a preempt-lock-protected
-//!   deadline, an immutable expiration callback, and an
-//!   atomically-published receiver pointer. All scheduler-side handling
-//!   operates on `RawTimer`.
+//! - [`RawTimer`] is the type-erased queue node: a core, a
+//!   preempt-lock-protected deadline, an immutable expiration callback,
+//!   and an atomically-published receiver pointer. All scheduler-side
+//!   handling operates on `RawTimer`.
 //!
 //! - [`Timer<H>`] is a typed wrapper that binds the expiration callback
 //!   to a [`TimerHandler`] impl. Dispatch is monomorphized over `H`,
@@ -20,14 +20,19 @@
 //!
 //! - [`EventTimer`] is a concrete timer that sends a fixed [`Events`]
 //!   set to an [`EventSender`] when its deadline elapses. Its `arm` and
-//!   `cancel` methods are callable from any context, including
-//!   interrupts: updates are staged under the interrupt lock and
-//!   committed under the preempt lock, either inline or via the
+//!   `cancel` methods are callable from any context on its core,
+//!   including interrupts: updates are staged under the interrupt lock
+//!   and committed under the preempt lock, either inline or via the
 //!   deferred-work queue when the preempt lock is unavailable.
+//!
+//! Every queue is per-core: a timer is queued and dispatched by the
+//! scheduler of its core, and rejects a preempt-lock key of any other
+//! core with `WrongCore`.
 
 use crate::cell::LockedCell;
 use crate::events::{Events, sender::EventSender};
 use crate::kernel::atomic_queue::{AtomicNode, AtomicQueue};
+use crate::kernel::hal::{self, CoreId};
 use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, Node, impl_linked};
 use crate::kernel::scheduler::RawScheduler;
 use crate::kernel::scheduler::work_queue::{
@@ -57,13 +62,16 @@ pub type RawTimerExpireCallback = fn(*const (), Pin<&mut RawScheduler>, PreemptL
 
 /// Kernel-internal timer node.
 ///
-/// `on_expire` is fixed at construction. `deadline` is mutable under
-/// the preempt lock and holds the last value written: `set_deadline`
-/// queues the node for `Some` and removes it for `None`, and expiry
-/// removes it leaving the value in place, so queue membership alone
-/// says whether the node is armed. `receiver` is published lock-free
-/// via an atomic store.
+/// `core` and `on_expire` are fixed at construction. `deadline` is
+/// mutable under `core`'s preempt lock and holds the last value
+/// written: `set_deadline` queues the node for `Some` and removes it
+/// for `None`, and expiry removes it leaving the value in place, so
+/// queue membership alone says whether the node is armed. `receiver`
+/// is published lock-free via an atomic store.
 pub struct RawTimer {
+    /// Core whose scheduler queues the node. Every erased key the node
+    /// takes is checked against it.
+    core: CoreId,
     deadline: LockedCell<Option<Instant>, PreemptLock>,
     on_expire: RawTimerExpireCallback,
     receiver: AtomicPtr<()>,
@@ -71,15 +79,21 @@ pub struct RawTimer {
 }
 
 impl RawTimer {
-    /// Construct a disarmed timer that dispatches through `on_expire`.
-    /// `const` for placement in static storage.
-    pub const fn with_callback(on_expire: RawTimerExpireCallback) -> Self {
+    /// Construct a disarmed timer on `core` that dispatches through
+    /// `on_expire`. `const` for placement in static storage.
+    pub const fn with_callback(core: CoreId, on_expire: RawTimerExpireCallback) -> Self {
         Self {
+            core,
             deadline: LockedCell::new(None),
             on_expire,
             receiver: AtomicPtr::new(core::ptr::null_mut()),
             node: Node::new(),
         }
+    }
+
+    /// The core whose scheduler queues the node.
+    pub fn core(&self) -> CoreId {
+        self.core
     }
 
     pub fn get_deadline(&self, pkey: PreemptLockKey<'_>) -> Option<Instant> {
@@ -98,13 +112,15 @@ impl RawTimer {
 
     /// Write `deadline` under the preempt lock and reposition the node
     /// in [`TimerQueue`]. Reprograms the hardware alarm. `None` removes
-    /// the node from the queue.
+    /// the node from the queue. Raises `WrongCore` unless `pkey` is
+    /// `core`'s.
     pub fn set_deadline(
         self: Pin<&Self>,
         pkey: PreemptLockKey<'_>,
         mut scheduler: Pin<&mut RawScheduler>,
         deadline: Option<Instant>,
     ) {
+        pkey.check_core(self.core);
         self.deadline.set(pkey, deadline);
         scheduler.as_mut().timer_reconfigured(pkey, self);
     }
@@ -191,12 +207,17 @@ fn timer_trampoline<H: TimerHandler>(
 }
 
 impl<H: TimerHandler> Timer<H> {
-    /// Construct a disarmed `Timer<H>`.
-    pub const fn new() -> Self {
+    /// Construct a disarmed `Timer<H>` on `core`.
+    pub const fn new(core: CoreId) -> Self {
         Self {
-            raw: RawTimer::with_callback(timer_trampoline::<H>),
+            raw: RawTimer::with_callback(core, timer_trampoline::<H>),
             _phantom: PhantomData,
         }
+    }
+
+    /// The core whose scheduler queues the timer.
+    pub fn core(&self) -> CoreId {
+        self.raw.core()
     }
 
     #[allow(dead_code)]
@@ -241,11 +262,14 @@ struct EventTimerConfig {
 /// Timer that delivers a fixed set of [`Events`] to an [`EventSender`]
 /// when its deadline elapses.
 ///
-/// `arm` and `cancel` may be called from any context. Changes are
+/// `arm` and `cancel` may be called from any context on the timer's
+/// core; a call from another core raises `WrongCore`. Changes are
 /// staged in `pending` under the interrupt lock and applied to
 /// `current` and the kernel timer atomically under the preempt lock,
 /// either inline or via the deferred-work queue.
 pub struct EventTimer {
+    /// The kernel timer; its core is the one whose scheduler queues it
+    /// and drains the deferred work.
     timer: Timer<Self>,
     /// Live config read by [`TimerHandler::on_expire`]. Updated under
     /// the preempt lock in lockstep with the kernel timer's deadline.
@@ -263,9 +287,9 @@ impl EventTimer {
     /// alarm. Interpreted only by [`PendingWorkHandler for EventTimer`].
     pub(crate) const OP_RECONFIGURE: u32 = 1 << 0;
 
-    pub const fn new() -> Self {
+    pub const fn new(core: CoreId) -> Self {
         Self {
-            timer: Timer::new(),
+            timer: Timer::new(core),
             current: LockedCell::new(None),
             pending: LockedCell::new(None),
             pending_work: PendingWorkEntry::new(),
@@ -293,8 +317,10 @@ impl EventTimer {
 
     /// Schedule `events` to be sent to `sender` at `deadline`. Replaces
     /// any prior arming; one for the same `deadline` leaves the timer's
-    /// place in the kernel queue.
+    /// place in the kernel queue. Raises `WrongCore` from a core other
+    /// than the timer's.
     pub fn arm(self: Pin<&'static Self>, deadline: Instant, sender: EventSender, events: Events) {
+        hal::check_core(self.timer.core());
         self.set_pending(Some(EventTimerConfig {
             deadline,
             sender,
@@ -302,15 +328,18 @@ impl EventTimer {
         }));
     }
 
-    /// Disarm the timer.
+    /// Disarm the timer. Raises `WrongCore` from a core other than the
+    /// timer's.
     pub fn cancel(self: Pin<&'static Self>) {
+        hal::check_core(self.timer.core());
         self.set_pending(None);
     }
 
     /// Stage `config` in `pending` under the interrupt lock. If the
     /// preempt lock is acquirable, apply via [`reconfigure`]; otherwise
     /// queue [`pending_work`] for deferred application by the
-    /// scheduler.
+    /// scheduler. Runs on the timer's core, so the calling core's
+    /// scheduler is the timer's.
     fn set_pending(self: Pin<&'static Self>, config: Option<EventTimerConfig>) {
         InterruptLock::with(|ikey| self.pending.set(ikey, config));
         if Scheduler::pin_instance()

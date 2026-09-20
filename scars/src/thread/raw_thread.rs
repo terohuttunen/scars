@@ -274,7 +274,7 @@ impl RawThread {
             #[cfg(feature = "multithreading")]
             wait_entry: WaitQueueEntry::new(),
             #[cfg(feature = "multithreading")]
-            timer: Timer::new(),
+            timer: Timer::new(core),
             pending_work: PendingWorkEntry::new(),
             #[cfg(feature = "multithreading")]
             wait_queue: LockedCell::new(None),

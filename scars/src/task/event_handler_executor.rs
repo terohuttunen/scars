@@ -42,7 +42,7 @@ impl RawEventHandlerExecutor {
         Self {
             raw: RawExecutor::new(),
             event_handler: RawEventHandler::new(priority, core, Self::executor_poll_handler),
-            event_timer: EventTimer::new(),
+            event_timer: EventTimer::new(core),
             handle_cell: LocalCell::new(),
         }
     }
