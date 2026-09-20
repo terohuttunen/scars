@@ -9,14 +9,14 @@
 //!
 //! The module is layered:
 //!
-//! - [`RawTimer`] is the type-erased queue node: a core, a
+//! - [`RawKernelTimer`] is the type-erased queue node: a core, a
 //!   preempt-lock-protected deadline, an immutable expiration callback,
 //!   and an atomically-published receiver pointer. All scheduler-side
-//!   handling operates on `RawTimer`.
+//!   handling operates on `RawKernelTimer`.
 //!
-//! - [`Timer<H>`] is a typed wrapper that binds the expiration callback
-//!   to a [`TimerHandler`] impl. Dispatch is monomorphized over `H`,
-//!   calling `H::on_expire` directly with a `Pin<&H>` receiver.
+//! - [`KernelTimer<H>`] is a typed wrapper that binds the expiration
+//!   callback to a [`KernelTimerHandler`] impl. Dispatch is monomorphized
+//!   over `H`, calling `H::on_expire` directly with a `Pin<&H>` receiver.
 //!
 //! - [`EventTimer`] is a concrete timer that sends a fixed [`Events`]
 //!   set to an [`EventSender`] when its deadline elapses. Its `arm` and
@@ -47,18 +47,18 @@ use core::cell::Cell;
 use core::marker::PhantomData;
 use core::pin::Pin;
 
-/// Marker tag for the intrusive list of armed [`RawTimer`]s.
+/// Marker tag for the intrusive list of armed [`RawKernelTimer`]s.
 pub struct TimerQueueTag {}
 
 impl LinkedListTag for TimerQueueTag {}
 
 /// Deadline-ordered list of armed timers, owned by the scheduler.
-pub type TimerQueue = LinkedList<RawTimer, TimerQueueTag>;
+pub type TimerQueue = LinkedList<RawKernelTimer, TimerQueueTag>;
 
-/// Type-erased expiration callback signature stored in [`RawTimer`].
+/// Type-erased expiration callback signature stored in [`RawKernelTimer`].
 /// The first argument is the receiver pointer published via
-/// [`RawTimer::set_receiver`].
-pub type RawTimerExpireCallback = fn(*const (), Pin<&mut RawScheduler>, PreemptLockKey<'_>);
+/// [`RawKernelTimer::set_receiver`].
+pub type RawKernelTimerExpireCallback = fn(*const (), Pin<&mut RawScheduler>, PreemptLockKey<'_>);
 
 /// Kernel-internal timer node.
 ///
@@ -68,20 +68,20 @@ pub type RawTimerExpireCallback = fn(*const (), Pin<&mut RawScheduler>, PreemptL
 /// for `None`, and expiry removes it leaving the value in place, so
 /// queue membership alone says whether the node is armed. `receiver`
 /// is published lock-free via an atomic store.
-pub struct RawTimer {
+pub struct RawKernelTimer {
     /// Core whose scheduler queues the node. Every erased key the node
     /// takes is checked against it.
     core: CoreId,
     deadline: LockedCell<Option<Instant>, PreemptLock>,
-    on_expire: RawTimerExpireCallback,
+    on_expire: RawKernelTimerExpireCallback,
     receiver: AtomicPtr<()>,
     node: Node<Self, TimerQueueTag>,
 }
 
-impl RawTimer {
+impl RawKernelTimer {
     /// Construct a disarmed timer on `core` that dispatches through
     /// `on_expire`. `const` for placement in static storage.
-    pub const fn with_callback(core: CoreId, on_expire: RawTimerExpireCallback) -> Self {
+    pub const fn with_callback(core: CoreId, on_expire: RawKernelTimerExpireCallback) -> Self {
         Self {
             core,
             deadline: LockedCell::new(None),
@@ -141,20 +141,20 @@ impl RawTimer {
     }
 }
 
-impl_linked!(node, RawTimer, TimerQueueTag);
+impl_linked!(node, RawKernelTimer, TimerQueueTag);
 
-/// Compile-time binding of a receiver type `Self` to a [`Timer<Self>`]'s
-/// expiration callback.
+/// Compile-time binding of a receiver type `Self` to a
+/// [`KernelTimer<Self>`]'s expiration callback.
 ///
 /// `on_expire` receives `Pin<&'static Self>`: armed timers are queue
 /// nodes that the scheduler may dispatch arbitrarily later than `arm`
 /// returns, so the receiver must outlive any arm.
-pub trait TimerHandler: Sized + 'static {
+pub trait KernelTimerHandler: Sized + 'static {
     fn on_expire(this: Pin<&'static Self>, sched: Pin<&mut RawScheduler>, pkey: PreemptLockKey<'_>);
 }
 
-/// Typed wrapper over [`RawTimer`] parameterized by a [`TimerHandler`]
-/// impl.
+/// Typed wrapper over [`RawKernelTimer`] parameterized by a
+/// [`KernelTimerHandler`] impl.
 ///
 /// # Example
 ///
@@ -162,17 +162,17 @@ pub trait TimerHandler: Sized + 'static {
 ///
 /// ```ignore
 /// struct Blink {
-///     timer: Timer<Self>,
+///     timer: KernelTimer<Self>,
 ///     period: Duration,
 /// }
 ///
 /// impl Blink {
-///     fn timer_pin(self: Pin<&Self>) -> Pin<&Timer<Self>> {
+///     fn timer_pin(self: Pin<&Self>) -> Pin<&KernelTimer<Self>> {
 ///         unsafe { self.map_unchecked(|b| &b.timer) }
 ///     }
 /// }
 ///
-/// impl TimerHandler for Blink {
+/// impl KernelTimerHandler for Blink {
 ///     fn on_expire(
 ///         this: Pin<&'static Self>,
 ///         sched: Pin<&mut RawScheduler>,
@@ -188,29 +188,29 @@ pub trait TimerHandler: Sized + 'static {
 /// blink.timer_pin().arm(pkey, sched, blink, Some(first_deadline));
 /// ```
 #[repr(transparent)]
-pub struct Timer<H: TimerHandler> {
-    raw: RawTimer,
+pub struct KernelTimer<H: KernelTimerHandler> {
+    raw: RawKernelTimer,
     _phantom: PhantomData<fn() -> H>,
 }
 
-/// Monomorphized adapter from [`RawTimerExpireCallback`] to
-/// [`TimerHandler::on_expire`].
-fn timer_trampoline<H: TimerHandler>(
+/// Monomorphized adapter from [`RawKernelTimerExpireCallback`] to
+/// [`KernelTimerHandler::on_expire`].
+fn timer_trampoline<H: KernelTimerHandler>(
     receiver: *const (),
     sched: Pin<&mut RawScheduler>,
     pkey: PreemptLockKey<'_>,
 ) {
-    // SAFETY: `receiver` was published by `Timer::<H>::arm`, which only
-    // accepts `Pin<&'static H>`.
+    // SAFETY: `receiver` was published by `KernelTimer::<H>::arm`, which
+    // only accepts `Pin<&'static H>`.
     let this: Pin<&'static H> = unsafe { Pin::new_unchecked(&*(receiver as *const H)) };
     H::on_expire(this, sched, pkey);
 }
 
-impl<H: TimerHandler> Timer<H> {
-    /// Construct a disarmed `Timer<H>` on `core`.
+impl<H: KernelTimerHandler> KernelTimer<H> {
+    /// Construct a disarmed `KernelTimer<H>` on `core`.
     pub const fn new(core: CoreId) -> Self {
         Self {
-            raw: RawTimer::with_callback(core, timer_trampoline::<H>),
+            raw: RawKernelTimer::with_callback(core, timer_trampoline::<H>),
             _phantom: PhantomData,
         }
     }
@@ -243,8 +243,8 @@ impl<H: TimerHandler> Timer<H> {
         self.raw_pin().set_deadline(pkey, sched, deadline);
     }
 
-    /// Pin projection to the inner [`RawTimer`].
-    pub fn raw_pin(self: Pin<&Self>) -> Pin<&RawTimer> {
+    /// Pin projection to the inner [`RawKernelTimer`].
+    pub fn raw_pin(self: Pin<&Self>) -> Pin<&RawKernelTimer> {
         unsafe { self.map_unchecked(|t| &t.raw) }
     }
 }
@@ -270,9 +270,10 @@ struct EventTimerConfig {
 pub struct EventTimer {
     /// The kernel timer; its core is the one whose scheduler queues it
     /// and drains the deferred work.
-    timer: Timer<Self>,
-    /// Live config read by [`TimerHandler::on_expire`]. Updated under
-    /// the preempt lock in lockstep with the kernel timer's deadline.
+    timer: KernelTimer<Self>,
+    /// Live config read by [`KernelTimerHandler::on_expire`]. Updated
+    /// under the preempt lock in lockstep with the kernel timer's
+    /// deadline.
     current: LockedCell<Option<EventTimerConfig>, PreemptLock>,
     /// Staged config awaiting application under the preempt lock.
     pending: LockedCell<Option<EventTimerConfig>, InterruptLock>,
@@ -289,14 +290,14 @@ impl EventTimer {
 
     pub const fn new(core: CoreId) -> Self {
         Self {
-            timer: Timer::new(core),
+            timer: KernelTimer::new(core),
             current: LockedCell::new(None),
             pending: LockedCell::new(None),
             pending_work: PendingWorkEntry::new(),
         }
     }
 
-    fn get_timer(self: Pin<&Self>) -> Pin<&Timer<EventTimer>> {
+    fn get_timer(self: Pin<&Self>) -> Pin<&KernelTimer<EventTimer>> {
         unsafe { self.map_unchecked(|t| &t.timer) }
     }
 
@@ -395,7 +396,7 @@ impl PendingWorkHandler for EventTimer {
     }
 }
 
-impl TimerHandler for EventTimer {
+impl KernelTimerHandler for EventTimer {
     fn on_expire(
         this: Pin<&'static Self>,
         _sched: Pin<&mut RawScheduler>,
@@ -419,7 +420,7 @@ impl RawScheduler {
     pub(crate) fn timer_reconfigured(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
-        timer: Pin<&RawTimer>,
+        timer: Pin<&RawKernelTimer>,
     ) {
         let deadline = timer.get_deadline(pkey);
         if timer.is_armed() {
@@ -438,7 +439,7 @@ impl RawScheduler {
     pub(crate) fn wakeup_timer(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
-        timer: Pin<&RawTimer>,
+        timer: Pin<&RawKernelTimer>,
     ) {
         unsafe { timer.expire(self.as_mut(), pkey) };
         // Note: does not check for need to reschedule, as this is called from reschedule.

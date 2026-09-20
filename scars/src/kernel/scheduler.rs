@@ -36,8 +36,8 @@ use core::pin::Pin;
 use core::ptr::NonNull;
 use event_queue::PendingEventsQueue;
 use scars_khal::{ContextInfo, CoreController};
-pub(crate) use timers::RawTimer;
-pub use timers::{EventTimer, Timer, TimerHandler};
+pub(crate) use timers::RawKernelTimer;
+pub use timers::{EventTimer, KernelTimer, KernelTimerHandler};
 use timers::{TimerQueue, TimerQueueTag};
 use work_queue::WorkQueue;
 pub use work_queue::{PendingWorkEntry, PendingWorkHandler, RawPendingWorkEntry};
@@ -143,13 +143,13 @@ impl RawScheduler {
         self.idle_thread
     }
 
-    fn timer_queue(self: Pin<&Self>) -> Pin<&LinkedList<RawTimer, TimerQueueTag>> {
+    fn timer_queue(self: Pin<&Self>) -> Pin<&LinkedList<RawKernelTimer, TimerQueueTag>> {
         unsafe { self.map_unchecked(|s| &s.timer_queue) }
     }
 
     pub(crate) fn timer_queue_mut(
         self: Pin<&mut Self>,
-    ) -> Pin<&mut LinkedList<RawTimer, TimerQueueTag>> {
+    ) -> Pin<&mut LinkedList<RawKernelTimer, TimerQueueTag>> {
         unsafe { self.map_unchecked_mut(|s| &mut s.timer_queue) }
     }
 

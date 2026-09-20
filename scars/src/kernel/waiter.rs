@@ -75,7 +75,8 @@ impl_linked!(wait_queue_link, WaitQueueEntry, WaitQueueTag);
 
 /// Owner of a [`WaitQueueEntry`]. Implemented by types whose entries
 /// participate in a wait queue and need to be notified when removed
-/// (resumed). Mirrors [`TimerHandler`](crate::kernel::scheduler::TimerHandler)
+/// (resumed). Mirrors
+/// [`KernelTimerHandler`](crate::kernel::scheduler::KernelTimerHandler)
 /// and [`PendingWorkHandler`](crate::kernel::scheduler::PendingWorkHandler).
 pub trait WaitQueueEntryHandler: Sized + 'static {
     fn on_resume(this: &'static Self);

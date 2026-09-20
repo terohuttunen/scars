@@ -38,7 +38,9 @@ use {
     crate::kernel::{
         hal::CoreId,
         list::{Node, impl_linked},
-        scheduler::{ExecStateTag, RawPendingWorkEntry, Scheduler, Timer, TimerHandler},
+        scheduler::{
+            ExecStateTag, KernelTimer, KernelTimerHandler, RawPendingWorkEntry, Scheduler,
+        },
     },
     crate::sync::atomic::AtomicPtr,
     crate::time::Instant,
@@ -190,7 +192,7 @@ pub(crate) struct RawThread {
     #[cfg(feature = "multithreading")]
     pub wait_entry: WaitQueueEntry,
     #[cfg(feature = "multithreading")]
-    pub timer: Timer<Self>,
+    pub timer: KernelTimer<Self>,
 
     pub pending_work: PendingWorkEntry<Self>,
 
@@ -274,7 +276,7 @@ impl RawThread {
             #[cfg(feature = "multithreading")]
             wait_entry: WaitQueueEntry::new(),
             #[cfg(feature = "multithreading")]
-            timer: Timer::new(core),
+            timer: KernelTimer::new(core),
             pending_work: PendingWorkEntry::new(),
             #[cfg(feature = "multithreading")]
             wait_queue: LockedCell::new(None),
@@ -402,7 +404,8 @@ impl RawThread {
 #[cfg(feature = "multithreading")]
 impl RawThread {
     /// Set the wakeup deadline for this thread's timer. Pass `None` to
-    /// disable. The expiration handler is the [`TimerHandler`] impl below.
+    /// disable. The expiration handler is the thread's
+    /// [`KernelTimerHandler`] impl.
     pub(crate) fn set_wakeup_deadline(
         self: Pin<&'static Self>,
         pkey: PreemptLockKey<'_>,
@@ -412,7 +415,7 @@ impl RawThread {
         self.get_timer().arm(pkey, scheduler, self, deadline);
     }
 
-    pub(crate) fn get_timer(self: Pin<&Self>) -> Pin<&Timer<Self>> {
+    pub(crate) fn get_timer(self: Pin<&Self>) -> Pin<&KernelTimer<Self>> {
         unsafe { self.map_unchecked(|t| &t.timer) }
     }
 
@@ -834,7 +837,7 @@ impl WaitQueueEntryHandler for RawThread {
 }
 
 #[cfg(feature = "multithreading")]
-impl TimerHandler for RawThread {
+impl KernelTimerHandler for RawThread {
     fn on_expire(
         this: Pin<&'static Self>,
         mut sched: Pin<&mut RawScheduler>,
