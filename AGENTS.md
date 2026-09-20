@@ -148,7 +148,7 @@ family directory.
 **Timers (`scars/src/timer.rs`)**
 - `TimerSet<PRIO, (f0, …)>`: One timer per closure, multiplexed onto one `EventTimer`
   and one event handler; a closure returns its next deadline. `init()` returns a
-  builder like the handlers'; `attach(fns)` returns the `Timer` handles
+  builder like the handlers'; `attach(fns)` returns the `TimerHandle`s
 
 **Tuple impls (`scars/src/tuple.rs`)**
 - `for_each_arity!`: Drives a trait's impls for every tuple arity from one impl macro

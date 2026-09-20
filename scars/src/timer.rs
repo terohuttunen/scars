@@ -16,7 +16,7 @@
 //! slips, `None` stops. A returned deadline already passed expires on
 //! the handler's next pass.
 //!
-//! A timer is armed and cancelled through its [`Timer`] handle, from any
+//! A timer is armed and cancelled through its [`TimerHandle`] handle, from any
 //! context on `CORE`. The handle writes the timer's slot under the
 //! interrupt lock and raises the handler, which applies it on its next
 //! pass: a deadline already passed runs the closure on that pass. A
@@ -63,7 +63,7 @@ use static_cell::ConstStaticCell;
 /// deadline elapses.
 const EXPIRED: Events = 1 << 0;
 
-/// Event a [`Timer`] sends to the set's handler after writing its slot.
+/// Event a [`TimerHandle`] sends to the set's handler after writing its slot.
 const RECONFIGURED: Events = 1 << 1;
 
 /// A closure run by the set's handler when its timer expires, with the
@@ -81,11 +81,11 @@ pub trait TimerTuple: Send + 'static {
     /// The states with every timer disarmed.
     const INIT: Self::States;
 
-    /// One [`Timer`] per element, in tuple order.
+    /// One [`TimerHandle`] per element, in tuple order.
     type Timers;
 
     /// The handles, with `timer(index)` producing element `index`'s.
-    fn timers(timer: &dyn Fn(usize) -> Timer) -> Self::Timers;
+    fn timers(timer: &dyn Fn(usize) -> TimerHandle) -> Self::Timers;
 
     /// Run the closure of element `index`, which is below the arity,
     /// with the deadline that expired.
@@ -94,8 +94,8 @@ pub trait TimerTuple: Send + 'static {
 
 /// The state of one timer.
 ///
-/// `Idle` to `Armed` by [`Timer::arm`]; `Armed` or `Running` to `Idle`
-/// by [`Timer::cancel`]; `Armed` to `Running` by the handler's pass at
+/// `Idle` to `Armed` by [`TimerHandle::arm`]; `Armed` or `Running` to `Idle`
+/// by [`TimerHandle::cancel`]; `Armed` to `Running` by the handler's pass at
 /// expiry; `Running` to the closure's result by the same pass, unless
 /// `arm` or `cancel` moved it while the closure ran.
 #[derive(Copy, Clone)]
@@ -107,7 +107,7 @@ enum Slot {
 
 /// The slot of one timer in a [`TimerSet`].
 pub struct TimerState {
-    /// Written by the [`Timer`] handle from any context on the set's
+    /// Written by the [`TimerHandle`] handle from any context on the set's
     /// core, and by the set's handler at expiry and after the closure;
     /// all under the interrupt lock.
     slot: LockedCell<Slot, InterruptLock>,
@@ -170,7 +170,7 @@ impl<Fns: TimerTuple> RawTimerSet<Fns> {
 /// constant-time step; the closures, the clock read and the kernel
 /// re-arm run with interrupts enabled.
 ///
-/// A slot written by a [`Timer`] while this pass runs, by an interrupt
+/// A slot written by a [`TimerHandle`] while this pass runs, by an interrupt
 /// above the handler's priority, raised the handler again, so the next
 /// pass reads it.
 fn dispatch_pass(
@@ -299,7 +299,7 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<
     pub fn attach(self, fns: Fns) -> Fns::Timers {
         self.raw.fns.get_mut().write(fns);
         let raw: &'static RawTimerSet<Fns> = self.raw;
-        Fns::timers(&|index| Timer {
+        Fns::timers(&|index| TimerHandle {
             handler: &raw.handler,
             state: &raw.states.as_ref()[index],
         })
@@ -333,14 +333,14 @@ fn dispatch<Fns: TimerTuple>(raw_ptr: *mut ()) {
 /// [`RuntimeError::WrongCore`](crate::kernel::RuntimeError::WrongCore) on
 /// another core.
 #[derive(Copy, Clone)]
-pub struct Timer {
+pub struct TimerHandle {
     /// The set's handler, raised by every write; its `core` is the
     /// timer's.
     handler: &'static RawEventHandler,
     state: &'static TimerState,
 }
 
-impl Timer {
+impl TimerHandle {
     /// Arm to run at `deadline`. Replaces the previous arming, and the
     /// deadline the closure returns when it is running. A `deadline`
     /// already passed runs the closure on the handler's next pass.
@@ -382,7 +382,7 @@ impl Timer {
 /// The type of one handle, for the `Timers` tuple.
 macro_rules! timer_ty {
     ($F:ident) => {
-        Timer
+        TimerHandle
     };
 }
 
@@ -398,7 +398,7 @@ macro_rules! impl_timer_tuple {
 
             type Timers = ($(timer_ty!($F),)+);
 
-            fn timers(timer: &dyn Fn(usize) -> Timer) -> Self::Timers {
+            fn timers(timer: &dyn Fn(usize) -> TimerHandle) -> Self::Timers {
                 ($(timer($idx),)+)
             }
 
@@ -550,7 +550,7 @@ mod tests {
     #[test_case]
     #[define_opaque(RacedF)]
     fn an_arm_during_the_closure_stands_over_the_returned_deadline() {
-        static TIMER: OnceLock<Timer, InterruptLock> = OnceLock::new();
+        static TIMER: OnceLock<TimerHandle, InterruptLock> = OnceLock::new();
         static SET: TimerSet<PRIO, RacedF> = TimerSet::new();
 
         let (timer,) = SET.init().attach((|deadline| {
