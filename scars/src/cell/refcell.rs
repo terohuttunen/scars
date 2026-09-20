@@ -101,7 +101,7 @@ impl<T: ?Sized> RefCell<T> {
 
     #[inline]
     pub fn try_borrow(&self) -> Result<Ref<'_, T>, BorrowError> {
-        if self.is_immutably_borrowed() {
+        if self.is_mutably_borrowed() {
             return Err(BorrowError);
         }
 
@@ -221,5 +221,30 @@ impl<'a, T: ?Sized> Deref for RefMut<'a, T> {
 impl<'a, T: ?Sized> DerefMut for RefMut<'a, T> {
     fn deref_mut(&mut self) -> &mut T {
         self.reference
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test_case]
+    fn try_borrow_admits_a_second_shared_borrow() {
+        let cell = RefCell::new(1u32);
+        let first = cell.borrow();
+        let second = cell.try_borrow().ok().expect("shared borrows coexist");
+        assert_eq!(*first + *second, 2);
+        assert!(cell.is_immutably_borrowed());
+    }
+
+    #[test_case]
+    fn try_borrow_after_a_mutable_borrow_ends() {
+        let mut cell = RefCell::new(1u32);
+        {
+            let mut value = cell.borrow_mut();
+            *value = 2;
+        }
+        assert!(!cell.is_borrowed());
+        assert_eq!(*cell.try_borrow().ok().expect("free after release"), 2);
     }
 }
