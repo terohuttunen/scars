@@ -21,7 +21,15 @@ where
 {
 }
 
-unsafe impl<T: ?Sized, L: NestingLock> Sync for LockedCell<T, L> where L: Sync {}
+// SAFETY: a key of `L` witnesses that `L` is held on the calling core, so
+// one context at a time reaches the value on that core. `replace` moves
+// the value out to the calling context, hence `T: Send`.
+unsafe impl<T: ?Sized, L: NestingLock> Sync for LockedCell<T, L>
+where
+    T: Send,
+    L: Sync,
+{
+}
 
 impl<T, L: NestingLock> LockedCell<T, L> {
     #[inline]
@@ -233,7 +241,15 @@ where
 {
 }
 
-unsafe impl<T: ?Sized, L: NestingLock> Sync for LockedRefCell<T, L> where L: Sync {}
+// SAFETY: a key of `L` witnesses that `L` is held on the calling core, so
+// one context at a time reaches the value on that core. `replace` moves
+// the value out to the calling context, hence `T: Send`.
+unsafe impl<T: ?Sized, L: NestingLock> Sync for LockedRefCell<T, L>
+where
+    T: Send,
+    L: Sync,
+{
+}
 
 impl<T: Default, L: NestingLock> Default for LockedRefCell<T, L> {
     #[inline]
@@ -461,7 +477,15 @@ where
 {
 }
 
-unsafe impl<T: ?Sized, L: NestingLock> Sync for LockedPinRefCell<T, L> where L: Sync {}
+// SAFETY: a key of `L` witnesses that `L` is held on the calling core, so
+// one context at a time reaches the value on that core. `borrow_mut` vends
+// `&mut T` to the calling context, hence `T: Send`.
+unsafe impl<T: ?Sized, L: NestingLock> Sync for LockedPinRefCell<T, L>
+where
+    T: Send,
+    L: Sync,
+{
+}
 
 impl<T: Default, L: NestingLock> Default for LockedPinRefCell<T, L> {
     #[inline]

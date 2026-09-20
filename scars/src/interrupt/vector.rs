@@ -39,6 +39,11 @@ pub struct InterruptVector {
     pub(crate) context_ptr: *const RawInterruptHandler,
 }
 
+// SAFETY: `handler_ptr` is a wrapper function or null and `context_ptr`
+// a `'static` handler or null, per `RawInterruptHandler::attach`; both
+// are valid from any context.
+unsafe impl Send for InterruptVector {}
+
 impl InterruptVector {
     /// Create a new interrupt vector entry
     pub(crate) const fn new(
