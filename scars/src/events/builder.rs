@@ -300,6 +300,7 @@ mod send_tests {
     use super::*;
     use crate::interrupt::InterruptHandlerHandle;
     use crate::task::EventHandlerExecutorHandle;
+    use crate::thread::ThreadHandle;
 
     const PRIO: Priority = Priority::interrupt(1);
 
@@ -311,5 +312,6 @@ mod send_tests {
         assert_send_sync::<EventHandlerHandle<PRIO>>();
         assert_send_sync::<InterruptHandlerHandle<PRIO>>();
         assert_send_sync::<EventHandlerExecutorHandle<PRIO>>();
+        assert_send_sync::<ThreadHandle>();
     }
 }

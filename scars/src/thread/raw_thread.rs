@@ -433,29 +433,48 @@ impl RawThread {
         Scheduler::schedule_deferred_operation_on(self.core, self.get_pending_work(), op);
     }
 
-    pub unsafe fn start(&'static mut self) {
-        if *self.state.get_mut() != ThreadExecutionState::Created {
-            panic!("Cannot start thread twice");
-        }
-
-        *self.state.get_mut() = ThreadExecutionState::Started;
-
+    /// Move the thread from `Created` to `Started` and make it runnable
+    /// on its core. Panics on a second call from the thread's core.
+    ///
+    /// # Safety
+    /// The thread must be attached: its context and stack initialized.
+    pub unsafe fn start(&'static self) {
+        let thread = Pin::static_ref(self);
         if self.core == CoreId::current() {
-            // Same-core path: announce the thread and make it runnable
-            // through this core's scheduler.
-            let thread = Pin::static_ref(&*self);
+            // Same-core path: the transition under the owning core's
+            // preempt lock, as every later one; then make the thread
+            // runnable through this core's scheduler.
+            PreemptLock::with(|pkey| thread.mark_started(pkey));
             crate::printkln!("Starting thread {}", thread.name);
             crate::kernel::tracing::thread_new(thread.as_thread_ref());
             Scheduler::resume_thread(thread);
         } else {
             // Cross-core path: post a START op onto the target core's
             // deferred-work queue and ping its service call. The
-            // target's `_kernel_service_call_handler` will drain the
-            // queue and run `Scheduler::resume_thread(self)`.
-            Pin::static_ref(&*self).schedule_deferred_op(Self::OP_START);
+            // target's drain makes the transition under its own lock
+            // and runs `Scheduler::resume_thread(self)`.
+            thread.schedule_deferred_op(Self::OP_START);
         }
     }
+
+    /// `Created` to `Started`; panics on any other state. `pkey` is the
+    /// owning core's, which orders the write against a resume through a
+    /// [`ThreadRef`] taken before the start.
+    fn mark_started(self: Pin<&Self>, pkey: PreemptLockKey<'_>) {
+        debug_assert_eq!(pkey.core, self.core);
+        if self.state.get(pkey) != ThreadExecutionState::Created {
+            panic!("Cannot start thread twice");
+        }
+        self.state.set(pkey, ThreadExecutionState::Started);
+    }
 }
+
+// SAFETY: the fields written after `init` are locked cells keyed by the
+// owning core's preempt lock, atomics and protected lists; the rest are
+// written through the builder's claim before any reference exists, and
+// read afterwards.
+unsafe impl Send for RawThread {}
+unsafe impl Sync for RawThread {}
 
 impl RawThread {
     #[allow(dead_code)]
@@ -895,7 +914,11 @@ impl PendingWorkHandler for RawThread {
             let mut retry: u32 = 0;
 
             if ops & Self::OP_START != 0 {
-                crate::kernel::tracing::thread_new(this.as_thread_ref());
+                // A retried op finds the thread `Started` already.
+                if this.state.get(pkey) == ThreadExecutionState::Created {
+                    this.mark_started(pkey);
+                    crate::kernel::tracing::thread_new(this.as_thread_ref());
+                }
                 if sched.as_mut().try_resume_thread(pkey, this).is_err() {
                     retry |= Self::OP_START;
                 }

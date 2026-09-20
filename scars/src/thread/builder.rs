@@ -6,7 +6,6 @@ use crate::local::{ConstLocalCell, LocalCell};
 use crate::priority::Priority;
 use crate::sync::atomic::{AtomicU32, Ordering};
 use core::mem::MaybeUninit;
-use core::ptr::NonNull;
 use scars_khal::ContextInfo;
 
 static NEXT_FREE_THREAD_ID: AtomicU32 = AtomicU32::new(IDLE_THREAD_ID);
@@ -74,9 +73,8 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
             );
         }
 
-        // SAFETY: self.thread is a valid &'static mut from StaticCell
         ThreadHandle {
-            thread: NonNull::from(self.thread),
+            thread: self.thread,
         }
     }
 
@@ -85,12 +83,11 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
     /// initial execution context, set up before the scheduler exists,
     /// so it bypasses the scheduler start/resume path. The preempt lock
     /// (whose acquire reads the not-yet-installed scheduler) cannot be
-    /// taken; the `&'static mut` provides the exclusion for the state
-    /// write.
+    /// taken; the builder's `&'static mut` provides the exclusion for
+    /// the state write.
     pub(crate) fn attach_running(self, closure: F) -> &'static RawThread {
-        let mut handle = self.attach(closure);
-        *handle.raw_mut().state.get_mut() = ThreadExecutionState::Running;
-        handle.raw()
+        *self.thread.state.get_mut() = ThreadExecutionState::Running;
+        self.attach(closure).raw()
     }
 
     /// Monitor the thread's CPU time per window against `budget`: `events`
@@ -124,39 +121,22 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
     }
 }
 
+/// Owner of an attached [`Thread`](super::Thread).
 pub struct ThreadHandle {
-    thread: NonNull<RawThread>,
+    thread: &'static RawThread,
 }
 
 impl ThreadHandle {
-    /// Get a static reference to the raw thread
-    ///
-    /// # Safety
-    /// The NonNull pointer is guaranteed to be valid for 'static lifetime
-    /// as it was created from a StaticCell.
     fn raw(&self) -> &'static RawThread {
-        // SAFETY: self.thread points to data in a StaticCell with 'static lifetime
-        unsafe { self.thread.as_ref() }
+        self.thread
     }
 
-    /// Get a mutable reference to the raw thread
-    ///
-    /// # Safety
-    /// The NonNull pointer is guaranteed to be valid for 'static lifetime
-    /// as it was created from a StaticCell.
-    fn raw_mut(&mut self) -> &'static mut RawThread {
-        // SAFETY: self.thread points to data in a StaticCell with 'static lifetime
-        // and we have &mut self ensuring exclusive access
-        unsafe { self.thread.as_mut() }
-    }
-
+    /// Start the thread and return its reference.
     #[cfg(feature = "multithreading")]
-    pub fn start(mut self) -> ThreadRef {
-        let thread = self.raw_mut();
-        let thread_ref = unsafe { ThreadRef::from_ptr(thread as *const _) };
-        unsafe { thread.start() };
-
-        thread_ref
+    pub fn start(self) -> ThreadRef {
+        // SAFETY: `attach` initialized the context and stack.
+        unsafe { self.thread.start() };
+        ThreadRef::new(self.thread)
     }
 
     pub fn name(&self) -> &'static str {

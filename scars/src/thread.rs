@@ -81,4 +81,6 @@ impl<const PRIO: Priority, F: ThreadFn, const CORE: CoreId> Thread<PRIO, F, CORE
     }
 }
 
+// SAFETY: `closure` is written by the builder's `attach` before the
+// thread runs and read by the thread alone after.
 unsafe impl<const PRIO: Priority, F: ThreadFn, const CORE: CoreId> Sync for Thread<PRIO, F, CORE> {}
