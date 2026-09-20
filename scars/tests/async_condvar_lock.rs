@@ -13,7 +13,6 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::static_cell::StaticCell;
 use scars::sync::{CeilingCondvar, CeilingMutex};
 use scars::task::{ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn, ThreadRef};
@@ -42,7 +41,7 @@ static CVAR: CeilingCondvar<CEILING> = CeilingCondvar::new();
 
 type WaiterF = impl core::future::Future<Output = ()>;
 static WAITER_POOL: TaskPool<WaiterF, 1> = TaskPool::new();
-static EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type NotifierF = impl ThreadFn;
 static NOTIFIER_STACK: Stack<STACK_SIZE> = Stack::new();
@@ -93,7 +92,7 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(move || {
-            let executor = EXECUTOR.init_with(ThreadExecutor::new);
+            let executor = EXECUTOR.init().build();
             executor.block_on(
                 WAITER_POOL
                     .alloc()

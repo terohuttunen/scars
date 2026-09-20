@@ -16,7 +16,6 @@ use scars::prelude::*;
 use scars::task::{Sleep, ThreadExecutor, task_pool::TaskPool, yield_now};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use static_cell::StaticCell;
 
 #[cfg(not(feature = "khal-sim"))]
 const STACK_SIZE: usize = 1024;
@@ -30,7 +29,7 @@ static POLLED: AtomicU32 = AtomicU32::new(0);
 type TaskF = impl core::future::Future<Output = u32>;
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
 
-static EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type RunnerF = impl ThreadFn;
 static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
@@ -51,7 +50,7 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(|| {
-            let executor = EXECUTOR.init_with(ThreadExecutor::new);
+            let executor = EXECUTOR.init().build();
 
             // The sleep outlives the task, so the task is still sleep-queued
             // when the yield arm completes it.

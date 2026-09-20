@@ -142,7 +142,8 @@ family directory.
 - `task_pool.rs`: `TaskPool<F, N>`, static cells for `N` tasks of one future type
 - `task_set.rs`: `TaskSet<(F0, …)>`, one cell per element of a tuple of future types,
   claimed by type or by index
-- `executor.rs`, `thread_executor.rs`, `event_handler_executor.rs`: The executors
+- `executor.rs`, `thread_executor.rs`, `event_handler_executor.rs`: The executors;
+  `ThreadExecutor` is a static claimed by its polling thread (`init().publish().build()`)
 
 **Timers (`scars/src/timer.rs`)**
 - `TimerSet<PRIO, (f0, …)>`: One timer per closure, multiplexed onto one `EventTimer`

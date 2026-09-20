@@ -17,7 +17,6 @@ use scars::prelude::*;
 use scars::task::{Sleep, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use static_cell::StaticCell;
 
 #[cfg(not(feature = "khal-sim"))]
 const STACK_SIZE: usize = 1024;
@@ -46,7 +45,7 @@ impl Future for ReadyOnSecondPoll {
 type TaskF = impl Future<Output = u32>;
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
 
-static EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type RunnerF = impl ThreadFn;
 static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
@@ -70,7 +69,7 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(|| {
-            let executor = EXECUTOR.init_with(ThreadExecutor::new);
+            let executor = EXECUTOR.init().build();
             assert_eq!(
                 executor.block_on(POOL.alloc().unwrap().attach(|| task(1))),
                 1

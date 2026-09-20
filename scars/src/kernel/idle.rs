@@ -7,7 +7,6 @@ use crate::sync::PreemptLock;
 use crate::task::ThreadExecutor;
 use crate::thread;
 use crate::thread::{RawThread, Thread, ThreadFn};
-use static_cell::StaticCell;
 
 const IDLE_THREAD_NAME: &'static str = "[idle]";
 const IDLE_THREAD_PRIO: Priority = Priority::Thread(0);
@@ -79,17 +78,10 @@ fn idle() -> ! {
         // and drives the kernel through its entry points instead.
         #[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
         {
-            static THREAD_EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
             static THREAD_STACK: crate::Stack<IDLE_THREAD_STACK_SIZE> = Stack::new();
             static TEST_THREAD: crate::Thread<TEST_THREAD_PRIO, fn() -> !> = Thread::new("test");
 
-            let executor = THREAD_EXECUTOR.init_with(|| ThreadExecutor::new());
-            let test_thread = TEST_THREAD.init(THREAD_STACK.init()).attach(test);
-            let test_thread_ref = test_thread.get_ref();
-            // SAFETY: test thread is 'static (created from a static cell).
-            let raw_thread: &'static crate::thread::RawThread = unsafe { test_thread_ref.as_ref() };
-            raw_thread.local_storage().head().publish(executor);
-            test_thread.start();
+            TEST_THREAD.init(THREAD_STACK.init()).attach(test).start();
         }
 
         #[cfg(all(test, any(not(feature = "multithreading"), feature = "khal-test")))]
@@ -104,8 +96,12 @@ fn idle() -> ! {
     }
 }
 
+/// The test thread's body: claims and publishes the thread executor,
+/// then runs the tests.
 #[cfg(all(test, feature = "multithreading"))]
 fn test() -> ! {
+    static THREAD_EXECUTOR: ThreadExecutor = ThreadExecutor::new();
+    let _ = THREAD_EXECUTOR.init().publish().build();
     crate::test_main();
     scars_test::test_succeed();
 }

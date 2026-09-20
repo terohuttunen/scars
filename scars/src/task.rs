@@ -64,7 +64,7 @@ pub use sleep::Sleep;
 pub use task_pool::{TaskBuilder, TaskPool};
 pub use task_set::{TaskAt, TaskOf, TaskSet, TaskSlot, TaskTuple};
 #[cfg(feature = "multithreading")]
-pub use thread_executor::ThreadExecutor;
+pub use thread_executor::{ThreadExecutor, ThreadExecutorBuilder, ThreadExecutorHandle};
 pub use wait_for_events::WaitForEvents;
 #[cfg(feature = "async")]
 pub use yield_now::{YieldNow, yield_now};

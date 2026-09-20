@@ -11,9 +11,8 @@ use core::future::Future;
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::task::{ThreadExecutor, task_pool::TaskPool};
+use scars::task::{LocalExecutor, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
-use static_cell::StaticCell;
 
 #[cfg(not(feature = "khal-sim"))]
 const STACK_SIZE: usize = 1024 * 2;
@@ -26,7 +25,7 @@ type RunnerF = impl ThreadFn;
 static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
 static RUNNER: Thread<RUNNER_PRIORITY, RunnerF> = Thread::new("runner");
 
-static EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type InnerF = impl Future<Output = u32>;
 static INNER_POOL: TaskPool<InnerF, 1> = TaskPool::new();
@@ -40,10 +39,10 @@ fn inner() -> InnerF {
 }
 
 #[define_opaque(OuterF)]
-fn outer(executor: &'static ThreadExecutor) -> OuterF {
+fn outer() -> OuterF {
     async move {
-        // Polled by `executor`: must raise ExecutorReentered.
-        let _ = executor.block_on(INNER_POOL.alloc().unwrap().attach(inner));
+        // Polled by the published executor: must raise ExecutorReentered.
+        let _ = LocalExecutor::block_on(INNER_POOL.alloc().unwrap().attach(inner));
         scars_test::test_fail()
     }
 }
@@ -56,8 +55,8 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(|| {
-            let executor: &'static ThreadExecutor = EXECUTOR.init_with(ThreadExecutor::new);
-            let _ = executor.block_on(OUTER_POOL.alloc().unwrap().attach(|| outer(executor)));
+            let executor = EXECUTOR.init().publish().build();
+            let _ = executor.block_on(OUTER_POOL.alloc().unwrap().attach(outer));
             scars_test::test_fail()
         })
         .start();

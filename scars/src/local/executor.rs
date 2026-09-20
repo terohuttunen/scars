@@ -38,7 +38,7 @@ impl LocalExecutor {
         // SAFETY: the handle in a context's storage is the executor that
         // runs in that context. `LocalStorage::head` is `pub(crate)`, so
         // user code publishes only into the current context; a
-        // `ThreadExecutor` is `!Sync`, so only its own thread can publish
+        // `ThreadExecutorBuilder` is `!Send`, so only its thread publishes
         // it; an event-handler executor publishes into its own storage or
         // shares it through `SharedStorageProvider<PRIO, CORE>`, which
         // admits only handlers at its priority on its core, and those

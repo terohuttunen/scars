@@ -14,7 +14,6 @@ use scars::prelude::*;
 use scars::task::{Sleep, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use static_cell::StaticCell;
 
 #[cfg(not(feature = "khal-sim"))]
 const STACK_SIZE: usize = 1024 * 2;
@@ -27,7 +26,7 @@ type RunnerF = impl ThreadFn;
 static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
 static RUNNER: Thread<RUNNER_PRIORITY, RunnerF> = Thread::new("runner");
 
-static EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type TaskF = impl Future<Output = u32>;
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
@@ -48,7 +47,7 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(|| {
-            let executor = EXECUTOR.init_with(ThreadExecutor::new);
+            let executor = EXECUTOR.init().build();
             let join = executor.spawn(POOL.alloc().unwrap().attach(task));
             // Nothing but this thread's `block_on` polls the task: must
             // raise JoinOwnExecutor.

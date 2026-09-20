@@ -1,10 +1,19 @@
 //! Executor polled by a thread.
 //!
-//! A [`ThreadExecutor`] is created by the thread that polls it and is
-//! `!Send` and `!Sync`. The thread drives it through
-//! [`block_on`](ThreadExecutor::block_on), which runs poll cycles and waits
-//! for `EXECUTOR_WAKEUP_EVENT` between them. Wakes from other contexts
-//! reach the executor as that event.
+//! A [`ThreadExecutor`] is a static claimed by the thread that polls it:
+//! [`init`](ThreadExecutor::init) binds it to the calling thread, and the
+//! builder and handle it yields are `!Send`, so they stay there. The
+//! thread drives it through [`block_on`](ThreadExecutorHandle::block_on),
+//! which runs poll cycles and waits for `EXECUTOR_WAKEUP_EVENT` between
+//! them. Wakes from other contexts reach the executor as that event.
+//!
+//! ```rust,ignore
+//! static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
+//!
+//! // In the polling thread:
+//! let executor = EXECUTOR.init().publish().build();
+//! let output = executor.block_on(POOL.alloc().unwrap().attach(|| work()));
+//! ```
 
 use super::JoinHandle;
 use super::executor::{BlockOnError, Executor, ExecutorHandle, RawExecutor};
@@ -12,19 +21,21 @@ use super::raw_task::{RawTask, RawTaskHandle, TaskHandle};
 use crate::Priority;
 use crate::events::{EXECUTOR_WAKEUP_EVENT, EventOptions, WaitEvents};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
-use crate::local::{LocalCell, Publish, PublishCtx, PublishError};
+use crate::local::{LocalCell, LocalStorage, Publish, PublishCtx, PublishError};
 use crate::thread::ThreadRef;
 use crate::time::Instant;
 use core::future::Future;
 use core::marker::PhantomData;
 use core::pin::Pin;
 use core::task::Poll;
+use static_cell::ConstStaticCell;
 
 pub struct RawThreadExecutor {
     /// The queues. The ready, sleep and finished lists are `thread`'s
     /// alone.
     raw: RawExecutor,
-    /// The thread that polls the executor and receives its wakeups.
+    /// The thread that polls the executor and receives its wakeups; set
+    /// by `init`.
     thread: ThreadRef,
     /// Cell used by [`Publish`] to install this executor's handle into
     /// a thread's local-storage namespace.
@@ -33,12 +44,20 @@ pub struct RawThreadExecutor {
 
 #[allow(dead_code)]
 impl RawThreadExecutor {
-    pub const fn new(thread: ThreadRef) -> Self {
+    pub const fn new() -> Self {
         Self {
             raw: RawExecutor::new(),
-            thread,
+            thread: ThreadRef::dangling(),
             handle_cell: LocalCell::new(),
         }
+    }
+
+    /// Bind the executor to `thread`.
+    ///
+    /// # Safety
+    /// `thread` must be the thread that polls the executor.
+    unsafe fn init(&mut self, thread: ThreadRef) {
+        self.thread = thread;
     }
 
     /// Install this executor on the task and queue it for the next poll
@@ -151,36 +170,86 @@ impl Executor for RawThreadExecutor {
     }
 }
 
-impl Publish for ThreadExecutor {
+// SAFETY: the executor lives in a static cell and is mutated by `init`
+// alone before a handle exists; after that only from its thread, apart
+// from the atomic pending-ready queue and the thread's event word.
+unsafe impl Send for RawThreadExecutor {}
+unsafe impl Sync for RawThreadExecutor {}
+
+impl Publish for RawThreadExecutor {
     fn try_publish_to(&'static self, ctx: &mut PublishCtx<'_>) -> Result<(), PublishError> {
-        ctx.put_init(&self.raw.handle_cell, |_| self.raw.handle())?;
+        ctx.put_init(&self.handle_cell, |_| self.handle())?;
         Ok(())
     }
 }
 
-/// Executor polled by the thread that created it.
+/// Executor polled by the thread that claims it.
 pub struct ThreadExecutor {
-    raw: RawThreadExecutor,
-    /// `!Send` and `!Sync`: the executor stays with its thread.
-    _phantom: PhantomData<*const ()>,
+    raw: ConstStaticCell<RawThreadExecutor>,
 }
 
-#[allow(dead_code)]
 impl ThreadExecutor {
-    /// Create an executor owned by the calling thread. Thread context only.
-    pub fn new() -> ThreadExecutor {
-        // SAFETY: `ThreadRef::current` states no contract. It panics
-        // outside a thread.
-        let thread = unsafe { ThreadRef::current() };
+    pub const fn new() -> ThreadExecutor {
         ThreadExecutor {
-            raw: RawThreadExecutor::new(thread),
-            _phantom: PhantomData,
+            raw: ConstStaticCell::new(RawThreadExecutor::new()),
         }
     }
 
+    /// Claim the executor for the calling thread, which is the thread
+    /// that polls it, and return its builder. Thread context only; panics
+    /// from an interrupt handler and on a second call.
+    pub fn init(&'static self) -> ThreadExecutorBuilder {
+        // SAFETY: `ThreadRef::current` states no contract. It panics
+        // outside a thread.
+        let thread = unsafe { ThreadRef::current() };
+        let raw = self.raw.take();
+        // SAFETY: the builder and the handle stay on `thread`, which
+        // polls the executor.
+        unsafe { raw.init(thread) };
+        ThreadExecutorBuilder {
+            raw,
+            _phantom: PhantomData,
+        }
+    }
+}
+
+/// Configures a [`ThreadExecutor`] between `init` and `build`. `!Send`:
+/// stays on the thread that claimed the executor.
+#[must_use = "a claimed executor is reached through the handle `build` returns"]
+pub struct ThreadExecutorBuilder {
+    raw: &'static RawThreadExecutor,
+    _phantom: PhantomData<*const ()>,
+}
+
+impl ThreadExecutorBuilder {
+    /// Publish the executor's handle into the owning thread's namespace,
+    /// where the thread finds it through
+    /// [`LocalExecutor`](crate::local::LocalExecutor).
+    pub fn publish(self) -> Self {
+        LocalStorage::publish(self.raw);
+        self
+    }
+
+    /// Return the executor's handle.
+    pub fn build(self) -> ThreadExecutorHandle {
+        ThreadExecutorHandle {
+            raw: self.raw,
+            _phantom: PhantomData,
+        }
+    }
+}
+
+/// Owner of a built [`ThreadExecutor`]. `!Send` and `!Sync`: stays on
+/// the thread that polls the executor.
+pub struct ThreadExecutorHandle {
+    raw: &'static RawThreadExecutor,
+    _phantom: PhantomData<*const ()>,
+}
+
+impl ThreadExecutorHandle {
     /// Spawn a task onto this executor. The caller is the owning thread, so
     /// the future stays in its context.
-    pub fn spawn<F: Future>(&'static self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
+    pub fn spawn<F: Future>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
         self.raw.spawn(task_handle.as_raw());
         JoinHandle::new(task_handle.into_raw())
     }
@@ -191,7 +260,7 @@ impl ThreadExecutor {
     /// from another thread and
     /// [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
     /// from an interrupt handler.
-    pub fn block_on<F: Future>(&'static self, task_handle: TaskHandle<F>) -> F::Output {
+    pub fn block_on<F: Future>(&self, task_handle: TaskHandle<F>) -> F::Output {
         let mut output = Poll::Pending;
         self.raw.block_on(task_handle.as_raw());
         task_handle.try_read_output(&mut output, core::task::Waker::noop());
@@ -206,28 +275,13 @@ impl ThreadExecutor {
         output
     }
 
-    fn priority(&self) -> Priority {
-        self.raw.thread.base_priority()
-    }
-
-    pub(crate) fn resume_task(&'static self, task: Pin<&RawTask>) {
-        self.raw.resume_task(task);
-    }
-
-    pub(crate) fn task_sleep_until(&'static self, task: Pin<&RawTask>, deadline: Instant) {
-        self.raw.task_sleep_until(task, deadline);
-    }
-
-    fn resume_pending_tasks(&'static self) {
-        self.raw.resume_pending_tasks(true)
-    }
-
-    #[allow(dead_code)]
-    fn as_raw(&'static self) -> &'static RawThreadExecutor {
-        &self.raw
-    }
-
-    pub fn handle(&'static self) -> ExecutorHandle {
+    /// Erased handle to the executor.
+    pub fn handle(&self) -> ExecutorHandle {
         self.raw.handle()
+    }
+
+    /// The owning thread's base priority.
+    pub fn priority(&self) -> Priority {
+        self.raw.priority()
     }
 }

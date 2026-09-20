@@ -21,6 +21,12 @@ impl ThreadRef {
         ThreadRef(NonNull::from(thread))
     }
 
+    /// A placeholder with no thread behind it, for a field written before
+    /// its first read.
+    pub(crate) const fn dangling() -> ThreadRef {
+        ThreadRef(NonNull::dangling())
+    }
+
     pub(crate) unsafe fn from_ptr(ptr: *const RawThread) -> ThreadRef {
         ThreadRef(unsafe { NonNull::new_unchecked(ptr as *mut RawThread) })
     }

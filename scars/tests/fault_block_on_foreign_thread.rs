@@ -3,19 +3,22 @@
 //! fault ends the test successfully, and returning from `block_on` fails it.
 //!
 //! OWNER runs first and parks, so its executor exists while FOREIGN runs.
+//! The handle is `!Send`; the test smuggles it through a static to show
+//! that the executor rejects the foreign thread at run time as well.
 #![no_std]
 #![no_main]
+#![feature(sync_unsafe_cell)]
 #![feature(type_alias_impl_trait)]
 
+use core::cell::SyncUnsafeCell;
 use core::future::Future;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::mem::MaybeUninit;
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::task::{ThreadExecutor, task_pool::TaskPool};
+use scars::task::{ThreadExecutor, ThreadExecutorHandle, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use static_cell::StaticCell;
 
 #[cfg(not(feature = "khal-sim"))]
 const STACK_SIZE: usize = 1024 * 2;
@@ -33,8 +36,13 @@ static OWNER: Thread<OWNER_PRIORITY, OwnerF> = Thread::new("owner");
 static FOREIGN_STACK: Stack<STACK_SIZE> = Stack::new();
 static FOREIGN: Thread<FOREIGN_PRIORITY, ForeignF> = Thread::new("foreign");
 
-static EXECUTOR: StaticCell<ThreadExecutor> = StaticCell::new();
-static EXECUTOR_PTR: AtomicPtr<ThreadExecutor> = AtomicPtr::new(core::ptr::null_mut());
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
+
+/// The smuggling route: a `!Sync` handle in a static.
+struct Smuggled(SyncUnsafeCell<MaybeUninit<ThreadExecutorHandle>>);
+// SAFETY: written by OWNER before FOREIGN runs, read by FOREIGN alone.
+unsafe impl Sync for Smuggled {}
+static HANDLE: Smuggled = Smuggled(SyncUnsafeCell::new(MaybeUninit::uninit()));
 
 type TaskF = impl Future<Output = u32>;
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
@@ -52,8 +60,8 @@ fn init() {
     OWNER
         .init(OWNER_STACK.init())
         .attach(|| {
-            let executor = EXECUTOR.init_with(ThreadExecutor::new);
-            EXECUTOR_PTR.store(executor, Ordering::Release);
+            // SAFETY: written before FOREIGN, at the lower priority, runs.
+            unsafe { (*HANDLE.0.get()).write(EXECUTOR.init().build()) };
             loop {
                 scars::delay(Duration::from_secs(60));
             }
@@ -63,11 +71,9 @@ fn init() {
     FOREIGN
         .init(FOREIGN_STACK.init())
         .attach(|| {
-            // SAFETY: OWNER wrote the pointer before parking, and the
-            // executor lives in a static. The reference crosses threads
-            // only to show that the executor rejects it.
-            let executor: &'static ThreadExecutor =
-                unsafe { &*EXECUTOR_PTR.load(Ordering::Acquire) };
+            // SAFETY: OWNER wrote the handle before parking. The handle
+            // crosses threads only to show that the executor rejects it.
+            let executor = unsafe { (*HANDLE.0.get()).assume_init_ref() };
             // Not the owner: must raise ExecutorOwnerViolation.
             let _ = executor.block_on(POOL.alloc().unwrap().attach(task));
             scars_test::test_fail()
