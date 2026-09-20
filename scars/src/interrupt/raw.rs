@@ -159,20 +159,18 @@ impl RawInterruptHandler {
     }
 
     /// Enable this interrupt at the hardware level. The lock key proves
-    /// the caller holds the interrupt lock; `debug_assert` checks that
-    /// it's the lock for this handler's core (NVIC writes are
-    /// local-core only).
+    /// the caller holds the interrupt lock; it must be this handler's
+    /// core's, since the controller's enable register is the local
+    /// core's. Raises `WrongCore` otherwise.
     pub fn enable_interrupt(&self, key: crate::sync::lock::interrupt_lock::InterruptLockKey<'_>) {
-        debug_assert_eq!(key.core, self.core);
-        let _ = key;
+        key.check_core(self.core);
         crate::kernel::hal::enable_interrupt(self.intnum);
     }
 
     /// Disable this interrupt at the hardware level. Same `key`-core
     /// constraint as [`enable_interrupt`].
     pub fn disable_interrupt(&self, key: crate::sync::lock::interrupt_lock::InterruptLockKey<'_>) {
-        debug_assert_eq!(key.core, self.core);
-        let _ = key;
+        key.check_core(self.core);
         crate::kernel::hal::disable_interrupt(self.intnum);
     }
 
@@ -275,7 +273,7 @@ impl RawInterruptHandler {
         &self,
         key: crate::sync::lock::interrupt_lock::InterruptLockKey<'_>,
     ) -> bool {
-        debug_assert_eq!(key.core, self.core);
+        key.check_core(self.core);
         !super::get_interrupt_vector(self.intnum, key)
             .handler_ptr
             .is_null()

@@ -3,9 +3,7 @@ use super::{LockOps, ScopedLock, TryLockResult, Unlock};
 use super::{NestingLock, PreemptLock, TryLockError};
 #[cfg(feature = "raii-locks")]
 use crate::interrupt::RawInterruptHandler;
-#[cfg(feature = "raii-locks")]
-use crate::kernel::hal;
-use crate::kernel::hal::{CoreId, CoreToken};
+use crate::kernel::hal::{self, CoreId, CoreToken};
 #[cfg(feature = "raii-locks")]
 use crate::kernel::list::{Node, impl_linked};
 use crate::kernel::{
@@ -490,7 +488,9 @@ pub struct CeilingLockRestoreState {
 ///
 /// - **Static**: [`CeilingLock::with`] / [`CeilingLock::try_with`]
 ///   take no instance; they raise the calling core's ceiling without
-///   instance state. The acquire-side check enforces the priority
+///   instance state, and exclude contexts on that core alone. The key
+///   carries the core, for a cell shared between cores to check
+///   against its own. The acquire-side check enforces the priority
 ///   ceiling protocol against the calling thread/interrupt priority.
 ///
 /// - **Instance**: [`CeilingLock::lock`] / [`CeilingLock::try_lock`]
@@ -540,10 +540,16 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
         }
     }
 
+    /// Run `f` with the calling core's ceiling raised to `CEILING`.
+    /// Raises `CeilingPriorityViolation` when the caller's active
+    /// priority is above `CEILING`, `IdleThreadCeilingLock` from the
+    /// idle thread, and `CeilingLockNotAllowed` from a thread holding an
+    /// inheritance lock.
     #[inline(always)]
     pub fn with<R>(f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R) -> R {
         let restore_state = unsafe { RawCeilingLock::acquire_nesting_lock(CEILING) };
-        let key = unsafe { CeilingLockKey::new() };
+        // SAFETY: the section is the calling core's.
+        let key = unsafe { CeilingLockKey::new(CoreId::current()) };
 
         let result = f(key);
 
@@ -551,16 +557,39 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
         result
     }
 
+    /// [`with`](Self::with), or `WouldBlock` on a ceiling violation.
     #[inline(always)]
     pub fn try_with<R>(
         f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R,
     ) -> Result<R, TryLockError> {
         let restore_state = unsafe { RawCeilingLock::try_acquire_nesting_lock(CEILING) }
             .map_err(|_| TryLockError::WouldBlock)?;
-        let key = unsafe { CeilingLockKey::new() };
+        // SAFETY: the section is the calling core's.
+        let key = unsafe { CeilingLockKey::new(CoreId::current()) };
         let result = f(key);
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
+    }
+
+    /// [`with`](Self::with) on `core`; raises
+    /// [`WrongCore`](crate::kernel::RuntimeError::WrongCore) if the calling
+    /// core is another. Runtime-`CoreId` analog of
+    /// [`CoreCeilingLock::<CEILING, CORE>::with_core`], which takes a
+    /// [`CoreToken<CORE>`] witness.
+    pub fn with_core<R>(core: CoreId, f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R) -> R {
+        hal::check_core(core);
+        Self::with(f)
+    }
+
+    /// [`try_with`](Self::try_with) on `core`; raises
+    /// [`WrongCore`](crate::kernel::RuntimeError::WrongCore) if the calling
+    /// core is another.
+    pub fn try_with_core<R>(
+        core: CoreId,
+        f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R,
+    ) -> Result<R, TryLockError> {
+        hal::check_core(core);
+        Self::try_with(f)
     }
 }
 
@@ -619,29 +648,59 @@ impl<const CEILING: Priority> NestingLock for CeilingLock<CEILING> {
     fn kernel_try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
         let restore_state = unsafe { RawCeilingLock::kernel_try_acquire_nesting_lock(CEILING) }
             .map_err(|_| TryLockError::WouldBlock)?;
-        let key = unsafe { CeilingLockKey::new() };
+        // SAFETY: the section is the calling core's.
+        let key = unsafe { CeilingLockKey::new(CoreId::current()) };
         let result = f(key);
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }
 
     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {
-        unsafe { CeilingLockKey::new() }
+        unsafe { CeilingLockKey::new(CoreId::current()) }
     }
 }
 
 unsafe impl<const CEILING: Priority> Send for CeilingLock<CEILING> {}
 unsafe impl<const CEILING: Priority> Sync for CeilingLock<CEILING> {}
 
+/// Proof of a ceiling section at `CEILING` on `core`. The section
+/// excludes contexts on that core alone; an object bound to a core
+/// checks `core` against its own with [`check_core`](Self::check_core).
 #[derive(Clone, Copy, Debug)]
 pub struct CeilingLockKey<'lock, const CEILING: Priority> {
-    _private: PhantomData<&'lock ()>,
+    pub core: CoreId,
+    /// `!Send` and `!Sync`: a key proves a fact about the calling
+    /// context alone.
+    _private: PhantomData<*const &'lock ()>,
 }
 
 impl<'key, const CEILING: Priority> CeilingLockKey<'key, CEILING> {
+    /// # Safety
+    /// The caller must be inside a ceiling section at `CEILING` on
+    /// `core`.
     #[inline(always)]
-    pub unsafe fn new() -> Self {
+    pub unsafe fn new(core: CoreId) -> Self {
         CeilingLockKey {
+            core,
+            _private: PhantomData,
+        }
+    }
+
+    /// Raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore) unless
+    /// the key's core is `owner`. An object bound to a core checks every
+    /// erased key it takes against its own core with this.
+    #[inline(always)]
+    pub fn check_core(&self, owner: CoreId) {
+        if self.core != owner {
+            runtime_error!(RuntimeError::WrongCore);
+        }
+    }
+
+    /// Re-type into a CORE-typed token; runtime check.
+    #[inline(always)]
+    pub fn lift<const CORE: CoreId>(self) -> CoreCeilingLockKey<'key, CEILING, CORE> {
+        self.check_core(CORE);
+        CoreCeilingLockKey {
             _private: PhantomData,
         }
     }
@@ -818,13 +877,25 @@ pub struct CoreCeilingLockKey<
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
 > {
-    _private: PhantomData<&'lock ()>,
+    /// `!Send` and `!Sync`: a key proves a fact about the calling
+    /// context alone.
+    _private: PhantomData<*const &'lock ()>,
 }
 
 impl<'key, const CEILING: Priority, const CORE: CoreId> CoreCeilingLockKey<'key, CEILING, CORE> {
     #[inline(always)]
     pub unsafe fn new() -> Self {
         CoreCeilingLockKey {
+            _private: PhantomData,
+        }
+    }
+
+    /// Type-erase the static `CORE` into a runtime field. The returned
+    /// [`CeilingLockKey`] carries `core = CORE`.
+    #[inline(always)]
+    pub fn erase(self) -> CeilingLockKey<'key, CEILING> {
+        CeilingLockKey {
+            core: CORE,
             _private: PhantomData,
         }
     }

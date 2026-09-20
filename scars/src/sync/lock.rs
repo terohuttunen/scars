@@ -20,6 +20,29 @@
 //! Each nesting lock has an associated key token, used to access locked data
 //! within the [`LockedCell`](crate::cell::LockedCell) and
 //! [`LockedRefCell`](crate::cell::LockedRefCell) types.
+//!
+//! # Cores
+//!
+//! Every per-core lock comes in two forms with one rule for the core:
+//!
+//! - The `Core`-typed form ([`CorePreemptLock<CORE>`],
+//!   [`CoreInterruptLock<CORE>`], [`CoreCeilingLock<CEILING, CORE>`])
+//!   checks the calling core once at entry, through a
+//!   [`CoreToken<CORE>`](crate::kernel::hal::CoreToken); its key carries
+//!   the core in its type, and a cell keyed by it needs no check of its
+//!   own.
+//! - The erased form ([`PreemptLock`], [`InterruptLock`],
+//!   [`CeilingLock<CEILING>`]) stores the core at runtime. An instance
+//!   (`lock`, `try_lock`) checks it against the calling core;
+//!   `with_core` / `try_with_core` do the same without an instance;
+//!   `with` runs on the calling core and excludes contexts on that core
+//!   alone.
+//!   Its key carries `core` as a field, and an object bound to a core
+//!   checks every erased key it takes with `key.check_core(self.core)`.
+//!   The typed key converts with `erase()`, the erased key with
+//!   `lift::<CORE>()`.
+//!
+//! Each check raises `RuntimeError::WrongCore`.
 
 pub mod ceiling_lock;
 #[cfg(feature = "priority-inheritance")]

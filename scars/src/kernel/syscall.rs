@@ -117,8 +117,8 @@ pub fn runtime_error(error: &dyn Fault) -> ! {
 /// so the `RawInterruptHandler`'s non-`Sync` interior cells
 /// (`owned_locks`, `current_event_handler`, `closure_ptr`) must not
 /// be shared between cores. One handler per core; each carries its
-/// own `core` field for the debug-asserts that compare key.core to
-/// handler.core.
+/// own `core` field, which every erased key it takes is checked
+/// against.
 static SYSCALL_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
     crate::kernel::hal::NUM_CORES] = {
     let arr = [const {

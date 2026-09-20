@@ -171,7 +171,9 @@ impl<'lock> Unlock for InterruptLockGuard<'lock> {
 #[derive(Clone, Copy, Debug)]
 pub struct InterruptLockKey<'lock> {
     pub core: CoreId,
-    _private: PhantomData<&'lock ()>,
+    /// `!Send` and `!Sync`: a key proves a fact about the calling
+    /// context alone.
+    _private: PhantomData<*const &'lock ()>,
 }
 
 impl<'lock> InterruptLockKey<'lock> {
@@ -184,12 +186,20 @@ impl<'lock> InterruptLockKey<'lock> {
         }
     }
 
+    /// Raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore) unless
+    /// the key's core is `owner`. An object bound to a core checks every
+    /// erased key it takes against its own core with this.
+    #[inline(always)]
+    pub fn check_core(&self, owner: CoreId) {
+        if self.core != owner {
+            crate::runtime_error!(RuntimeError::WrongCore);
+        }
+    }
+
     /// Re-type into a CORE-typed token; runtime check.
     #[inline(always)]
     pub fn lift<const CORE: CoreId>(self) -> CoreInterruptLockKey<'lock, CORE> {
-        if self.core != CORE {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        self.check_core(CORE);
         CoreInterruptLockKey {
             _private: PhantomData,
         }
@@ -363,7 +373,9 @@ impl<'lock, const CORE: CoreId> Unlock for CoreInterruptLockGuard<'lock, CORE> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct CoreInterruptLockKey<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
-    _private: PhantomData<&'lock ()>,
+    /// `!Send` and `!Sync`: a key proves a fact about the calling
+    /// context alone.
+    _private: PhantomData<*const &'lock ()>,
 }
 
 impl<'lock, const CORE: CoreId> CoreInterruptLockKey<'lock, CORE> {
@@ -382,9 +394,9 @@ impl<'lock, const CORE: CoreId> CoreInterruptLockKey<'lock, CORE> {
     }
 
     /// Type-erase the static `CORE` into a runtime field. The returned
-    /// [`InterruptLockKey`] honestly carries `core = CORE`.
+    /// [`InterruptLockKey`] carries `core = CORE`.
     #[inline(always)]
-    pub(crate) fn erase(self) -> InterruptLockKey<'lock> {
+    pub fn erase(self) -> InterruptLockKey<'lock> {
         InterruptLockKey {
             core: CORE,
             _private: PhantomData,

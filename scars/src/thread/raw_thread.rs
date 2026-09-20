@@ -461,7 +461,7 @@ impl RawThread {
     /// owning core's, which orders the write against a resume through a
     /// [`ThreadRef`] taken before the start.
     fn mark_started(self: Pin<&Self>, pkey: PreemptLockKey<'_>) {
-        debug_assert_eq!(pkey.core, self.core);
+        pkey.check_core(self.core);
         if self.state.get(pkey) != ThreadExecutionState::Created {
             panic!("Cannot start thread twice");
         }
@@ -479,9 +479,7 @@ unsafe impl Sync for RawThread {}
 impl RawThread {
     #[allow(dead_code)]
     pub fn get_info(&self, pkey: PreemptLockKey<'_>) -> ThreadInfo {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         let stack_addr = unsafe { self.stack.assume_init_ref() }.bottom_ptr() as *const ();
         let stack_size = unsafe { self.stack.assume_init_ref() }.alloc_size();
         ThreadInfo {
@@ -521,9 +519,7 @@ impl RawThread {
         pkey: PreemptLockKey<'key>,
         lock: Pin<&RawCeilingLock>,
     ) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         debug_assert_eq!(
             lock.core, self.core,
             "ceiling lock and thread on different cores"
@@ -543,9 +539,7 @@ impl RawThread {
         pkey: PreemptLockKey<'key>,
         lock: Pin<&RawCeilingLock>,
     ) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         debug_assert_eq!(
             lock.core, self.core,
             "ceiling lock and thread on different cores"
@@ -563,9 +557,7 @@ impl RawThread {
         pkey: PreemptLockKey<'key>,
         lock: Pin<&InheritanceLock>,
     ) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         if self.ceiling_lock_priority(pkey).is_some() {
             // Inheritance locks may not be acquired while holding any ceiling locks.
             crate::runtime_error!(RuntimeError::InheritanceLockNotAllowed);
@@ -582,9 +574,7 @@ impl RawThread {
         pkey: PreemptLockKey<'key>,
         lock: Pin<&InheritanceLock>,
     ) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         let became_empty = self.inheritance_locks().with_pin_key(pkey, |_, mut list| {
             list.as_mut().remove(lock);
             list.as_ref().is_empty()
@@ -608,9 +598,7 @@ impl RawThread {
         pkey: PreemptLockKey<'key>,
         priority: Priority,
     ) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         // Inherited priority can only be increased, until the thread releases
         // all inheritance locks.
         self.inherited_priority.set(
@@ -630,9 +618,7 @@ impl RawThread {
         self: Pin<&Self>,
         pkey: PreemptLockKey<'key>,
     ) -> PriorityOpt {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         let nesting_lock_priority = self.nesting_lock_priority.get(pkey);
 
         #[cfg(feature = "raii-locks")]
@@ -658,9 +644,7 @@ impl RawThread {
         self: Pin<&Self>,
         pkey: PreemptLockKey<'key>,
     ) -> bool {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.inheritance_locks()
             .with_pin_key(pkey, |_, list| list.as_ref().head().is_some())
     }
@@ -671,9 +655,7 @@ impl RawThread {
     /// owns any locks, the highest owned lock priority will be returned; otherwise,
     /// returns the thread base priority.
     pub(crate) fn priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> Priority {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.priority.get(pkey)
     }
 
@@ -685,9 +667,7 @@ impl RawThread {
     /// new waiter sort ahead of the already-blocked ones).
     #[cfg(feature = "multithreading")]
     pub(crate) fn waiting_priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> Priority {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         #[cfg(feature = "raii-locks")]
         let scoped =
             self.ceiling_locks()
@@ -704,9 +684,7 @@ impl RawThread {
     }
 
     fn update_priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> bool {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         let lock_priority = self.ceiling_lock_priority(pkey);
 
         let new_priority = self.base_priority.max_valid(lock_priority);
@@ -722,9 +700,7 @@ impl RawThread {
         new_priority: Priority,
     ) -> PriorityOpt {
         PreemptLock::with(|pkey| {
-            if self.core != pkey.core {
-                crate::runtime_error!(RuntimeError::WrongCore);
-            }
+            pkey.check_core(self.core);
             let old_priority = self.nesting_lock_priority.get(pkey);
 
             // Priorities can only be increased.
@@ -742,9 +718,7 @@ impl RawThread {
 
     pub(crate) fn set_nesting_lock_priority(self: Pin<&Self>, new_priority: PriorityOpt) {
         PreemptLock::with(|pkey| {
-            if self.core != pkey.core {
-                crate::runtime_error!(RuntimeError::WrongCore);
-            }
+            pkey.check_core(self.core);
             self.nesting_lock_priority.set(pkey, new_priority);
             self.update_priority(pkey);
         });
@@ -766,18 +740,14 @@ impl RawThread {
     /// the commit then fires via
     /// `Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT)`.
     pub(crate) fn arm_wait(&self, pkey: PreemptLockKey<'_>, handle: WaitQueueHandle) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.wait_queue.set(pkey, Some(handle));
     }
 
     /// Clear `wait_queue`. Used by the scheduler wake paths after a
     /// successful `try_remove` on the handle returned by `arm_wait`.
     pub(crate) fn disarm_wait(&self, pkey: PreemptLockKey<'_>) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.wait_queue.set(pkey, None);
     }
 
@@ -785,17 +755,13 @@ impl RawThread {
     /// timer-fire wake path and from `wait_current_thread_until` to
     /// reset before the suspend.
     pub(crate) fn set_wait_timed_out(&self, pkey: PreemptLockKey<'_>, value: bool) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.wait_timed_out.set(pkey, value);
     }
 
     /// Read and clear the per-thread "wait timed out" flag.
     pub(crate) fn take_wait_timed_out(&self, pkey: PreemptLockKey<'_>) -> bool {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.wait_timed_out.replace(pkey, false)
     }
 
@@ -806,9 +772,7 @@ impl RawThread {
         pkey: PreemptLockKey<'_>,
         deadline: Option<Instant>,
     ) {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.pending_block_deadline.set(pkey, deadline);
     }
 
@@ -816,9 +780,7 @@ impl RawThread {
     /// no-deadline path doesn't have to write the cell between
     /// commits.
     pub(crate) fn take_pending_block_deadline(&self, pkey: PreemptLockKey<'_>) -> Option<Instant> {
-        if self.core != pkey.core {
-            crate::runtime_error!(RuntimeError::WrongCore);
-        }
+        pkey.check_core(self.core);
         self.pending_block_deadline.replace(pkey, None)
     }
 }

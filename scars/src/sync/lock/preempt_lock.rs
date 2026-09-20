@@ -14,7 +14,9 @@ use core::marker::PhantomData;
 #[derive(Clone, Copy, Debug)]
 pub struct PreemptLockKey<'lock> {
     pub core: CoreId,
-    _private: PhantomData<&'lock ()>,
+    /// `!Send` and `!Sync`: a key proves a fact about the calling
+    /// context alone.
+    _private: PhantomData<*const &'lock ()>,
 }
 
 impl<'lock> PreemptLockKey<'lock> {
@@ -27,14 +29,23 @@ impl<'lock> PreemptLockKey<'lock> {
         }
     }
 
-    /// Re-type into a CORE-typed proof token, with a runtime check
-    /// that the runtime core matches the requested const `CORE`.
-    /// Raises [`RuntimeError::WrongCore`] on mismatch.
+    /// Raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore) unless
+    /// the key's core is `owner`. An object bound to a core checks every
+    /// erased key it takes against its own core with this.
     #[inline(always)]
-    pub fn lift<const CORE: CoreId>(self) -> CorePreemptLockKey<'lock, CORE> {
-        if self.core != CORE {
+    pub fn check_core(&self, owner: CoreId) {
+        if self.core != owner {
             crate::runtime_error!(RuntimeError::WrongCore);
         }
+    }
+
+    /// Re-type into a CORE-typed proof token, with a runtime check
+    /// that the runtime core matches the requested const `CORE`.
+    /// Raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore) on
+    /// mismatch.
+    #[inline(always)]
+    pub fn lift<const CORE: CoreId>(self) -> CorePreemptLockKey<'lock, CORE> {
+        self.check_core(CORE);
         CorePreemptLockKey {
             _private: PhantomData,
         }
@@ -120,6 +131,27 @@ impl PreemptLock {
         let result = f(key);
         unsafe { release_nesting_lock_inner(restore_state) };
         result
+    }
+
+    /// [`with`](Self::with) on `core`; raises
+    /// [`WrongCore`](crate::kernel::RuntimeError::WrongCore) if the calling
+    /// core is another. Runtime-`CoreId` analog of
+    /// [`CorePreemptLock::<CORE>::with_core`], which takes a
+    /// [`CoreToken<CORE>`] witness.
+    pub fn with_core<R>(core: CoreId, f: impl FnOnce(PreemptLockKey<'_>) -> R) -> R {
+        hal::check_core(core);
+        Self::with(f)
+    }
+
+    /// [`try_with`](Self::try_with) on `core`; raises
+    /// [`WrongCore`](crate::kernel::RuntimeError::WrongCore) if the calling
+    /// core is another.
+    pub fn try_with_core<R>(
+        core: CoreId,
+        f: impl FnOnce(PreemptLockKey<'_>) -> R,
+    ) -> Result<R, TryLockError> {
+        hal::check_core(core);
+        Self::try_with(f)
     }
 
     #[inline(always)]
@@ -224,7 +256,9 @@ pub fn is_preempt_allowed() -> bool {
 
 #[derive(Clone, Copy, Debug)]
 pub struct CorePreemptLockKey<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
-    _private: PhantomData<&'lock ()>,
+    /// `!Send` and `!Sync`: a key proves a fact about the calling
+    /// context alone.
+    _private: PhantomData<*const &'lock ()>,
 }
 
 impl<'lock, const CORE: CoreId> CorePreemptLockKey<'lock, CORE> {
@@ -245,6 +279,16 @@ impl<'lock, const CORE: CoreId> CorePreemptLockKey<'lock, CORE> {
         // (PhantomData<*const &'k ()>-style) and the same `'lock` / `CORE`
         // parameterisation.
         unsafe { &*(self as *const Self as *const CoreToken<'lock, CORE>) }
+    }
+
+    /// Type-erase the static `CORE` into a runtime field. The returned
+    /// [`PreemptLockKey`] carries `core = CORE`.
+    #[inline(always)]
+    pub fn erase(self) -> PreemptLockKey<'lock> {
+        PreemptLockKey {
+            core: CORE,
+            _private: PhantomData,
+        }
     }
 }
 
