@@ -443,6 +443,9 @@ impl WaitEvents {
     /// - The specified events are received (returns `Ok(Events)`)
     /// - The deadline is reached (returns `Err(WaitTimeoutError::Timeout(received))`)
     ///
+    /// Events that arrive after the deadline and before the call returns
+    /// complete the wait.
+    ///
     /// The wait behavior depends on EventOptions like `wait()`, and the returned/error
     /// events follow the same clearing rules as documented in the error types.
     ///
@@ -538,7 +541,7 @@ impl WaitEvents {
                 let (consumed, available) = self.finalize_wait(current_thread);
 
                 // Anything but completion means the wait was not satisfied
-                // before the deadline. Nothing was taken, so report what had
+                // when it returned. Nothing was taken, so report what had
                 // arrived: the caller sees the progress and the events stay
                 // pending for a later attempt.
                 if self.outcome() == WaitOutcome::Completed {
@@ -566,13 +569,17 @@ impl WaitEvents {
             .swap(core::ptr::null_mut(), Ordering::SeqCst)
             .is_null();
         if suspended {
-            // A suspended wait ends either satisfied or timed out. Only a
-            // satisfied one takes its events; a timeout leaves what it
-            // collected pending, so a later wait can complete on it. The
-            // non-suspending paths already follow the same rule.
+            // A suspended wait is satisfied when the events it waited for
+            // are pending at this point, whichever path woke it: an
+            // event that lands after the timer wake and before this read
+            // still completes the wait. A satisfied wait takes its
+            // events; an unsatisfied one leaves what it collected
+            // pending, so a later wait can complete on it. The
+            // non-suspending paths follow the same rule.
             let pending = thread.pending_events.load(Ordering::SeqCst);
             if self.should_resume(pending) {
                 self.consume_pending_events(thread);
+                self.set_outcome(WaitOutcome::Completed);
             }
         }
 

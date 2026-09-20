@@ -126,6 +126,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "events06"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "events04"
 harness = false
 required-features = ["multithreading"]
