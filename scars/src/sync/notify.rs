@@ -10,6 +10,25 @@
 //! [`Notify::wait_until`], and [`Notify::async_wait`] block directly
 //! on the notify.
 //!
+//! The wait list holds one entry per waiter. A thread's entry lives in
+//! its `RawThread`. A task's entry lives in the future that waits —
+//! [`Notify::async_wait`], or a [`Protected::async_with_barrier`]
+//! whose closure named the notify with [`Notify::async_arm`] — so a
+//! task waits on as many notifies as it has such futures live, and
+//! `select`/`join` over them need nothing further. The future links
+//! its entry from a poll, with the future pinned, under the same `L`
+//! as the check that found nothing to take; it unlinks the entry under
+//! `L` before the check runs again and when dropped, so the list never
+//! points into released storage. A wake pops the entry and resumes
+//! the task, whose next poll finds the entry off the list. A future
+//! dropped between the pop and that poll passes the wake on to the
+//! next queued waiter, so a `select` arm that loses after its wake
+//! consumes nothing; a waiter woken this way after a `notify_all` finds
+//! its condition unmet and re-arms. A task has no drain gate for a
+//! notify delivered before it is queued, so
+//! [`Notify::async_wait_with`] runs its `between` closure only after
+//! the entry is linked.
+//!
 //! ```ignore
 //! use scars::prelude::*;
 //! use scars::sync::{CoreCeilingLock, Notify, Protected, BarrierResult};
@@ -41,15 +60,17 @@ use crate::kernel::scheduler::{ExecutionContext, RESCHEDULE_KIND_BLOCK_CURRENT, 
 use crate::kernel::waiter::{WaitList, WaitQueueEntry, WaitQueueHandle, WaitQueueVTable};
 use crate::runtime_error;
 use crate::sync::lock::preempt_lock::PreemptLockKey;
-#[cfg(feature = "async")]
-use crate::sync::protected::AsyncWaitMarker;
 use crate::sync::protected::WaitMarker;
 use crate::sync::{NestingLock, PreemptLock, Protected, TimedOut};
+#[cfg(feature = "async")]
 use crate::task::raw_task::RawTask;
 use crate::time::Instant;
+#[cfg(feature = "async")]
 use core::future::poll_fn;
 use core::marker::PhantomPinned;
 use core::pin::Pin;
+#[cfg(feature = "async")]
+use core::pin::pin;
 use pin_project::{pin_project, pinned_drop};
 
 /// Wait queue with notify-one / notify-all wake semantics. See the
@@ -196,121 +217,6 @@ impl<L: NestingLock> Notify<L> {
         self.wait_until_with(deadline, || {})
     }
 
-    /// Task counterpart of [`arm`](Self::arm): queues the polling task
-    /// on this notify from inside a
-    /// [`Protected::async_with_barrier`] closure that shares the same
-    /// `L`, and returns the marker the closure bubbles out as
-    /// `BarrierResult::Wait`. A task already queued here from an
-    /// earlier poll stays where it is. Polled only by a SCARS executor:
-    /// the waker's data is the task. A task waits on one queue at a
-    /// time; its single wait entry is what gets queued.
-    #[cfg(feature = "async")]
-    pub fn async_arm(
-        &'static self,
-        key: L::Key<'_>,
-        cx: &core::task::Context<'_>,
-    ) -> AsyncWaitMarker {
-        // SAFETY: SCARS executors build wakers whose data pointer is
-        // the polled `RawTask`, statically allocated for the task's
-        // lifetime.
-        let task = unsafe { &*(cx.waker().data() as *const RawTask) };
-        // SAFETY: `task.waiter` is pinned in the task, which itself is
-        // pinned for its lifetime.
-        let entry = unsafe { Pin::new_unchecked(&task.waiter) };
-        Pin::static_ref(&self.wait_list).with_pin_key(key, |_, mut list: Pin<&mut WaitList>| {
-            if !entry.wait_queue_link.in_list() {
-                list.as_mut().push_priority(task.wait_priority(), entry);
-            }
-        });
-        // SAFETY: the entry was queued on `wait_list` under `L`; both
-        // are `'static`, and `dequeue_task` removes the entry under `L`
-        // only while it is linked.
-        unsafe {
-            AsyncWaitMarker::new(
-                Self::dequeue_task,
-                &self.wait_list as *const Protected<WaitList, L> as *const (),
-                &task.waiter,
-            )
-        }
-    }
-
-    /// Removes a task's entry from the wait list at `queue` when a
-    /// barrier future is dropped while queued.
-    ///
-    /// # Safety
-    /// `queue` is the `wait_list` of a live `Notify<L>` and `entry` a
-    /// task's wait entry that outlives the call.
-    #[cfg(feature = "async")]
-    unsafe fn dequeue_task(queue: *const (), entry: *const WaitQueueEntry) {
-        let entry = unsafe { Pin::new_unchecked(&*entry) };
-        // Fast path: a notifier already unlinked the entry.
-        if !entry.wait_queue_link.in_list() {
-            return;
-        }
-        // SAFETY: the caller's contract; the pin lift is sound because
-        // arming requires a pinned `Notify`.
-        let wait_list = unsafe { Pin::new_unchecked(&*(queue as *const Protected<WaitList, L>)) };
-        wait_list.with_pin(|_, mut list: Pin<&mut WaitList>| {
-            // Re-check under `L`: a notifier may have popped the entry
-            // since the fast-path read.
-            if entry.wait_queue_link.in_list() {
-                list.as_mut().remove(entry);
-            }
-        });
-    }
-
-    /// Park the current async task until
-    /// [`notify_one`](Self::notify_one) or
-    /// [`notify_all`](Self::notify_all) wakes it. The async
-    /// counterpart of [`wait`](Self::wait).
-    pub async fn async_wait(&'static self) {
-        self.async_wait_with(|| {}).await
-    }
-
-    /// Enqueue the current async task on this notify, run `between`,
-    /// then park until [`notify_one`](Self::notify_one) /
-    /// [`notify_all`](Self::notify_all) wakes it. The async
-    /// counterpart of [`wait_with`](Self::wait_with).
-    ///
-    /// `between` runs *after* the task is queued and *before* the poll
-    /// reports `Pending`, with the wait list's `L` released. An async
-    /// condvar passes `|| guard.unlock()` here: releasing the mutex
-    /// only after arming closes the lost-wakeup window. A task has no
-    /// drain gate to absorb a notify delivered before it is queued, so
-    /// the arm must precede `between`.
-    pub async fn async_wait_with(&'static self, between: impl FnOnce()) {
-        let mut dequeue = DequeueOnDrop {
-            notify: self,
-            entry: None,
-        };
-        let mut between = Some(between);
-        poll_fn(|cx| {
-            let wait_list = Pin::static_ref(&self.wait_list);
-            let poll = wait_list.with_pin(|_, mut list: Pin<&mut WaitList>| {
-                let task = unsafe { &*(cx.waker().data() as *const RawTask) };
-                if dequeue.entry.is_none() {
-                    // SAFETY: `task.waiter` is pinned in the task,
-                    // which itself is pinned for its lifetime.
-                    let entry = unsafe { Pin::new_unchecked(&task.waiter) };
-                    list.as_mut().push_priority(task.wait_priority(), entry);
-                    dequeue.entry = Some(EntryPtr(&task.waiter));
-                    core::task::Poll::Pending
-                } else if !task.waiter.wait_queue_link.in_list() {
-                    core::task::Poll::Ready(())
-                } else {
-                    core::task::Poll::Pending
-                }
-            });
-            // The first poll queues the task, so `between` runs armed
-            // and with `L` released.
-            if let Some(between) = between.take() {
-                between();
-            }
-            poll
-        })
-        .await
-    }
-
     /// Wake the highest-priority waiter, if any. No-op if no waiter
     /// is enqueued.
     pub fn notify_one(&'static self) {
@@ -410,6 +316,187 @@ impl<L: NestingLock> Notify<L> {
     }
 }
 
+// Task waits.
+#[cfg(feature = "async")]
+impl<L: NestingLock + 'static> Notify<L> {
+    /// Task counterpart of [`arm`](Self::arm): name this notify as the
+    /// one the enclosing [`Protected::async_with_barrier`] future parks
+    /// on. Return the marker as `BarrierResult::Wait`.
+    pub fn async_arm(&'static self) -> AsyncWaitMarker<L> {
+        AsyncWaitMarker::new(self)
+    }
+
+    /// Queue `entry` at `priority`. `key` holds `L`.
+    fn link_entry(&'static self, key: L::Key<'_>, entry: Pin<&WaitQueueEntry>, priority: Priority) {
+        Pin::static_ref(&self.wait_list).with_pin_key(key, |_, mut list: Pin<&mut WaitList>| {
+            list.as_mut().push_priority(priority, entry);
+        });
+    }
+
+    /// Remove `entry` while it is still queued. `key` holds `L`.
+    fn unlink_entry(&'static self, key: L::Key<'_>, entry: Pin<&WaitQueueEntry>) {
+        Pin::static_ref(&self.wait_list).with_pin_key(key, |_, mut list: Pin<&mut WaitList>| {
+            if entry.wait_queue_link.in_list() {
+                list.as_mut().remove(entry);
+            }
+        });
+    }
+
+    /// Release a linked entry whose wake, if any, went unobserved:
+    /// remove a queued `entry`, or, for one a notifier popped, pass the
+    /// wake on to the next queued waiter. Acquires `L`.
+    fn release_entry(&'static self, entry: Pin<&WaitQueueEntry>) {
+        Pin::static_ref(&self.wait_list).with_pin(|_, mut list: Pin<&mut WaitList>| {
+            if entry.wait_queue_link.in_list() {
+                list.as_mut().remove(entry);
+            } else if let Some(next) = list.as_mut().pop_front() {
+                next.notify();
+            }
+        });
+    }
+
+    /// Park the current async task until
+    /// [`notify_one`](Self::notify_one) or
+    /// [`notify_all`](Self::notify_all) wakes it. The async
+    /// counterpart of [`wait`](Self::wait).
+    pub async fn async_wait(&'static self) {
+        self.async_wait_with(|| {}).await
+    }
+
+    /// Queue the current async task on this notify, run `between` with
+    /// `L` released, then park until [`notify_one`](Self::notify_one) /
+    /// [`notify_all`](Self::notify_all) wakes it. The async counterpart
+    /// of [`wait_with`](Self::wait_with); a condvar passes
+    /// `|| guard.unlock()` as `between`.
+    pub async fn async_wait_with(&'static self, between: impl FnOnce()) {
+        let mut waiter = pin!(AsyncWaiter::<L>::new());
+        let mut between = Some(between);
+        poll_fn(|cx| {
+            let poll = L::with(|key| {
+                if !waiter.is_armed() {
+                    waiter.as_mut().link(key, self.async_arm(), cx);
+                    core::task::Poll::Pending
+                } else if !waiter.is_linked() {
+                    waiter.as_mut().unlink(key);
+                    core::task::Poll::Ready(())
+                } else {
+                    core::task::Poll::Pending
+                }
+            });
+            if let Some(between) = between.take() {
+                between();
+            }
+            poll
+        })
+        .await
+    }
+}
+
+/// Names the notify a `Protected::async_with_barrier` future parks on.
+/// Only constructible through
+/// [`Notify::async_arm`](crate::sync::Notify::async_arm); a marker not
+/// returned as [`BarrierResult::Wait`](crate::sync::BarrierResult::Wait)
+/// queues nothing.
+#[cfg(feature = "async")]
+#[must_use = "return the marker as BarrierResult::Wait"]
+pub struct AsyncWaitMarker<L: NestingLock + 'static> {
+    notify: &'static Notify<L>,
+}
+
+#[cfg(feature = "async")]
+impl<L: NestingLock + 'static> AsyncWaitMarker<L> {
+    #[inline]
+    pub(crate) fn new(notify: &'static Notify<L>) -> Self {
+        AsyncWaitMarker { notify }
+    }
+}
+
+/// A task's entry on a [`Notify`] wait list, owned by the future that
+/// waits; see the module docs.
+#[cfg(feature = "async")]
+pub(crate) struct AsyncWaiter<L: NestingLock + 'static> {
+    entry: WaitQueueEntry,
+    /// The notify of the last `link`; `None` after `unlink`. With `Some`
+    /// and the entry off the list, a notifier popped it and no poll has
+    /// observed the wake.
+    notify: Option<&'static Notify<L>>,
+    _pin: PhantomPinned,
+}
+
+// SAFETY: `entry` is touched by the owning task's polls, the drop and
+// the notifier, all under `L`; `notify` is `Sync` for `L: Sync`.
+#[cfg(feature = "async")]
+unsafe impl<L: NestingLock + Sync + 'static> Send for AsyncWaiter<L> {}
+
+#[cfg(feature = "async")]
+impl<L: NestingLock + 'static> AsyncWaiter<L> {
+    pub(crate) const fn new() -> Self {
+        AsyncWaiter {
+            entry: WaitQueueEntry::new(),
+            notify: None,
+            _pin: PhantomPinned,
+        }
+    }
+
+    /// Whether the last of `link` and `unlink` was `link`.
+    pub(crate) fn is_armed(&self) -> bool {
+        self.notify.is_some()
+    }
+
+    /// Whether the entry is on a wait list. Read under `L`.
+    pub(crate) fn is_linked(&self) -> bool {
+        self.entry.wait_queue_link.in_list()
+    }
+
+    /// Queue the unlinked entry on the notify `marker` names, for the
+    /// task `cx` polls. `key` holds `L`.
+    pub(crate) fn link(
+        self: Pin<&mut Self>,
+        key: L::Key<'_>,
+        marker: AsyncWaitMarker<L>,
+        cx: &core::task::Context<'_>,
+    ) {
+        let notify = marker.notify;
+        // SAFETY: SCARS executors build wakers whose data pointer is the
+        // polled `RawTask`, statically allocated for the task's lifetime.
+        let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+        // SAFETY: the fields are written in place; `entry` is not on a
+        // list, so nothing points into it.
+        let this = unsafe { self.get_unchecked_mut() };
+        debug_assert!(!this.entry.wait_queue_link.in_list());
+        // SAFETY: `task` is `'static`.
+        unsafe { this.entry.init_for::<RawTask>(task) };
+        this.notify = Some(notify);
+        // SAFETY: the waiter is pinned; the entry stays in place until
+        // `unlink` or the drop removes it from the list.
+        let entry = unsafe { Pin::new_unchecked(&this.entry) };
+        notify.link_entry(key, entry, task.wait_priority());
+    }
+
+    /// Take the entry off the notify of the last `link`: remove a queued
+    /// entry, or observe the wake that popped it. `key` holds `L`.
+    pub(crate) fn unlink(self: Pin<&mut Self>, key: L::Key<'_>) {
+        // SAFETY: nothing is moved.
+        let this = unsafe { self.get_unchecked_mut() };
+        if let Some(notify) = this.notify.take() {
+            // SAFETY: as in `link`.
+            let entry = unsafe { Pin::new_unchecked(&this.entry) };
+            notify.unlink_entry(key, entry);
+        }
+    }
+}
+
+#[cfg(feature = "async")]
+impl<L: NestingLock + 'static> Drop for AsyncWaiter<L> {
+    fn drop(&mut self) {
+        if let Some(notify) = self.notify {
+            // SAFETY: the entry has not moved since `link`.
+            let entry = unsafe { Pin::new_unchecked(&self.entry) };
+            notify.release_entry(entry);
+        }
+    }
+}
+
 #[pinned_drop]
 impl<L: NestingLock> PinnedDrop for Notify<L> {
     fn drop(self: Pin<&mut Self>) {
@@ -425,46 +512,6 @@ impl<L: NestingLock> PinnedDrop for Notify<L> {
         if !list.is_empty() {
             panic!("Notify dropped while a waiter is still queued on it");
         }
-    }
-}
-
-/// Unlinks a task's wait entry when an [`Notify::async_wait`] future
-/// is dropped before completing. A completed wait was already unlinked
-/// by the notifier, so the fast path takes no lock.
-struct DequeueOnDrop<L: NestingLock + 'static> {
-    notify: &'static Notify<L>,
-    entry: Option<EntryPtr>,
-}
-
-/// The waiting task's entry, by pointer. It lives in the task's `RawTask`,
-/// in a static pool, for as long as the future, and is only dereferenced
-/// under the notify's `L`.
-#[derive(Clone, Copy)]
-struct EntryPtr(*const WaitQueueEntry);
-
-// SAFETY: see the type docs. `Send` keeps a future that holds the wait
-// across an `.await` spawnable across contexts.
-unsafe impl Send for EntryPtr {}
-
-impl<L: NestingLock> Drop for DequeueOnDrop<L> {
-    fn drop(&mut self) {
-        let Some(EntryPtr(entry)) = self.entry else {
-            return;
-        };
-        // SAFETY: the entry lives in the `RawTask`, which outlives the
-        // future being dropped here.
-        let entry = unsafe { Pin::new_unchecked(&*entry) };
-        if !entry.wait_queue_link.in_list() {
-            return;
-        }
-        let wait_list = Pin::static_ref(&self.notify.wait_list);
-        wait_list.with_pin(|_, mut list: Pin<&mut WaitList>| {
-            // Re-check under `L`: a notifier may have popped the
-            // entry since the fast-path read.
-            if entry.wait_queue_link.in_list() {
-                list.as_mut().remove(entry);
-            }
-        });
     }
 }
 

@@ -248,12 +248,12 @@ where
         let mut arg = Some(arg);
         rendezvous
             .slot
-            .async_with_barrier(|key, slot, cx| match slot {
+            .async_with_barrier(|_, slot| match slot {
                 Slot::Empty => {
                     *slot = Slot::Called(arg.take().unwrap());
                     BarrierResult::Done(())
                 }
-                _ => BarrierResult::Wait(rendezvous.returned.async_arm(key, cx)),
+                _ => BarrierResult::Wait(rendezvous.returned.async_arm()),
             })
             .await;
         // Armed from here: a drop before the pickup undoes the call.
@@ -262,9 +262,9 @@ where
 
         let result = rendezvous
             .slot
-            .async_with_barrier(|key, slot, cx| match slot.take_result() {
+            .async_with_barrier(|_, slot| match slot.take_result() {
                 Some(result) => BarrierResult::Done(result),
-                None => BarrierResult::Wait(rendezvous.returned.async_arm(key, cx)),
+                None => BarrierResult::Wait(rendezvous.returned.async_arm()),
             })
             .await;
         call.completed();
@@ -391,9 +391,9 @@ where
         let rendezvous = self.rendezvous;
         rendezvous
             .slot
-            .async_with_barrier(|key, slot, cx| match slot.take_call() {
+            .async_with_barrier(|_, slot| match slot.take_call() {
                 Some(arg) => BarrierResult::Done(arg),
-                None => BarrierResult::Wait(rendezvous.called.async_arm(key, cx)),
+                None => BarrierResult::Wait(rendezvous.called.async_arm()),
             })
             .await
     }

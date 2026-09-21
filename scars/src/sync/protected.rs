@@ -17,13 +17,31 @@
 //! COUNTER.with(|_, c| *c += 1);
 //! let v = COUNTER.with(|_, c| *c);
 //! ```
+//!
+//! The barriers wait for a condition on the value. A thread's
+//! [`Protected::with_barrier`] closure arms a
+//! [`Notify`](crate::sync::Notify) with
+//! [`Notify::arm`](crate::sync::Notify::arm) and returns
+//! [`BarrierResult::Wait`]; the barrier suspends the thread and re-runs
+//! the closure on wake. A task's [`Protected::async_with_barrier`]
+//! closure names the notify with
+//! [`Notify::async_arm`](crate::sync::Notify::async_arm); the barrier
+//! future owns the wait entry
+//! (`AsyncWaiter`) and links it on the named notify under the same
+//! `L` acquisition as the closure, so the check and the arm are one
+//! critical section. On every poll the future unlinks the entry a wake
+//! from another source left queued before the closure runs again;
+//! dropping the future unlinks it, or passes on a wake no poll
+//! observed. The entry is linked only while the future is pinned, so
+//! the notify's list never points into released storage; the future is
+//! `Send` for `L: Sync`.
 
 use crate::cell::LockedCell;
 #[cfg(feature = "multithreading")]
 use crate::kernel::scheduler::{RESCHEDULE_KIND_BLOCK_CURRENT, Scheduler};
-#[cfg(all(feature = "multithreading", feature = "async"))]
-use crate::kernel::waiter::WaitQueueEntry;
 use crate::runtime_error;
+#[cfg(all(feature = "multithreading", feature = "async"))]
+use crate::sync::notify::{AsyncWaitMarker, AsyncWaiter};
 use crate::sync::{NestingLock, TryLockError};
 use core::cell::UnsafeCell;
 use core::pin::Pin;
@@ -225,34 +243,34 @@ impl<T, L: NestingLock> Protected<T, L> {
             Scheduler::take_last_wait_timed_out()?;
         }
     }
+}
 
+// Task barrier.
+#[cfg(all(feature = "multithreading", feature = "async"))]
+impl<T, L: NestingLock + 'static> Protected<T, L> {
     /// Async counterpart of [`with_barrier`](Self::with_barrier): runs
     /// `f` under `with` on every poll until it returns
-    /// [`BarrierResult::Done`]. On [`BarrierResult::Wait`] the polling
-    /// task stays queued on the notify `f` armed with
-    /// [`Notify::async_arm`](crate::sync::Notify::async_arm) and the
-    /// poll reports `Pending`; the notifier's wake re-polls the task,
-    /// which re-runs `f`. Dropping the future while queued dequeues the
-    /// task. `f` runs in the executor's context and must not block.
-    /// Polled only by a SCARS executor.
-    #[cfg(feature = "async")]
+    /// [`BarrierResult::Done`]; on [`BarrierResult::Wait`] the future
+    /// parks on the notify `f` named with
+    /// [`Notify::async_arm`](crate::sync::Notify::async_arm). `f` runs
+    /// in the executor's context and must not block. Polled only by a
+    /// SCARS executor.
     pub async fn async_with_barrier<R, F>(&self, mut f: F) -> R
     where
-        F: FnMut(L::Key<'_>, &mut T, &core::task::Context<'_>) -> BarrierResult<R, AsyncWaitMarker>,
+        F: FnMut(L::Key<'_>, &mut T) -> BarrierResult<R, AsyncWaitMarker<L>>,
     {
-        let mut marker: Option<AsyncWaitMarker> = None;
+        let mut waiter = core::pin::pin!(AsyncWaiter::<L>::new());
         core::future::poll_fn(|cx| {
-            // A marker from an earlier poll dequeues the task if it is
-            // still queued (a poll from another wake source). It goes
-            // before `f`, whose re-arm would otherwise be undone by it.
-            drop(marker.take());
-            match self.with(|key, t| f(key, t, cx)) {
-                BarrierResult::Done(r) => core::task::Poll::Ready(r),
-                BarrierResult::Wait(m) => {
-                    marker = Some(m);
-                    core::task::Poll::Pending
+            self.with(|key, t| {
+                waiter.as_mut().unlink(key);
+                match f(key, t) {
+                    BarrierResult::Done(r) => core::task::Poll::Ready(r),
+                    BarrierResult::Wait(marker) => {
+                        waiter.as_mut().link(key, marker, cx);
+                        core::task::Poll::Pending
+                    }
                 }
-            }
+            })
         })
         .await
     }
@@ -296,61 +314,6 @@ impl Drop for WaitMarker {
     fn drop(&mut self) {
         // Not committed: the caller armed a wait and abandoned it.
         Scheduler::disarm_current_wait();
-    }
-}
-
-/// Witness that the polling task has been queued on a wait list inside
-/// a `Protected::async_with_barrier` closure. Only constructible inside
-/// this crate, through
-/// [`Notify::async_arm`](crate::sync::Notify::async_arm), which pairs
-/// construction with enqueueing the task's wait entry.
-///
-/// The barrier future holds the marker for as long as the task is
-/// queued; dropping it dequeues the entry, if a notifier has not
-/// already. A closure that arms and drops the marker without returning
-/// it as [`BarrierResult::Wait`] leaves nothing queued.
-#[cfg(all(feature = "multithreading", feature = "async"))]
-#[must_use = "dropping the marker dequeues the task; return it as BarrierResult::Wait"]
-pub struct AsyncWaitMarker {
-    /// The wait list's monomorphized remove, which acquires the list's
-    /// lock and unlinks `entry` while it is still linked.
-    dequeue: unsafe fn(*const (), *const WaitQueueEntry),
-    queue: *const (),
-    entry: *const WaitQueueEntry,
-}
-
-// SAFETY: the pointers name a `'static` wait list and an entry
-// embedded in a statically allocated task, both dereferenced only
-// under the list's lock; a barrier future holding the marker across
-// an `.await` stays spawnable across contexts.
-#[cfg(all(feature = "multithreading", feature = "async"))]
-unsafe impl Send for AsyncWaitMarker {}
-
-#[cfg(all(feature = "multithreading", feature = "async"))]
-impl AsyncWaitMarker {
-    /// # Safety
-    /// `entry` is queued on the wait list at `queue`, both outlive the
-    /// marker, and `dequeue` removes `entry` from that list under its
-    /// lock when the entry is still linked.
-    #[inline]
-    pub(crate) unsafe fn new(
-        dequeue: unsafe fn(*const (), *const WaitQueueEntry),
-        queue: *const (),
-        entry: *const WaitQueueEntry,
-    ) -> Self {
-        AsyncWaitMarker {
-            dequeue,
-            queue,
-            entry,
-        }
-    }
-}
-
-#[cfg(all(feature = "multithreading", feature = "async"))]
-impl Drop for AsyncWaitMarker {
-    fn drop(&mut self) {
-        // SAFETY: the `new` constructor's contract.
-        unsafe { (self.dequeue)(self.queue, self.entry) }
     }
 }
 

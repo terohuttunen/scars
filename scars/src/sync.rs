@@ -48,10 +48,10 @@ pub use guarded::{Guard, Guarded};
 pub use mutex::Mutex;
 #[cfg(feature = "raii-locks")]
 pub use mutex::{CeilingMutex, InterruptMutex, MutexGuard};
+#[cfg(all(feature = "multithreading", feature = "async"))]
+pub use notify::AsyncWaitMarker;
 pub use once::Once;
 pub use once_lock::OnceLock;
-#[cfg(all(feature = "multithreading", feature = "async"))]
-pub use protected::AsyncWaitMarker;
 pub use protected::Protected;
 #[cfg(feature = "multithreading")]
 pub use {

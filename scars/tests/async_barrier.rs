@@ -48,13 +48,13 @@ static DATA: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);
 static NOTIFY: Notify<CoreCeilingLock<CEILING>> = Notify::new();
 
 async fn take() -> u32 {
-    DATA.async_with_barrier(|key, d, cx| {
+    DATA.async_with_barrier(|_, d| {
         if *d > 0 {
             let v = *d;
             *d = 0;
             BarrierResult::Done(v)
         } else {
-            BarrierResult::Wait(NOTIFY.async_arm(key, cx))
+            BarrierResult::Wait(NOTIFY.async_arm())
         }
     })
     .await

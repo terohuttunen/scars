@@ -139,6 +139,18 @@ impl<L: NestingLock> LockedCondvar<L> {
         Ok(guard)
     }
 
+    pub fn notify_one(&'static self) {
+        self.notifier.notify_one()
+    }
+
+    pub fn notify_all(&'static self) {
+        self.notifier.notify_all()
+    }
+}
+
+// Task waits.
+#[cfg(feature = "async")]
+impl<L: NestingLock + 'static> LockedCondvar<L> {
     pub async fn async_wait<'a, T, G: LockOps>(
         &'static self,
         mut guard: MutexGuard<'static, T, G>,
@@ -174,14 +186,6 @@ impl<L: NestingLock> LockedCondvar<L> {
             guard = self.async_wait(guard).await;
         }
         guard
-    }
-
-    pub fn notify_one(&'static self) {
-        self.notifier.notify_one()
-    }
-
-    pub fn notify_all(&'static self) {
-        self.notifier.notify_all()
     }
 }
 

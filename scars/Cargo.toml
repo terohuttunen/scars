@@ -86,6 +86,21 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "async_select_notify"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "async_select_barrier"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "async_select_forward"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
 name = "event_handler_cross_core"
 harness = false
 required-features = ["multi-core"]

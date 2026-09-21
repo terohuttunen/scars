@@ -69,10 +69,11 @@
 //! `finish`).
 
 use super::{ExecutorHandle, TaskVTable};
+#[cfg(feature = "async")]
 use crate::Priority;
 use crate::kernel::atomic_queue::*;
 use crate::kernel::list::{LinkedListTag, Node, impl_linked};
-use crate::kernel::waiter::{WaitQueueEntry, WaitQueueEntryHandler, WaitQueueTag};
+use crate::kernel::waiter::{WaitQueueEntryHandler, WaitQueueTag};
 use crate::sync::SpinLock;
 use crate::sync::atomic::{AtomicU32, Ordering};
 use crate::time::Instant;
@@ -135,9 +136,6 @@ pub struct RawTask {
     /// In the executor's pending-ready queue between a wake and the drain
     /// that moves the task to the ready queue. Pushed from any context.
     pending_ready_list_link: AtomicNode<RawTask, TaskReadyListTag>,
-    /// Entry in a [`Notify`](crate::sync::Notify) wait queue while the task
-    /// awaits it; `on_resume` re-queues the task.
-    pub(crate) waiter: WaitQueueEntry,
     /// The sleep deadline while on the sleep queue. Written by
     /// `task_sleep_until` in the executor's context.
     pub(super) wakeup_time: Cell<Instant>,
@@ -165,7 +163,6 @@ impl RawTask {
             ready_list_link: Node::new(),
             sleep_list_link: Node::new(),
             pending_ready_list_link: AtomicNode::new(),
-            waiter: WaitQueueEntry::new(),
             wakeup_time: Cell::new(Instant::ZERO),
             task_ptr: core::ptr::null_mut(),
             vtable,
@@ -205,9 +202,6 @@ impl RawTask {
             (&raw mut (*this).sleep_list_link).write(Node::new());
             (&raw mut (*this).pending_ready_list_link).write(AtomicNode::new());
             (&raw mut (*this).task_ptr).write(task_ptr);
-            let waiter = &raw mut (*this).waiter;
-            waiter.write(WaitQueueEntry::new());
-            (*waiter).init_for::<RawTask>(this);
         }
 
         // Release: pairs with the Acquire in `lifecycle`, so a reader that
@@ -357,6 +351,7 @@ impl RawTask {
 
     /// Priority this task's wait-queue entries are ordered by: the
     /// priority of the executor that polls it.
+    #[cfg(feature = "async")]
     pub(crate) fn wait_priority(&self) -> Priority {
         self.executor
             .get()
