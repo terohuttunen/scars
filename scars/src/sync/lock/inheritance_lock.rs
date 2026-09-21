@@ -122,9 +122,7 @@ impl InheritanceLock {
         };
 
         PreemptLock::with(|pkey| {
-            // Validate ownership before touching the lock list. A free
-            // lock is a guard that was unlocked and is now being
-            // dropped; nothing left to release.
+            // Validate ownership before touching the lock list.
             if !self.owner.owned_by_current(current_thread) {
                 return;
             }
@@ -162,6 +160,7 @@ impl InheritanceLock {
         unsafe { self.acquire_lock_unchecked() };
         InheritanceLockGuard {
             lock: self,
+            held: true,
             _phantom: PhantomData,
         }
     }
@@ -176,6 +175,7 @@ impl InheritanceLock {
         unsafe { self.try_acquire_lock_unchecked() }?;
         Ok(InheritanceLockGuard {
             lock: self,
+            held: true,
             _phantom: PhantomData,
         })
     }
@@ -212,24 +212,36 @@ impl ScopedLock for InheritanceLock {
 
 pub struct InheritanceLockGuard<'lock> {
     lock: Pin<&'lock InheritanceLock>,
+    /// Whether this guard holds the lock. `Unlock::unlock` clears it, so
+    /// a later `Drop` releases nothing; another thread may hold the
+    /// lock by then.
+    held: bool,
     _phantom: PhantomData<*const ()>,
 }
 
 impl<'lock> Drop for InheritanceLockGuard<'lock> {
     fn drop(&mut self) {
-        self.lock.release_lock();
+        if self.held {
+            self.lock.release_lock();
+        }
     }
 }
 
 impl<'lock> Unlock for InheritanceLockGuard<'lock> {
     unsafe fn unlock(&mut self) {
-        self.lock.release_lock();
+        if self.held {
+            self.held = false;
+            self.lock.release_lock();
+        }
     }
 
     fn relock(&mut self) {
-        // Relock runs in the same execution context as the original
-        // acquire — by construction we're already on the lock's core.
+        if self.held {
+            runtime_error!(RuntimeError::RecursiveLock);
+        }
+        // The guard is `!Send`, so this runs on the lock's core.
         unsafe { self.lock.acquire_lock_unchecked() };
+        self.held = true;
     }
 }
 
@@ -271,6 +283,7 @@ impl<const CORE: CoreId> CoreInheritanceLock<CORE> {
         unsafe { inner.acquire_lock_unchecked() };
         CoreInheritanceLockGuard {
             lock: inner,
+            held: true,
             _phantom: PhantomData,
         }
     }
@@ -285,6 +298,7 @@ impl<const CORE: CoreId> CoreInheritanceLock<CORE> {
         unsafe { inner.try_acquire_lock_unchecked() }?;
         Ok(CoreInheritanceLockGuard {
             lock: inner,
+            held: true,
             _phantom: PhantomData,
         })
     }
@@ -318,24 +332,34 @@ pub struct CoreInheritanceLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAUL
     // its `release_lock`; the const `CORE` parameter is a type-level
     // witness that the guard came from a CORE-typed entry point.
     lock: Pin<&'lock InheritanceLock>,
+    /// As in [`InheritanceLockGuard`].
+    held: bool,
     _phantom: PhantomData<*const ()>,
 }
 
 impl<'lock, const CORE: CoreId> Drop for CoreInheritanceLockGuard<'lock, CORE> {
     fn drop(&mut self) {
-        self.lock.release_lock();
+        if self.held {
+            self.lock.release_lock();
+        }
     }
 }
 
 impl<'lock, const CORE: CoreId> Unlock for CoreInheritanceLockGuard<'lock, CORE> {
     unsafe fn unlock(&mut self) {
-        self.lock.release_lock();
+        if self.held {
+            self.held = false;
+            self.lock.release_lock();
+        }
     }
 
     fn relock(&mut self) {
-        // Relock runs in the same execution context as the original
-        // acquire — by construction we're already on CORE.
+        if self.held {
+            runtime_error!(RuntimeError::RecursiveLock);
+        }
+        // The guard is `!Send`, so this runs on CORE.
         unsafe { self.lock.acquire_lock_unchecked() };
+        self.held = true;
     }
 }
 

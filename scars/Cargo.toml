@@ -41,6 +41,11 @@ harness = false
 required-features = ["async", "raii-locks"]
 
 [[test]]
+name = "async_condvar_cancel"
+harness = false
+required-features = ["async", "multithreading", "raii-locks", "priority-inheritance"]
+
+[[test]]
 name = "async_channel"
 harness = false
 required-features = ["async"]
