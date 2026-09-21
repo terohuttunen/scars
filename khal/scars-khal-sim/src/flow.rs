@@ -1,5 +1,8 @@
 use crate::Simulator;
-use crate::context::{CURRENT_THREAD_CONTEXT, VirtualContext, VirtualTrap, current_thread_context};
+use crate::context::{
+    CURRENT_THREAD_CONTEXT, RUNNING_THREAD_CONTEXT, VirtualContext, VirtualTrap,
+    current_thread_context,
+};
 use crate::error::{SimContext, SimulatorErrorKind};
 use crate::signal::{ALARM_SIGNAL, INTERRUPT_SIGNAL, SYSCALL_SIGNAL};
 use core::mem::MaybeUninit;
@@ -42,6 +45,7 @@ impl CoreController for Simulator {
         }
 
         CURRENT_THREAD_CONTEXT.store(context, Ordering::SeqCst);
+        RUNNING_THREAD_CONTEXT.store(context, Ordering::SeqCst);
 
         unsafe { &*context }.resume();
 

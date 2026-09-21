@@ -1,7 +1,9 @@
 use crate::Simulator;
-use crate::context::{VirtualTrap, current_thread_context};
+use crate::context::{VirtualTrap, running_thread_context};
 use crate::error::SimulatorErrorKind;
-use crate::signal::{ALARM_SIGNAL, INTERRUPT_SIGNAL, SYSCALL_SIGNAL, install_handler};
+use crate::signal::{
+    ALARM_SIGNAL, INTERRUPT_SIGNAL, SYSCALL_SIGNAL, install_handler, queue_to_running,
+};
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use scars_fault::*;
@@ -163,16 +165,7 @@ fn find_runnable() -> Option<u16> {
 /// signal handler drains the pending bitmap. Safe to call from any
 /// pthread (RTOS thread, peripheral host thread, kernel context).
 fn dispatch() {
-    unsafe {
-        let context = current_thread_context();
-        libc::pthread_sigqueue(
-            context.thread_id,
-            INTERRUPT_SIGNAL,
-            libc::sigval {
-                sival_ptr: core::ptr::null_mut(),
-            },
-        );
-    }
+    queue_to_running(INTERRUPT_SIGNAL);
 }
 
 /// Pend virtual interrupt `n`. If it's enabled and its priority is
@@ -228,15 +221,20 @@ impl InterruptController for Simulator {
     fn claim_interrupt() -> InterruptClaim {
         // Called from the trap handler with signals disabled. Pick the
         // highest-priority runnable IRQ, clear its pending bit, raise
-        // the threshold to that IRQ's priority, and re-enable signals
-        // so a higher-priority IRQ can preempt this handler.
+        // the threshold to that IRQ's priority, and re-enable the
+        // interrupt signal so a higher-priority IRQ can preempt this
+        // handler. The alarm stays held by the handler's `sa_mask`:
+        // the kernel timer has the lowest interrupt priority, so it
+        // preempts no IRQ handler.
         let interrupt_number = find_runnable().expect("claim_interrupt with no runnable IRQ");
         let ic = &Self::instance().interrupt_controller;
         ic.pending
             .fetch_and(!(1u32 << (interrupt_number as u32)), Ordering::SeqCst);
         let interrupt_prio = ic.priority[interrupt_number as usize].load(Ordering::SeqCst);
         let restore_threshold = ic.threshold.swap(interrupt_prio, Ordering::SeqCst);
-        Self::restore(true);
+        INTERRUPTS_ENABLED.store(true, Ordering::SeqCst);
+        unblock_interrupt_signals(false);
+        Self::deliver_deferred_service_call();
         InterruptClaim {
             interrupt_number,
             restore_threshold,
@@ -280,13 +278,19 @@ impl InterruptController for Simulator {
     fn acquire() -> bool {
         let old_state = INTERRUPTS_ENABLED.swap(false, Ordering::SeqCst);
         if old_state {
+            let mut previous = MaybeUninit::uninit();
             unsafe {
                 libc::pthread_sigmask(
                     libc::SIG_BLOCK,
                     &Self::instance().interrupt_controller.interrupt_sigmask,
-                    core::ptr::null_mut(),
+                    previous.as_mut_ptr(),
                 );
             }
+            // Inside a signal handler the alarm is held by the
+            // handler's `sa_mask`; `restore` leaves it so, since the
+            // handler returns to the mask it was entered with.
+            let alarm_held = unsafe { libc::sigismember(previous.as_ptr(), ALARM_SIGNAL) } == 1;
+            running_thread_context().alarm_held.set(alarm_held);
         }
         old_state
     }
@@ -294,14 +298,22 @@ impl InterruptController for Simulator {
     fn restore(restore_state: bool) {
         if restore_state {
             INTERRUPTS_ENABLED.store(true, Ordering::SeqCst);
-            unsafe {
-                libc::pthread_sigmask(
-                    libc::SIG_UNBLOCK,
-                    &Self::instance().interrupt_controller.interrupt_sigmask,
-                    core::ptr::null_mut(),
-                );
-            }
+            unblock_interrupt_signals(!running_thread_context().alarm_held.get());
             Self::deliver_deferred_service_call();
         }
+    }
+}
+
+/// Unblock `INTERRUPT_SIGNAL`, and `ALARM_SIGNAL` when `alarm` is set,
+/// in the calling thread's mask.
+fn unblock_interrupt_signals(alarm: bool) {
+    let mut mask = MaybeUninit::uninit();
+    unsafe {
+        libc::sigemptyset(mask.as_mut_ptr());
+        libc::sigaddset(mask.as_mut_ptr(), INTERRUPT_SIGNAL);
+        if alarm {
+            libc::sigaddset(mask.as_mut_ptr(), ALARM_SIGNAL);
+        }
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, mask.as_ptr(), core::ptr::null_mut());
     }
 }

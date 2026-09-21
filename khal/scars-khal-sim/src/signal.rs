@@ -1,5 +1,8 @@
 use crate::Simulator;
-use crate::context::{VirtualTrap, current_thread_context};
+use crate::context::{
+    RUNNING_THREAD_CONTEXT, VirtualContext, VirtualTrap, current_thread_context,
+    running_thread_context,
+};
 use crate::error::SimulatorErrorKind;
 use crate::flow::send_service_call_signal;
 use crate::interrupt::{INTERRUPTS_ENABLED, VirtualInterruptController};
@@ -57,11 +60,47 @@ pub(crate) unsafe fn install_handler(
     }
 }
 
+/// Queue `sig`, an interrupt or alarm signal, to the running RTOS
+/// thread. The thread running at the send may hand the core over
+/// before the delivery; the send repeats until the running thread is
+/// the one sent to, so the signal reaches the thread that executes. A
+/// copy on a switched-out thread is delivered when it runs again and
+/// finds nothing to handle. Any pthread.
+pub(crate) fn queue_to_running(sig: libc::c_int) {
+    loop {
+        let context = running_thread_context();
+        unsafe {
+            libc::pthread_sigqueue(
+                context.thread_id,
+                sig,
+                libc::sigval {
+                    sival_ptr: core::ptr::null_mut(),
+                },
+            );
+        }
+        if core::ptr::eq(running_thread_context(), context) {
+            return;
+        }
+    }
+}
+
 pub(crate) extern "C" fn trap_signal_handler(
     sig: libc::c_int,
     info: *const libc::siginfo_t,
     ucontext: *const libc::ucontext_t,
 ) {
+    // An interrupt or alarm is queued to the RTOS thread running at the
+    // send; a hand-over before the delivery leaves it on a switched-out
+    // thread's pthread, which executes nothing. The running thread's
+    // pthread alone handles it, so it is sent on, ahead of any change
+    // to the core's state.
+    if (sig == INTERRUPT_SIGNAL || sig == ALARM_SIGNAL)
+        && unsafe { libc::pthread_self() } != running_thread_context().thread_id
+    {
+        queue_to_running(sig);
+        return;
+    }
+
     // thread that got interrupted by the signal
     let interrupted_context = current_thread_context();
 
@@ -103,10 +142,27 @@ pub(crate) extern "C" fn trap_signal_handler(
         if Simulator::service_call_pending() {
             send_service_call_signal();
         }
-        context_to_resume.resume();
         interrupted_context
             .stack_top_ptr
             .set(unsafe { (*ucontext).uc_stack.ss_sp as *const u8 });
+        // The hand-over: from here the resumed thread handles the
+        // interrupt and alarm signals. An alarm queued to this thread
+        // before it is held by the handler mask until the thread runs
+        // again, which that alarm may be what allows, so the resumed
+        // thread takes it now; the held copy runs when this thread
+        // resumes and finds nothing expired.
+        RUNNING_THREAD_CONTEXT.store(
+            context_to_resume as *const _ as *mut VirtualContext,
+            Ordering::SeqCst,
+        );
+        let mut pending = MaybeUninit::uninit();
+        unsafe {
+            libc::sigpending(pending.as_mut_ptr());
+            if libc::sigismember(pending.as_ptr(), ALARM_SIGNAL) == 1 {
+                queue_to_running(ALARM_SIGNAL);
+            }
+        }
+        context_to_resume.resume();
         interrupted_context.suspend();
     }
 

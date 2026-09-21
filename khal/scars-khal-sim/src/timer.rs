@@ -1,10 +1,10 @@
 use crate::Simulator;
-use crate::context::CURRENT_THREAD_CONTEXT;
 use crate::error::SimulatorErrorKind;
-use crate::signal::{ALARM_SIGNAL, SIMULATOR_CLOCK, SYSCALL_SIGNAL, install_handler};
+use crate::signal::{
+    ALARM_SIGNAL, SIMULATOR_CLOCK, SYSCALL_SIGNAL, install_handler, queue_to_running,
+};
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
-use core::sync::atomic::Ordering;
 use scars_fault::*;
 use scars_khal::*;
 
@@ -77,14 +77,7 @@ extern "C" fn timer_thread(arg: *mut libc::c_void) -> *mut libc::c_void {
                 if now_ticks >= time_ticks {
                     // Timeout is in the past
                     (*timer.wait_until.get()) = None;
-                    let context = CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst);
-                    libc::pthread_sigqueue(
-                        (*context).thread_id,
-                        ALARM_SIGNAL,
-                        libc::sigval {
-                            sival_ptr: core::ptr::null_mut(),
-                        },
-                    );
+                    queue_to_running(ALARM_SIGNAL);
                     continue;
                 }
 
@@ -96,14 +89,7 @@ extern "C" fn timer_thread(arg: *mut libc::c_void) -> *mut libc::c_void {
                 {
                     // Timer expired
                     (*timer.wait_until.get()) = None;
-                    let context = CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst);
-                    libc::pthread_sigqueue(
-                        (*context).thread_id,
-                        ALARM_SIGNAL,
-                        libc::sigval {
-                            sival_ptr: core::ptr::null_mut(),
-                        },
-                    );
+                    queue_to_running(ALARM_SIGNAL);
                 }
             } else {
                 // Wait until a new timeout is set

@@ -8,12 +8,26 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use scars_fault::*;
 use scars_khal::ContextInfo;
 
+/// The kernel's current thread, written by the scheduler's switch
+/// inside a trap.
 #[unsafe(no_mangle)]
 pub(crate) static CURRENT_THREAD_CONTEXT: AtomicPtr<VirtualContext> =
     AtomicPtr::new(core::ptr::null_mut());
 
+/// The thread whose pthread executes on the core: the one interrupt and
+/// alarm signals are handled by. Moves from the switched-out thread to
+/// the resumed one in the trap handler's hand-over, once the trap's
+/// kernel work is complete, so it lags `CURRENT_THREAD_CONTEXT` for
+/// the tail of a switching trap.
+pub(crate) static RUNNING_THREAD_CONTEXT: AtomicPtr<VirtualContext> =
+    AtomicPtr::new(core::ptr::null_mut());
+
 pub(crate) fn current_thread_context() -> &'static VirtualContext {
     unsafe { &*CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) }
+}
+
+pub(crate) fn running_thread_context() -> &'static VirtualContext {
+    unsafe { &*RUNNING_THREAD_CONTEXT.load(Ordering::SeqCst) }
 }
 
 pub enum VirtualTrap {
@@ -37,6 +51,11 @@ pub struct VirtualContext {
     pub argument: Option<NonNull<u8>>,
 
     pub stack_top_ptr: Cell<*const u8>,
+
+    /// Whether `ALARM_SIGNAL` was blocked before the outermost
+    /// `acquire`: a signal handler's `sa_mask` holds it for the
+    /// handler's duration, and `restore` leaves it held.
+    pub(crate) alarm_held: Cell<bool>,
 }
 
 impl VirtualContext {
@@ -119,6 +138,7 @@ impl ContextInfo for VirtualContext {
             (*context).main_fn = main_fn;
             (*context).argument = argument.map(|a| NonNull::new_unchecked(a as *mut _));
             (*context).stack_top_ptr.set(stack_ptr);
+            (*context).alarm_held.set(false);
 
             // Creating the thread initializes the last field of thread context, the `thread_id`.
             libc::pthread_create(
