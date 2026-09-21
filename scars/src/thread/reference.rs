@@ -88,41 +88,48 @@ impl ThreadRef {
         unsafe { self.as_ref() }.effective_execution_time()
     }
 
-    /// Begin a new measurement window for this thread's execution-time monitor
-    /// (configured at the builder with
-    /// [`ThreadBuilder::monitor`](crate::thread::ThreadBuilder::monitor)). The
-    /// previous window is closed into the observed worst-case execution time
-    /// (see [`wcet`](Self::wcet)), so calling this once per cycle measures
-    /// per-window CPU. The budget event is delivered at most once per window.
-    ///
-    /// Must be called from the thread's own core.
+    /// Start a new monitoring window: the open one closes into
+    /// [`wcet`](Self::wcet), the budget applies afresh. See
+    /// [`time::execution_time`](crate::time::execution_time). Thread context on the
+    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// or
+    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn restart_execution_time_monitor(&self) {
         let thread = unsafe { Pin::new_unchecked(self.as_ref()) };
         thread.restart_monitor();
     }
 
-    /// Disarm this thread's execution-time monitor, closing the open window
-    /// into the observed worst-case execution time. The WCET is retained. Must
-    /// be called from the thread's own core.
+    /// Close the open monitoring window into [`wcet`](Self::wcet) and stop
+    /// monitoring. Thread context on the
+    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// or
+    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn cancel_execution_time_monitor(&self) {
         let thread = unsafe { Pin::new_unchecked(self.as_ref()) };
         thread.cancel_monitor();
     }
 
-    /// Observed worst-case execution time: the largest CPU this thread
-    /// consumed in any completed monitoring window (the interval between two
-    /// successive restarts). Zero if no window has completed. Must be read from
-    /// the thread's own core.
+    /// The most CPU time this thread consumed in one completed monitoring
+    /// window; zero before the first. Thread context on the
+    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// or
+    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn wcet(&self) -> crate::time::Duration {
         let raw = unsafe { self.as_ref() };
         crate::sync::PreemptLock::with(|pkey| raw.monitor_wcet(pkey))
     }
 
-    /// Clear this thread's observed worst-case execution time. Must be called
-    /// from the thread's own core.
+    /// Clear [`wcet`](Self::wcet). Thread context on the
+    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// or
+    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn reset_wcet(&self) {
         let thread = unsafe { Pin::new_unchecked(self.as_ref()) };

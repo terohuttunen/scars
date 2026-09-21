@@ -151,6 +151,11 @@ harness = false
 required-features = ["execution-time-monitor"]
 
 [[test]]
+name = "fault_monitor_in_interrupt"
+harness = false
+required-features = ["execution-time-monitor"]
+
+[[test]]
 name = "inheritance01"
 harness = false
 required-features = ["priority-inheritance"]

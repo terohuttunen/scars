@@ -348,30 +348,19 @@ impl RawThread {
         self.run_monitor_op(MonitorOp::ResetWcet);
     }
 
-    /// Observed worst-case execution time across completed windows.
+    /// Observed worst-case execution time across completed windows. Raises
+    /// `WrongCore` unless `pkey` is this thread's core's.
     pub(crate) fn monitor_wcet(&self, pkey: PreemptLockKey<'_>) -> Duration {
+        pkey.check_core(self.core);
         self.monitor_state.get(pkey).wcet
     }
 
-    /// Apply `op` to the monitor state and reprogram the alarm, synchronously
-    /// under the preempt lock.
-    ///
-    /// Restricted to thread context on the owning core. `PreemptLock::with` is
-    /// always acquirable in thread context and masks preemption, so the update
-    /// cannot race the scheduler's `check_monitor`, and no `&mut RawScheduler`
-    /// is live when `Scheduler::reprogram_alarm_local` borrows it shared.
-    ///
-    /// Not inlined: this body is shared by the three control entry points.
-    /// Inlining would constant-fold `op` and emit three specialized copies of
-    /// the lock, state access, and alarm reprogram; a single out-of-line body
-    /// is smaller, and the control path is not time-critical.
+    /// Apply `op` under the preempt lock and re-aim the alarm. Thread context
+    /// on the owning core: raises `WrongCore` from another core and
+    /// `InterruptHandlerViolation` from an interrupt handler.
     #[inline(never)]
     fn run_monitor_op(self: Pin<&'static Self>, op: MonitorOp) {
-        debug_assert!(!crate::interrupt::in_interrupt());
-        if self.core != hal::CoreId::current() {
-            panic!("execution-time monitor must be controlled from the thread's own core");
-        }
-        PreemptLock::with(|pkey| {
+        PreemptLock::with_core(self.core, |pkey| {
             let now = self.effective_execution_time();
             let mut state = self.monitor_state.get(pkey);
             match op {
