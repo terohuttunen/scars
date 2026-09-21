@@ -141,12 +141,22 @@ harness = false
 required-features = ["execution-time"]
 
 [[test]]
+name = "execution_time02"
+harness = false
+required-features = ["execution-time"]
+
+[[test]]
 name = "execution_time_monitor01"
 harness = false
 required-features = ["execution-time-monitor"]
 
 [[test]]
 name = "execution_time_monitor02"
+harness = false
+required-features = ["execution-time-monitor"]
+
+[[test]]
+name = "execution_time_monitor03"
 harness = false
 required-features = ["execution-time-monitor"]
 
