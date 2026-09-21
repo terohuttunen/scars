@@ -79,13 +79,6 @@ pub(crate) struct ExecutionTimeMonitor {
     pub(crate) events: Events,
 }
 
-// Set once at the builder and only read afterwards. `EventSender` carries a
-// `*const ()` to a `'static` receiver, so it is sound to share immutably.
-#[cfg(feature = "execution-time-monitor")]
-unsafe impl Sync for ExecutionTimeMonitor {}
-#[cfg(feature = "execution-time-monitor")]
-unsafe impl Send for ExecutionTimeMonitor {}
-
 /// Monitor state: the longest completed window and the open one.
 #[cfg(feature = "execution-time-monitor")]
 #[derive(Copy, Clone)]
