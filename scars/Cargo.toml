@@ -346,6 +346,26 @@ harness = false
 required-features = ["khal-sim", "async", "multithreading"]
 
 [[test]]
+name = "semaphore_interrupt"
+harness = false
+required-features = ["khal-sim", "multithreading"]
+
+[[test]]
+name = "async_notify_interrupt"
+harness = false
+required-features = ["khal-sim", "async", "multithreading"]
+
+[[test]]
+name = "events_interrupt"
+harness = false
+required-features = ["khal-sim", "multithreading"]
+
+[[test]]
+name = "semaphore_ceiling_interrupt"
+harness = false
+required-features = ["khal-sim", "multithreading"]
+
+[[test]]
 name = "yield"
 harness = false
 required-features = ["multithreading"]
