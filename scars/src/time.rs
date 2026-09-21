@@ -223,11 +223,13 @@ impl Instant {
     }
 }
 
+/// Saturates at the last representable instant, so a deadline computed
+/// from a duration past the clock's range is never before now.
 impl Add<Duration> for Instant {
     type Output = Instant;
     fn add(self, rhs: Duration) -> Instant {
         Instant {
-            tick: self.tick + rhs.ticks,
+            tick: self.tick.saturating_add(rhs.ticks),
         }
     }
 }
@@ -243,6 +245,6 @@ impl Sub<Instant> for Instant {
 
 impl AddAssign<Duration> for Instant {
     fn add_assign(&mut self, rhs: Duration) {
-        self.tick += rhs.ticks;
+        self.tick = self.tick.saturating_add(rhs.ticks);
     }
 }
