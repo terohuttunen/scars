@@ -346,6 +346,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "interrupt_ceiling_sequence"
+harness = false
+required-features = ["khal-sim", "multithreading"]
+
+[[test]]
 name = "sim_interrupt01"
 harness = false
 required-features = ["khal-sim", "multithreading"]

@@ -132,6 +132,7 @@ impl RawInterruptHandler {
 
     pub fn set_nesting_lock_priority(&self, prio: PriorityOpt) {
         self.nesting_lock_priority.store(prio, Ordering::Release);
+        self.update_priority();
     }
 
     #[cfg(feature = "raii-locks")]
