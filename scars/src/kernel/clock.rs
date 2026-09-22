@@ -14,12 +14,14 @@ use critical_section::CriticalSection;
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe fn _kernel_wakeup_handler() {
-    static TIMER_INTERRUPT_HANDLER: SyncUnsafeCell<RawInterruptHandler> = SyncUnsafeCell::new(
-        RawInterruptHandler::new(Priority::interrupt(0), crate::kernel::hal::CoreId::DEFAULT),
-    );
+    /// Per-core kernel-timer interrupt context: each core's alarm runs
+    /// in the handler bound to that core.
+    static TIMER_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
+        crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(Priority::interrupt(0));
 
+    let handler = TIMER_INTERRUPT_HANDLERS[crate::kernel::hal::CoreId::current().as_usize()].get();
     unsafe {
-        interrupt_context(TIMER_INTERRUPT_HANDLER.get(), || {
+        interrupt_context(handler, || {
             Scheduler::wakeup_scheduler_isr();
         });
     }

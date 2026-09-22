@@ -113,32 +113,10 @@ pub fn runtime_error(error: &dyn Fault) -> ! {
 }
 
 /// Per-core syscall/service-call interrupt context. Each core runs
-/// its own syscall handler under its own preempt and ceiling state,
-/// so the `RawInterruptHandler`'s non-`Sync` interior cells
-/// (`owned_locks`, `current_event_handler`, `closure_ptr`) must not
-/// be shared between cores. One handler per core; each carries its
-/// own `core` field, which every erased key it takes is checked
-/// against.
+/// its own syscall handler under its own preempt and ceiling state, and
+/// every erased key the handler takes is checked against its `core`.
 static SYSCALL_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
-    crate::kernel::hal::NUM_CORES] = {
-    let arr = [const {
-        SyncUnsafeCell::new(RawInterruptHandler::new(
-            Priority::interrupt(0),
-            crate::kernel::hal::CoreId::DEFAULT,
-        ))
-    }; crate::kernel::hal::NUM_CORES];
-    let mut i = 0;
-    while i < crate::kernel::hal::NUM_CORES {
-        // SAFETY: in this const initializer `arr` is exclusive — no
-        // other references exist. We patch each handler's `core` from
-        // the placeholder `DEFAULT` to its real per-core id.
-        unsafe {
-            (*arr[i].get()).core = crate::kernel::hal::CoreId::from_u8_unchecked(i as u8);
-        }
-        i += 1;
-    }
-    arr
-};
+    crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(Priority::interrupt(0));
 
 #[inline]
 fn local_syscall_handler() -> *mut RawInterruptHandler {
