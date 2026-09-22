@@ -22,7 +22,7 @@ use crate::kernel::tracing;
 use crate::priority::{Priority, PriorityOpt};
 use crate::sync::PreemptLockKey;
 use crate::sync::atomic::Ordering;
-use crate::thread::{IDLE_THREAD_ID, RawThread, ThreadExecutionState};
+use crate::thread::{RawThread, ThreadExecutionState};
 use core::pin::Pin;
 
 // Field projections and queue operations.
@@ -337,7 +337,7 @@ impl RawScheduler {
         new.state.set(pkey, ThreadExecutionState::Running);
 
         let new_thread_ref = new.as_thread_ref();
-        if new.thread_id == IDLE_THREAD_ID {
+        if new.thread_id == self.idle_thread.thread_id {
             tracing::system_idle();
         }
 

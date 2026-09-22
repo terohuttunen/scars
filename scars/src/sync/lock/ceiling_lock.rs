@@ -109,7 +109,6 @@ use crate::priority::PriorityOpt;
 use crate::runtime_error;
 #[cfg(feature = "raii-locks")]
 use crate::sync::atomic::{AtomicPtr, Ordering};
-use crate::thread::IDLE_THREAD_ID;
 #[cfg(feature = "raii-locks")]
 use crate::thread::{LockListTag, RawThread};
 use core::marker::PhantomData;
@@ -232,7 +231,7 @@ impl RawCeilingLock {
         // Under the preempt lock against the scheduler's reads of the
         // thread's priority and lock list.
         PreemptLock::with(|pkey| {
-            if current_thread.thread_id == IDLE_THREAD_ID {
+            if Scheduler::is_idle_thread(&current_thread) {
                 runtime_error!(RuntimeError::IdleThreadCeilingLock);
             }
 
@@ -487,7 +486,7 @@ impl RawCeilingLock {
             // Under the preempt lock against the scheduler's reads of the
             // thread's priority.
             ExecutionContext::Thread(current_thread) => PreemptLock::with(|pkey| {
-                if current_thread.thread_id == IDLE_THREAD_ID {
+                if Scheduler::is_idle_thread(&current_thread) {
                     runtime_error!(RuntimeError::IdleThreadCeilingLock);
                 }
                 if current_thread.priority(pkey) > ceiling {

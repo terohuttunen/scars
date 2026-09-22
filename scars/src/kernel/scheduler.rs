@@ -449,6 +449,15 @@ impl Scheduler {
         unsafe { self.map_unchecked(|s| &s.raw) }
     }
 
+    /// Whether `thread` is the calling core's idle thread. Any context on
+    /// a core whose `start_on` has run.
+    pub(crate) fn is_idle_thread(thread: &RawThread) -> bool {
+        // SAFETY: a place read of `idle_thread`, which `start_on` writes
+        // with the slot and nothing writes again.
+        let idle_thread = unsafe { (*Scheduler::instance().raw.as_ptr()).idle_thread };
+        core::ptr::eq(thread, idle_thread.get_ref())
+    }
+
     /// The calling core's running thread, read without the preempt lock.
     /// For execution-time accounting at interrupt boundaries: a context
     /// switch runs inside an interrupt, so none is in flight at an

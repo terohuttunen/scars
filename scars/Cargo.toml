@@ -281,6 +281,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_idle_ceiling_lock"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_idle_delay"
 harness = false
 required-features = ["multithreading"]
