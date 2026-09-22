@@ -140,6 +140,24 @@ impl ContextInfo for VirtualContext {
             (*context).stack_top_ptr.set(stack_ptr);
             (*context).alarm_held.set(false);
 
+            // The pthread inherits the creator's signal mask. The trap,
+            // interrupt and alarm signals stay blocked until
+            // `thread_main_wrapper` unblocks them on the thread's first
+            // resume: a signal queued to the thread before that, the
+            // service call sent ahead of its first resume, waits for the
+            // unblock.
+            let mut trap_signals = MaybeUninit::uninit();
+            let mut creator_mask = MaybeUninit::uninit();
+            libc::sigemptyset(trap_signals.as_mut_ptr());
+            libc::sigaddset(trap_signals.as_mut_ptr(), SYSCALL_SIGNAL);
+            libc::sigaddset(trap_signals.as_mut_ptr(), INTERRUPT_SIGNAL);
+            libc::sigaddset(trap_signals.as_mut_ptr(), ALARM_SIGNAL);
+            libc::pthread_sigmask(
+                libc::SIG_BLOCK,
+                trap_signals.as_ptr(),
+                creator_mask.as_mut_ptr(),
+            );
+
             // Creating the thread initializes the last field of thread context, the `thread_id`.
             libc::pthread_create(
                 core::ptr::addr_of_mut!((*context).thread_id),
@@ -148,6 +166,11 @@ impl ContextInfo for VirtualContext {
                 context as *mut _,
             );
 
+            libc::pthread_sigmask(
+                libc::SIG_SETMASK,
+                creator_mask.as_ptr(),
+                core::ptr::null_mut(),
+            );
             libc::pthread_attr_destroy(attr.as_mut_ptr());
 
             // Set thread name to RTOS thread name
