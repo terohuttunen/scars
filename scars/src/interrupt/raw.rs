@@ -42,8 +42,10 @@ pub(crate) struct RawInterruptHandler {
     #[cfg(feature = "raii-locks")]
     pub(crate) lock_priority: AtomicPriorityOpt,
 
-    // Effective priority of the thread. This is the maximum of the base priority and the
-    // priority of any lock held by the thread.
+    /// Effective priority: the maximum of the ceilings held and the base
+    /// priority, which is the running event handler's priority while
+    /// `current_event_handler` is set. Recomputed by `update_priority`
+    /// whenever one of them changes, in the handler's own context.
     pub(crate) priority: AtomicPriority,
 
     // The kernel must keep track of owned ceiling locks also in interrupt handlers,
@@ -180,11 +182,32 @@ impl RawInterruptHandler {
         self as *const RawInterruptHandler
     }
 
+    /// Make `event_handler` the running event handler, or none for null,
+    /// and return the previous one. Its priority is the base of the
+    /// effective priority while it runs.
+    ///
+    /// # Safety
+    /// `event_handler` is null or points at a `'static` event handler.
+    pub(crate) unsafe fn switch_event_handler(
+        &self,
+        event_handler: *const RawEventHandler,
+    ) -> *const RawEventHandler {
+        let prev = self.current_event_handler.replace(event_handler);
+        self.update_priority();
+        prev
+    }
+
     /// Update effective priority based on base, lock, and nesting lock priorities
     fn update_priority(&self) {
         let nesting_lock_priority = self.nesting_lock_priority.load(Ordering::SeqCst);
 
-        let new_priority = self.base_priority.max_valid(nesting_lock_priority);
+        // SAFETY: `current_event_handler` is null or set by
+        // `switch_event_handler` to a `'static` event handler.
+        let base_priority = match unsafe { self.current_event_handler.get().as_ref() } {
+            Some(event_handler) => event_handler.priority(),
+            None => self.base_priority,
+        };
+        let new_priority = base_priority.max_valid(nesting_lock_priority);
         #[cfg(feature = "raii-locks")]
         let new_priority = new_priority.max_valid(self.lock_priority.load(Ordering::SeqCst));
 
