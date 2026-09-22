@@ -411,6 +411,11 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "async_join_in_thread_task"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
 name = "async_join_from_thread"
 harness = false
 required-features = ["async", "multithreading"]

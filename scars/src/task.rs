@@ -377,6 +377,10 @@ impl<T> JoinHandle<T> {
     /// for an unfinished task on a [`ThreadExecutor`] this thread drives:
     /// the task advances only in this thread's `block_on`, which the wait
     /// never reaches.
+    ///
+    /// The wait takes the thread's `EXECUTOR_WAKEUP_EVENT`, which also
+    /// carries the wakes of a [`ThreadExecutor`] the thread drives. A
+    /// join that waited sends the event to the thread again on return.
     #[cfg(feature = "multithreading")]
     pub fn join(mut self) -> T {
         let thread = match Scheduler::current_execution_context() {
@@ -388,12 +392,18 @@ impl<T> JoinHandle<T> {
 
         let raw = self.raw.take().expect("JoinHandle already joined");
         let waker = thread.waker();
+        let mut waited = false;
 
         loop {
             let mut output = Poll::Pending;
             // SAFETY: `T` is the output type the spawn path erased.
             unsafe { raw.try_read_output(&mut output, &waker) };
             if let Poll::Ready(output) = output {
+                // A join from a task on a thread executor returns into
+                // its poll cycle, whose next wait is for the event.
+                if waited {
+                    thread.send_events(EXECUTOR_WAKEUP_EVENT);
+                }
                 return output;
             }
 
@@ -414,6 +424,7 @@ impl<T> JoinHandle<T> {
             let mut context =
                 WaitEvents::with_options(EXECUTOR_WAKEUP_EVENT, EventOptions::wait_any());
             let _ = context.wait();
+            waited = true;
         }
     }
 
