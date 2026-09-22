@@ -1,6 +1,6 @@
 use super::IDLE_THREAD_ID;
 use super::{RawThread, ThreadExecutionState, ThreadFn, ThreadRef};
-use crate::kernel::hal::Context;
+use crate::kernel::hal::{Context, CoreId};
 use crate::kernel::stack::StackRefMut;
 use crate::local::{ConstLocalCell, LocalCell};
 use crate::priority::Priority;
@@ -78,14 +78,15 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
         }
     }
 
-    /// Attach `closure` and place the thread directly in the `Running`
-    /// state, returning its raw handle. For a core's idle thread: the
-    /// initial execution context, set up before the scheduler exists,
-    /// so it bypasses the scheduler start/resume path. The preempt lock
-    /// (whose acquire reads the not-yet-installed scheduler) cannot be
-    /// taken; the builder's `&'static mut` provides the exclusion for
-    /// the state write.
-    pub(crate) fn attach_running(self, closure: F) -> &'static RawThread {
+    /// Attach `closure`, bind the thread to `core`, and place it
+    /// directly in the `Running` state, returning its raw handle. For
+    /// `core`'s idle thread: the initial execution context, set up
+    /// before the scheduler exists, so it bypasses the scheduler
+    /// start/resume path. The preempt lock (whose acquire reads the
+    /// not-yet-installed scheduler) cannot be taken; the builder's
+    /// `&'static mut` provides the exclusion for the writes.
+    pub(crate) fn attach_running(self, core: CoreId, closure: F) -> &'static RawThread {
+        self.thread.core = core;
         *self.thread.state.get_mut() = ThreadExecutionState::Running;
         self.attach(closure).raw()
     }

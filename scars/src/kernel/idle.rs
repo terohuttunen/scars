@@ -59,7 +59,7 @@ pub(crate) fn init_idle_thread(core: CoreId) -> &'static RawThread {
 
     let idle_static: &'static Thread<IDLE_THREAD_PRIO, IdleFn> = &IDLE_THREADS[core.as_usize()];
     let idle_stack = IDLE_STACKS[core.as_usize()].init();
-    idle_static.init(idle_stack).attach_running(|| idle())
+    idle_static.init(idle_stack).attach_running(core, || idle())
 }
 
 fn idle() -> ! {

@@ -116,6 +116,11 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "cross_core_event_pingpong"
+harness = false
+required-features = ["multi-core", "multithreading"]
+
+[[test]]
 name = "event_handler_cross_core"
 harness = false
 required-features = ["multi-core"]
