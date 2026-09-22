@@ -46,6 +46,11 @@ harness = false
 required-features = ["async", "raii-locks"]
 
 [[test]]
+name = "async_mutex_thread_executor"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
 name = "async_condvar_cancel"
 harness = false
 required-features = ["async", "multithreading", "raii-locks", "priority-inheritance"]

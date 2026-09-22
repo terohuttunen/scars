@@ -340,8 +340,10 @@ impl ExecutorHandle {
         (self.vtable.consume_all_events)(self.executor, mask)
     }
 
-    /// Queue `task` for the executor's next poll cycle. Any context;
-    /// idempotent. `task` must belong to this executor.
+    /// Queue `task` for the executor's next poll cycle. Sends no
+    /// notification: the cycle runs on the executor's next
+    /// [`notify`](Self::notify). Any context; idempotent. `task` must
+    /// belong to this executor.
     pub fn resume_task(&self, task: Pin<&RawTask>) {
         (self.vtable.resume_task)(self.executor, task);
     }
@@ -421,7 +423,8 @@ pub trait Executor: Sized + 'static {
     /// [`ExecutorHandle::supports_events`].
     const SUPPORTS_EVENTS: bool = false;
 
-    /// Queue `task` for the next poll cycle. Any context; idempotent.
+    /// Queue `task` for the next poll cycle without notifying the
+    /// polling context. Any context; idempotent.
     fn resume_task(&'static self, task: Pin<&RawTask>);
 
     #[doc(hidden)]

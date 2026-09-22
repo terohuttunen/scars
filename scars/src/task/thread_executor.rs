@@ -166,7 +166,7 @@ impl Executor for RawThreadExecutor {
         Ok(())
     }
     fn resume_task(&'static self, task: Pin<&RawTask>) {
-        Self::resume_task(self, task);
+        self.raw.resume_task(task);
     }
 }
 
