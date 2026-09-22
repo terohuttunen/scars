@@ -52,11 +52,22 @@ pub struct VirtualContext {
 
     pub stack_top_ptr: Cell<*const u8>,
 
+    /// The stack the thread's signal handlers run on: the traps, the
+    /// virtual interrupts and the alarm, nested to the depth the
+    /// signal masks allow, each with a signal frame of a few KB. Kept
+    /// off the RTOS thread's stack, which is sized for the thread's
+    /// own frames. Allocated by `init`, installed by
+    /// `thread_main_wrapper`, never freed.
+    signal_stack: *mut u8,
+
     /// Whether `ALARM_SIGNAL` was blocked before the outermost
     /// `acquire`: a signal handler's `sa_mask` holds it for the
     /// handler's duration, and `restore` leaves it held.
     pub(crate) alarm_held: Cell<bool>,
 }
+
+/// Size of a thread's signal stack.
+const SIGNAL_STACK_SIZE: usize = 256 * 1024;
 
 impl VirtualContext {
     unsafe fn is_resumed(&self) -> bool {
@@ -138,6 +149,7 @@ impl ContextInfo for VirtualContext {
             (*context).main_fn = main_fn;
             (*context).argument = argument.map(|a| NonNull::new_unchecked(a as *mut _));
             (*context).stack_top_ptr.set(stack_ptr);
+            (*context).signal_stack = std::vec![0u8; SIGNAL_STACK_SIZE].leak().as_mut_ptr();
             (*context).alarm_held.set(false);
 
             // The pthread inherits the creator's signal mask. The trap,
@@ -187,8 +199,8 @@ impl core::fmt::Debug for VirtualContext {
 }
 
 /// Wrapper for the pthread main: suspends until the scheduler resumes
-/// the thread, unblocks trap/alarm signals, then enters the RTOS thread
-/// body.
+/// the thread, installs the signal stack, unblocks the trap, interrupt
+/// and alarm signals, then enters the RTOS thread body.
 extern "C" fn thread_main_wrapper(arg: *mut libc::c_void) -> *mut libc::c_void {
     let context = unsafe { &mut *(arg as *mut VirtualContext) };
     // Wait for resume from trap signal handler
@@ -196,6 +208,18 @@ extern "C" fn thread_main_wrapper(arg: *mut libc::c_void) -> *mut libc::c_void {
     INTERRUPTS_ENABLED.store(true, Ordering::SeqCst);
 
     unsafe {
+        let signal_stack = libc::stack_t {
+            ss_sp: context.signal_stack as *mut libc::c_void,
+            ss_flags: 0,
+            ss_size: SIGNAL_STACK_SIZE,
+        };
+        if libc::sigaltstack(&signal_stack, core::ptr::null_mut()) != 0 {
+            fault!(SimulatorErrorKind::ThreadStackInitFailed {
+                name: context.name,
+                stack_size: SIGNAL_STACK_SIZE
+            });
+        }
+
         let mut set = MaybeUninit::uninit();
         libc::sigemptyset(set.as_mut_ptr());
         libc::sigaddset(set.as_mut_ptr(), SYSCALL_SIGNAL);

@@ -30,8 +30,9 @@ pub(crate) const SIMULATOR_CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
 /// Install `trap_signal_handler` for `signal`, additionally masking
 /// every signal in `also_block` while the handler runs. `extra_flags`
 /// is OR'd into `sa_flags` on top of the always-required
-/// `SA_SIGINFO`. Pass `SA_NODEFER` on signals whose handler may
-/// re-enter itself (virtual-interrupt nesting).
+/// `SA_SIGINFO` and `SA_ONSTACK`, which runs the handler on the
+/// thread's signal stack. Pass `SA_NODEFER` on signals whose handler
+/// may re-enter itself (virtual-interrupt nesting).
 pub(crate) unsafe fn install_handler(
     signal: libc::c_int,
     also_block: &[libc::c_int],
@@ -51,7 +52,7 @@ pub(crate) unsafe fn install_handler(
         let sigaction = libc::sigaction {
             sa_sigaction: trap_signal_handler as *const () as libc::sighandler_t,
             sa_mask: mask.assume_init(),
-            sa_flags: libc::SA_SIGINFO | extra_flags,
+            sa_flags: libc::SA_SIGINFO | libc::SA_ONSTACK | extra_flags,
             sa_restorer: None,
         };
         if libc::sigaction(signal, &sigaction, core::ptr::null_mut()) != 0 {

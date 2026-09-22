@@ -366,6 +366,11 @@ harness = false
 required-features = ["khal-sim", "multithreading"]
 
 [[test]]
+name = "async_spawn_interrupt"
+harness = false
+required-features = ["khal-sim", "async", "multithreading"]
+
+[[test]]
 name = "yield"
 harness = false
 required-features = ["multithreading"]
