@@ -2,11 +2,54 @@
 use bit_field::BitField;
 use const_env::from_env;
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
 use scars_khal::*;
 
 global_asm!(include_str!("trap.S"));
+
+/// Take the local lock: mask machine interrupts on the calling hart (`mstatus.MIE`) and
+/// count the nesting in `depth`; the outermost call saves in `saved`
+/// whether they were enabled. `depth` and `saved` are the calling
+/// hart's own, read and written by it alone with interrupts masked, so
+/// `Relaxed` loads and stores suffice.
+///
+/// # Safety
+/// The caller pairs the call with one later `release_local_lock` on the
+/// same hart over the same `depth` and `saved`.
+#[inline]
+pub unsafe fn acquire_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
+    let mstatus: usize;
+    // SAFETY: clears `mstatus.MIE` and reads the previous `mstatus`;
+    // touches no memory.
+    unsafe { asm!("csrrci {}, mstatus, 0b1000", out(reg) mstatus) };
+    let nesting = depth.load(Ordering::Relaxed);
+    if nesting == 0 {
+        saved.store(mstatus & 0b1000 != 0, Ordering::Relaxed);
+    }
+    depth.store(nesting + 1, Ordering::Relaxed);
+}
+
+/// Release one acquisition of the local lock counted in `depth`; the
+/// last sets `mstatus.MIE` again when `saved` holds that it was set.
+/// Panics when the lock is not held.
+///
+/// # Safety
+/// Pairs with an earlier `acquire_local_lock` on the same hart over the
+/// same `depth` and `saved` that no other release has paired with.
+#[inline]
+pub unsafe fn release_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
+    let nesting = depth.load(Ordering::Relaxed);
+    if nesting == 0 {
+        panic!("release_local_lock without acquire_local_lock");
+    }
+    let nesting = nesting - 1;
+    depth.store(nesting, Ordering::Relaxed);
+    if nesting == 0 && saved.load(Ordering::Relaxed) {
+        // SAFETY: the outermost mask found interrupts enabled.
+        unsafe { riscv::register::mstatus::set_mie() }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

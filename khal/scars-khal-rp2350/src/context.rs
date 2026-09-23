@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use scars_arch_cortex_m::{Context as CortexMContext, CortexMFault};
 use scars_khal::CoreController;
 
-use crate::{RP2350, ipi, multicore, sio_cpuid};
+use crate::{RP2350, global_lock, ipi, multicore, sio_cpuid};
 
 /// Per-core current-thread-context slots. Indexed by `sio_cpuid()`.
 /// Read inline by the per-core asm trampolines below (they bake the
@@ -50,6 +50,21 @@ impl CoreController for RP2350 {
         } else {
             ipi::ipi_push(ipi::IPI_SENTINEL);
         }
+    }
+
+    unsafe fn acquire_global_lock() {
+        // SAFETY: the caller's contract.
+        unsafe { global_lock::acquire() }
+    }
+
+    unsafe fn try_acquire_global_lock() -> bool {
+        // SAFETY: the caller's contract.
+        unsafe { global_lock::try_acquire() }
+    }
+
+    unsafe fn release_global_lock() {
+        // SAFETY: the caller's contract.
+        unsafe { global_lock::release() }
     }
 
     #[inline(always)]

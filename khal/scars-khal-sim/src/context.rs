@@ -61,8 +61,8 @@ pub struct VirtualContext {
     signal_stack: *mut u8,
 
     /// Whether `ALARM_SIGNAL` was blocked before the outermost
-    /// `acquire`: a signal handler's `sa_mask` holds it for the
-    /// handler's duration, and `restore` leaves it held.
+    /// `acquire_local_lock`: a signal handler's `sa_mask` holds it for
+    /// the handler's duration, and `release_local_lock` leaves it held.
     pub(crate) alarm_held: Cell<bool>,
 }
 

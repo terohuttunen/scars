@@ -1,16 +1,8 @@
 use super::{LockOps, NestingLock, ScopedLock, TryLockError, Unlock};
-use crate::kernel::hal::{self, CoreId, CoreToken, NUM_CORES, acquire, restore};
-use crate::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use crate::kernel::hal::{self, CoreId, CoreToken, acquire_local_lock, release_local_lock};
+use crate::sync::atomic::{AtomicBool, Ordering};
 use core::marker::PhantomData;
 use core::pin::Pin;
-
-static INTERRUPT_LOCK_NESTING: [AtomicUsize; NUM_CORES] =
-    [const { AtomicUsize::new(0) }; NUM_CORES];
-
-/// Interrupt-enable state from the outermost acquire on each core,
-/// restored when nesting drops to zero.
-static INTERRUPT_LOCK_SAVED: [AtomicBool; NUM_CORES] =
-    [const { AtomicBool::new(false) }; NUM_CORES];
 
 /// CORE-erased interrupt-lock primitive. Mirrors
 /// [`CoreInterruptLock<CORE>`] but stores the core affinity at
@@ -287,26 +279,35 @@ impl<const CORE: CoreId> CoreInterruptLock<CORE> {
     }
 }
 
-// Non-generic helpers shared by `CoreInterruptLock<CORE>::with_core`:
-// one copy of the body regardless of NUM_CORES, and out of line, so a
-// lock section costs two calls where inlining the nesting-counter
-// update and the mask save cost some forty instructions per section.
+// Non-generic helpers shared by `CoreInterruptLock<CORE>::with_core`
+// and the spin locks: one copy of the body regardless of NUM_CORES,
+// and out of line, so a lock section costs two calls where inlining
+// the khal's local lock would cost its nesting update per section.
 
+/// Take the khal's local lock, masking interrupts on the calling core.
+/// The core's interrupt locks, spin locks and every other holder of the
+/// local lock share its nesting; the last release on the core restores
+/// the state from before the first acquisition, whatever order the
+/// holders release in.
+///
+/// # Safety
+/// Paired with one `release_interrupt_lock_inner` on the same core.
 #[inline(never)]
-unsafe fn acquire_interrupt_lock_inner() {
-    let was_enabled = acquire();
-    let core = CoreId::current().as_usize();
-    if INTERRUPT_LOCK_NESTING[core].fetch_add(1, Ordering::Acquire) == 0 {
-        INTERRUPT_LOCK_SAVED[core].store(was_enabled, Ordering::Relaxed);
-    }
+pub(super) unsafe fn acquire_interrupt_lock_inner() {
+    // SAFETY: the caller's pairing, with `release_interrupt_lock_inner`.
+    unsafe { acquire_local_lock() };
 }
 
+/// Release one acquisition of the khal's local lock; see
+/// `acquire_interrupt_lock_inner`.
+///
+/// # Safety
+/// Pairs with a preceding `acquire_interrupt_lock_inner` on the same
+/// core.
 #[inline(never)]
-unsafe fn release_interrupt_lock_inner() {
-    let core = CoreId::current().as_usize();
-    if INTERRUPT_LOCK_NESTING[core].fetch_sub(1, Ordering::Release) == 1 {
-        restore(INTERRUPT_LOCK_SAVED[core].load(Ordering::Relaxed));
-    }
+pub(super) unsafe fn release_interrupt_lock_inner() {
+    // SAFETY: the caller's pairing, with `acquire_interrupt_lock_inner`.
+    unsafe { release_local_lock() };
 }
 
 impl<const CORE: CoreId> LockOps for CoreInterruptLock<CORE> {
@@ -412,7 +413,8 @@ mod tests {
     /// A lock taken inside an already-masked region leaves it masked.
     #[test_case]
     fn release_restores_masked_state() {
-        let outer = acquire();
+        // SAFETY: paired with the release at the end of the test.
+        unsafe { acquire_local_lock() };
         assert!(!interrupt_status());
 
         InterruptLock::with(|_| {
@@ -420,12 +422,14 @@ mod tests {
         });
 
         assert!(!interrupt_status(), "release unmasked a masked region");
-        restore(outer);
+        // SAFETY: pairs with the acquisition at the start of the test.
+        unsafe { release_local_lock() };
     }
 
+    #[cfg(feature = "khal-test")]
     #[test_case]
     fn release_restores_unmasked_state() {
-        restore(true);
+        crate::khal::set_interrupts_enabled(true);
         assert!(interrupt_status());
 
         InterruptLock::with(|_| {
@@ -433,13 +437,14 @@ mod tests {
         });
 
         assert!(interrupt_status(), "release must unmask again");
-        let _ = acquire();
+        crate::khal::set_interrupts_enabled(false);
     }
 
     /// Only the release that drops nesting to zero restores.
     #[test_case]
     fn nested_release_restores_at_depth_zero() {
-        let outer = acquire();
+        // SAFETY: paired with the release at the end of the test.
+        unsafe { acquire_local_lock() };
 
         InterruptLock::with(|_| {
             InterruptLock::with(|_| {
@@ -449,6 +454,27 @@ mod tests {
         });
 
         assert!(!interrupt_status(), "release unmasked a masked region");
-        restore(outer);
+        // SAFETY: pairs with the acquisition at the start of the test.
+        unsafe { release_local_lock() };
+    }
+
+    /// Masks released out of order keep interrupts masked until the
+    /// last release.
+    #[cfg(feature = "khal-test")]
+    #[test_case]
+    fn out_of_order_release_restores_at_the_last() {
+        crate::khal::set_interrupts_enabled(true);
+
+        let lock = InterruptLock::new(CoreId::current());
+        let first = lock.lock();
+        // SAFETY: paired with the release below.
+        unsafe { acquire_local_lock() };
+        drop(first);
+        assert!(!interrupt_status(), "an open mask was released");
+        // SAFETY: pairs with the acquisition above.
+        unsafe { release_local_lock() };
+
+        assert!(interrupt_status(), "the last release must unmask");
+        crate::khal::set_interrupts_enabled(false);
     }
 }

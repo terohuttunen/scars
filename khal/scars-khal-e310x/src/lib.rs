@@ -4,6 +4,7 @@ use const_env::from_env;
 use core::arch::global_asm;
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, AtomicU32};
 use defmt_semihosting as _;
 use riscv::register::mstatus;
 use scars_arch_riscv::RISCV32;
@@ -76,13 +77,15 @@ impl InterruptController for E310x {
 
     #[inline(always)]
     fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let previous_priority = Self::instance().plic.priority[interrupt_number as usize]
             .read()
             .bits() as u8;
         Self::instance().plic.priority[interrupt_number as usize]
             .write(|w| unsafe { w.bits(prio as u32) });
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
         previous_priority
     }
 
@@ -122,7 +125,10 @@ impl InterruptController for E310x {
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number as u16);
         Self::set_interrupt_threshold(interrupt_prio);
-        Self::restore(true);
+        // The trap entry cleared `mstatus.MIE`; setting it lets a
+        // higher-priority interrupt preempt the handler. The local lock
+        // is not held: the interrupted context had interrupts enabled.
+        unsafe { mstatus::set_mie() };
         InterruptClaim {
             interrupt_number,
             restore_threshold,
@@ -130,10 +136,10 @@ impl InterruptController for E310x {
     }
 
     fn complete_interrupt(claim: Self::InterruptClaim) {
-        // `claim_interrupt` enabled nesting with `restore(true)`.
-        // Do the opposite here and disable interrupts again for
-        // trap exit.
-        Self::acquire();
+        // `claim_interrupt` set `mstatus.MIE` for nesting; the trap exit
+        // runs with it clear, and its `mret` restores the interrupted
+        // context's state.
+        unsafe { mstatus::clear_mie() };
         Self::set_interrupt_threshold(claim.restore_threshold);
         Self::instance()
             .plic
@@ -142,21 +148,25 @@ impl InterruptController for E310x {
     }
 
     fn enable_interrupt(interrupt_number: u16) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let enable_index = interrupt_number as usize / 32;
         let mut bits = Self::instance().plic.enable[enable_index].read().bits();
         bits |= 1 << (interrupt_number % 32);
         Self::instance().plic.enable[enable_index].write(|w| unsafe { w.bits(bits) });
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 
     fn disable_interrupt(interrupt_number: u16) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let enable_index = interrupt_number as usize / 32;
         let mut bits = Self::instance().plic.enable[enable_index].read().bits();
         bits &= !(1 << (interrupt_number % 32));
         Self::instance().plic.enable[enable_index].write(|w| unsafe { w.bits(bits) });
-        Self::restore(restore_state)
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() }
     }
 
     #[inline(always)]
@@ -166,22 +176,26 @@ impl InterruptController for E310x {
     }
 
     #[inline(always)]
-    fn acquire() -> bool {
-        let mut mstatus: usize;
-        unsafe {
-            core::arch::asm!("csrrci {}, mstatus, 0b1000", out(reg) mstatus);
-            core::mem::transmute::<_, mstatus::Mstatus>(mstatus).mie()
-        }
+    unsafe fn acquire_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { scars_arch_riscv::acquire_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 
     #[inline(always)]
-    fn restore(restore_state: bool) {
-        // Only re-enable interrupts if they were enabled before the critical section.
-        if restore_state {
-            unsafe { riscv::register::mstatus::set_mie() }
-        }
+    unsafe fn release_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 }
+
+/// Local-lock nesting of the hart, counted by `acquire_local_lock` and
+/// `release_local_lock`.
+static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// Whether interrupts were enabled at the outermost `acquire_local_lock`.
+static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
+
+scars_khal::critical_section_impl!(E310x);
 
 impl AlarmClockController for E310x {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
@@ -210,7 +224,8 @@ impl AlarmClockController for E310x {
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
         let at = at.unwrap_or(u64::MAX);
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         // First set high-word to maximum value to prevent triggering the timer
         // with old high-word and new low-word.
         Self::instance()
@@ -227,7 +242,8 @@ impl AlarmClockController for E310x {
             .clint
             .mtimecmph
             .write(|w| unsafe { w.bits((at >> 32) as u32) });
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 }
 

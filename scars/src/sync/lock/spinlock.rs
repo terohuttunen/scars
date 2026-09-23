@@ -5,38 +5,49 @@
 //! thread switches, neither of which another core observes. `SpinLock`
 //! is for state a second core can reach.
 //!
-//! Acquisition masks interrupts on the calling core, then busy-waits on
-//! an atomic flag. Masking excludes the interrupts and threads of this
-//! core and keeps the holder from being preempted mid-section; the flag
-//! excludes the other cores. Release clears the flag and restores the
-//! interrupt state saved at acquisition.
+//! Acquisition masks interrupts on the calling core, then takes the
+//! platform's global lock, which excludes the other cores
+//! (`CoreController::acquire_global_lock`). Masking excludes the
+//! interrupts and threads of this core and keeps the holder from being
+//! preempted mid-section. The masking is the khal's local lock, counted
+//! per core with the interrupt locks and every other holder on the
+//! core: the last release restores the interrupt state from before the
+//! first acquisition, in whatever order the guards drop.
 //!
-//! The lock is not recursive: a second acquire on a core that already
-//! holds it spins forever, because interrupts are masked and nothing on
-//! that core can reach the release. There is no ceiling or inheritance
-//! protocol bounding how long a waiter spins — it spins for the whole
-//! of the holder's critical section. Keep sections short and do not
-//! block while holding one.
+//! The global lock is one per platform, re-entrant on the holding core.
+//! Every spin lock takes it, and so does the platform's
+//! `critical-section` implementation where the khal provides one: they
+//! exclude each other across cores, and a core holding one takes
+//! another without waiting. A waiter spins for the whole of the
+//! holder's section, with no ceiling or inheritance protocol bounding
+//! it. Keep sections short and do not block while holding one.
+//!
+//! The instance's flag marks it held. Only the core holding the global
+//! lock reaches it, so a set flag means the calling core holds this
+//! lock already: `lock` raises `RecursiveLock` and `try_lock` returns
+//! `WouldBlock`. `try_lock` also returns `WouldBlock` while another
+//! core holds the global lock.
 //!
 //! `SpinLock` implements [`LockOps`] and [`ScopedLock`] but not
 //! [`NestingLock`](super::NestingLock), so it backs
 //! [`Guarded`](crate::sync::Guarded) but none of the key-token types
 //! such as [`Protected`](crate::sync::Protected).
 
+use super::interrupt_lock::{acquire_interrupt_lock_inner, release_interrupt_lock_inner};
 use super::{LockOps, ScopedLock, TryLockError, TryLockResult, Unlock};
-use crate::kernel::hal;
+use crate::kernel::hal::{acquire_global_lock, release_global_lock, try_acquire_global_lock};
 use crate::sync::atomic::{AtomicBool, Ordering};
 use core::marker::PhantomData;
 
 pub struct SpinLock {
+    /// Set while a guard holds the lock. Read and written under the
+    /// global lock alone, which orders the accesses across cores, so
+    /// `Relaxed` suffices.
     locked: AtomicBool,
 }
 
 pub struct SpinLockGuard<'a> {
     lock: &'a SpinLock,
-    /// Interrupt-enable state from before this guard masked interrupts,
-    /// restored on release.
-    saved: bool,
     /// Whether this guard still owns the lock. `Unlock::unlock` clears
     /// it so a later `Drop` releases nothing a second time.
     held: bool,
@@ -50,49 +61,67 @@ impl SpinLock {
         }
     }
 
-    /// Busy-wait for the flag. Interrupts must already be masked on the
-    /// calling core.
-    #[inline]
-    fn spin_acquire(&self) {
-        while self.locked.swap(true, Ordering::Acquire) {
-            while self.locked.load(Ordering::Relaxed) {
-                core::hint::spin_loop();
-            }
+    /// Mask interrupts, take the global lock, and mark this lock held.
+    /// Raises `RecursiveLock` when the calling core holds it already.
+    fn acquire(&self) {
+        // SAFETY: paired with `SpinLockGuard::release`, on this core: the
+        // guard is `!Send`.
+        unsafe { acquire_interrupt_lock_inner() };
+        // SAFETY: the local lock taken above is held until
+        // `SpinLockGuard::release` releases it, after the global release
+        // this acquisition pairs with.
+        unsafe { acquire_global_lock() };
+        if self.locked.swap(true, Ordering::Relaxed) {
+            crate::runtime_error!(RuntimeError::RecursiveLock);
         }
     }
 
     pub fn lock(&self) -> SpinLockGuard<'_> {
-        let saved = hal::acquire();
-        self.spin_acquire();
+        self.acquire();
         SpinLockGuard {
             lock: self,
-            saved,
             held: true,
             _phantom: PhantomData,
         }
     }
 
     pub fn try_lock(&self) -> TryLockResult<SpinLockGuard<'_>> {
-        let saved = hal::acquire();
-        if self.locked.swap(true, Ordering::Acquire) {
-            hal::restore(saved);
-            Err(TryLockError::WouldBlock)
-        } else {
-            Ok(SpinLockGuard {
-                lock: self,
-                saved,
-                held: true,
-                _phantom: PhantomData,
-            })
+        // SAFETY: paired with a release below on failure, or with the
+        // guard's release on success, as in `acquire`.
+        unsafe { acquire_interrupt_lock_inner() };
+        // SAFETY: as in `acquire`; a `false` return takes nothing.
+        if !unsafe { try_acquire_global_lock() } {
+            // SAFETY: pairs with the acquisition above.
+            unsafe { release_interrupt_lock_inner() };
+            return Err(TryLockError::WouldBlock);
         }
+        if self.locked.swap(true, Ordering::Relaxed) {
+            // SAFETY: pairs with the global acquisition above, under the
+            // local lock.
+            unsafe { release_global_lock() };
+            // SAFETY: pairs with the acquisition above.
+            unsafe { release_interrupt_lock_inner() };
+            return Err(TryLockError::WouldBlock);
+        }
+        Ok(SpinLockGuard {
+            lock: self,
+            held: true,
+            _phantom: PhantomData,
+        })
     }
 }
 
 impl SpinLockGuard<'_> {
     fn release(&mut self) {
         self.held = false;
-        self.lock.locked.store(false, Ordering::Release);
-        hal::restore(self.saved);
+        self.lock.locked.store(false, Ordering::Relaxed);
+        // SAFETY: pairs with the global acquisition in `lock`, `try_lock`
+        // or `relock` that set `held`, under the local lock released
+        // next.
+        unsafe { release_global_lock() };
+        // SAFETY: pairs with the acquisition in `lock`, `try_lock` or
+        // `relock` that set `held`, on this core.
+        unsafe { release_interrupt_lock_inner() };
     }
 }
 
@@ -133,8 +162,7 @@ impl Unlock for SpinLockGuard<'_> {
         if self.held {
             crate::runtime_error!(RuntimeError::RecursiveLock);
         }
-        self.saved = hal::acquire();
-        self.lock.spin_acquire();
+        self.lock.acquire();
         self.held = true;
     }
 }

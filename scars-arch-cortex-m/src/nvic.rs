@@ -8,6 +8,7 @@
 //! and the Cortex-M hardware convention (lower value = higher
 //! priority, MSB-aligned in an 8-bit register).
 
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use cortex_m::peripheral::{NVIC, SCB};
 use cortex_m::register::{basepri, primask};
 
@@ -83,15 +84,21 @@ pub fn interrupts_enabled() -> bool {
     primask::read().is_active()
 }
 
+/// Mask interrupts on the calling core (PRIMASK); `true` when they were
+/// enabled before. The raw operation under `acquire_local_lock`, which
+/// counts the nesting.
 #[inline]
-pub fn acquire_critical_section() -> bool {
+pub fn mask_interrupts() -> bool {
     let was = interrupts_enabled();
     cortex_m::interrupt::disable();
     was
 }
 
+/// Unmask interrupts on the calling core when `restore_state` is
+/// `true`, the value a `mask_interrupts` returned; `false` leaves them
+/// masked.
 #[inline]
-pub fn restore_critical_section(restore_state: bool) {
+pub fn restore_interrupts(restore_state: bool) {
     if restore_state {
         unsafe { cortex_m::interrupt::enable() }
         // The preempt-lock release path pends PendSV *inside* this masked
@@ -101,5 +108,43 @@ pub fn restore_critical_section(restore_state: bool) {
         // PendSV is taken before any following instruction.
         cortex_m::asm::dsb();
         cortex_m::asm::isb();
+    }
+}
+
+/// Mask interrupts on the calling core and count the nesting in
+/// `depth`; the outermost call saves in `saved` whether interrupts were
+/// enabled. `depth` and `saved` are the calling core's own, read and
+/// written by that core alone with interrupts masked, so `Relaxed`
+/// loads and stores suffice.
+///
+/// # Safety
+/// The caller pairs the call with one later `release_local_lock` on the
+/// same core over the same `depth` and `saved`.
+#[inline]
+pub unsafe fn acquire_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
+    let was_enabled = mask_interrupts();
+    let nesting = depth.load(Ordering::Relaxed);
+    if nesting == 0 {
+        saved.store(was_enabled, Ordering::Relaxed);
+    }
+    depth.store(nesting + 1, Ordering::Relaxed);
+}
+
+/// Release one acquisition of the local lock counted in `depth`; the
+/// last restores the state in `saved`. Panics when the lock is not held.
+///
+/// # Safety
+/// Pairs with an earlier `acquire_local_lock` on the same core over the
+/// same `depth` and `saved` that no other release has paired with.
+#[inline]
+pub unsafe fn release_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
+    let nesting = depth.load(Ordering::Relaxed);
+    if nesting == 0 {
+        panic!("release_local_lock without acquire_local_lock");
+    }
+    let nesting = nesting - 1;
+    depth.store(nesting, Ordering::Relaxed);
+    if nesting == 0 {
+        restore_interrupts(saved.load(Ordering::Relaxed));
     }
 }

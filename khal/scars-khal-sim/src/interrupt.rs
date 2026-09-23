@@ -24,8 +24,8 @@ pub struct VirtualInterruptController {
     enable: [AtomicBool; MAX_INTERRUPT + 1],
     /// Bit `n` set means IRQ `n` is pending.
     pending: AtomicU32,
-    /// Signals masked by `acquire`/`restore` to disable interrupt-like
-    /// delivery during kernel critical sections.
+    /// Signals masked by `acquire_local_lock`/`release_local_lock` to
+    /// disable interrupt-like delivery during kernel critical sections.
     interrupt_sigmask: libc::sigset_t,
 }
 
@@ -275,33 +275,60 @@ impl InterruptController for Simulator {
         INTERRUPTS_ENABLED.load(Ordering::SeqCst)
     }
 
-    fn acquire() -> bool {
-        let old_state = INTERRUPTS_ENABLED.swap(false, Ordering::SeqCst);
-        if old_state {
-            let mut previous = MaybeUninit::uninit();
-            unsafe {
-                libc::pthread_sigmask(
-                    libc::SIG_BLOCK,
-                    &Self::instance().interrupt_controller.interrupt_sigmask,
-                    previous.as_mut_ptr(),
-                );
-            }
-            // Inside a signal handler the alarm is held by the
-            // handler's `sa_mask`; `restore` leaves it so, since the
-            // handler returns to the mask it was entered with.
-            let alarm_held = unsafe { libc::sigismember(previous.as_ptr(), ALARM_SIGNAL) } == 1;
-            running_thread_context().alarm_held.set(alarm_held);
+    unsafe fn acquire_local_lock() {
+        let was_enabled = mask_interrupt_signals();
+        let nesting = LOCAL_LOCK_DEPTH.load(Ordering::Relaxed);
+        if nesting == 0 {
+            LOCAL_LOCK_SAVED.store(was_enabled, Ordering::Relaxed);
         }
-        old_state
+        LOCAL_LOCK_DEPTH.store(nesting + 1, Ordering::Relaxed);
     }
 
-    fn restore(restore_state: bool) {
-        if restore_state {
+    unsafe fn release_local_lock() {
+        let nesting = LOCAL_LOCK_DEPTH.load(Ordering::Relaxed);
+        if nesting == 0 {
+            panic!("release_local_lock without acquire_local_lock");
+        }
+        let nesting = nesting - 1;
+        LOCAL_LOCK_DEPTH.store(nesting, Ordering::Relaxed);
+        if nesting == 0 && LOCAL_LOCK_SAVED.load(Ordering::Relaxed) {
             INTERRUPTS_ENABLED.store(true, Ordering::SeqCst);
             unblock_interrupt_signals(!running_thread_context().alarm_held.get());
-            Self::deliver_deferred_service_call();
+            Simulator::deliver_deferred_service_call();
         }
     }
+}
+
+/// Local-lock nesting of the simulated core, counted by `acquire_local_lock` and
+/// `release_local_lock`. Read and written with the interrupt signals
+/// blocked, so `Relaxed` suffices.
+static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// Whether interrupts were enabled at the outermost `acquire_local_lock`.
+static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
+
+/// Clear `INTERRUPTS_ENABLED` and block the interrupt-like signals in
+/// the calling thread's mask; `true` when they were enabled. Records
+/// whether the alarm was held before, which the release keeps.
+fn mask_interrupt_signals() -> bool {
+    let old_state = INTERRUPTS_ENABLED.swap(false, Ordering::SeqCst);
+    if old_state {
+        let mut previous = MaybeUninit::uninit();
+        unsafe {
+            libc::pthread_sigmask(
+                libc::SIG_BLOCK,
+                &Simulator::instance().interrupt_controller.interrupt_sigmask,
+                previous.as_mut_ptr(),
+            );
+        }
+        // Inside a signal handler the alarm is held by the
+        // handler's `sa_mask`; `release_local_lock` leaves it so,
+        // since the handler returns to the mask it was entered
+        // with.
+        let alarm_held = unsafe { libc::sigismember(previous.as_ptr(), ALARM_SIGNAL) } == 1;
+        running_thread_context().alarm_held.set(alarm_held);
+    }
+    old_state
 }
 
 /// Unblock `INTERRUPT_SIGNAL`, and `ALARM_SIGNAL` when `alarm` is set,

@@ -154,7 +154,7 @@ impl CoreController for Simulator {
         {
             // The service call stands in for PendSV, which PRIMASK and
             // BASEPRI gate. A critical section or a raised threshold in
-            // thread context defers it until `restore` or
+            // thread context defers it until `release_local_lock` or
             // `set_interrupt_threshold` drops the mask. Inside a signal
             // handler that blocks SYSCALL_SIGNAL the signal itself waits
             // for the handler to return, so it is sent.

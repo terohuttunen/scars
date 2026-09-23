@@ -92,6 +92,11 @@ pub struct TestHal {
     enable: [AtomicBool; NUM_IRQ],
     pending: AtomicU32,
     interrupts_enabled: AtomicBool,
+    /// Local-lock nesting, counted by `acquire_local_lock` and
+    /// `release_local_lock`.
+    local_lock_depth: AtomicU32,
+    /// Whether interrupts were enabled at the outermost `acquire_local_lock`.
+    local_lock_saved: AtomicBool,
     // Core / flow.
     current_context: AtomicPtr<TestContext>,
     service_pending: AtomicBool,
@@ -112,6 +117,8 @@ impl TestHal {
             enable: [FALSE; NUM_IRQ],
             pending: AtomicU32::new(0),
             interrupts_enabled: AtomicBool::new(false),
+            local_lock_depth: AtomicU32::new(0),
+            local_lock_saved: AtomicBool::new(false),
             current_context: AtomicPtr::new(core::ptr::null_mut()),
             service_pending: AtomicBool::new(false),
             manual_pump: AtomicBool::new(false),
@@ -238,6 +245,14 @@ pub fn advance(delta: u64) {
     advance_to(now.saturating_add(delta));
 }
 
+/// Set the modeled interrupt-enable state directly, as a real core's
+/// boot or trap entry does, outside the counted
+/// `acquire_local_lock`/`release_local_lock` pairs. For a test that needs a
+/// starting state; the local lock is not held.
+pub fn set_interrupts_enabled(enabled: bool) {
+    hal().interrupts_enabled.store(enabled, Ordering::SeqCst);
+}
+
 /// When `true`, `syscall`/`advance` no longer auto-drain service calls, so
 /// a test can observe the pre-switch state and call [`pump`] itself.
 pub fn set_manual_pump(manual: bool) {
@@ -266,6 +281,8 @@ pub fn reset() {
     h.threshold.store(0, Ordering::SeqCst);
     h.pending.store(0, Ordering::SeqCst);
     h.interrupts_enabled.store(false, Ordering::SeqCst);
+    h.local_lock_depth.store(0, Ordering::SeqCst);
+    h.local_lock_saved.store(false, Ordering::SeqCst);
     h.service_pending.store(false, Ordering::SeqCst);
     h.manual_pump.store(false, Ordering::SeqCst);
     if let Ok(mut log) = h.switch_log.lock() {

@@ -3,7 +3,7 @@
 
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use cortex_m_rt::entry;
 pub use defmt::println as printk;
 pub use defmt::println as printkln;
@@ -185,15 +185,26 @@ impl InterruptController for STM32F0 {
     }
 
     #[inline(always)]
-    fn acquire() -> bool {
-        nvic::acquire_critical_section()
+    unsafe fn acquire_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { nvic::acquire_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 
     #[inline(always)]
-    fn restore(restore_state: bool) {
-        nvic::restore_critical_section(restore_state)
+    unsafe fn release_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { nvic::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 }
+
+/// Local-lock nesting of the core, counted by `acquire_local_lock` and
+/// `release_local_lock`.
+static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// Whether interrupts were enabled at the outermost `acquire_local_lock`.
+static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
+
+scars_khal::critical_section_impl!(STM32F0);
 
 // STM32F051 interrupt count fits under 32; round up for safety.
 const MAX_INTERRUPT_NUMBER: usize = 32;
@@ -231,7 +242,8 @@ impl AlarmClockController for STM32F0 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         match at {
             None => {
@@ -252,7 +264,8 @@ impl AlarmClockController for STM32F0 {
                 }
             }
         }
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 }
 

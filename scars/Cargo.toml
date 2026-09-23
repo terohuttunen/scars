@@ -116,6 +116,16 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "cross_core_global_lock"
+harness = false
+required-features = ["multi-core", "multithreading"]
+
+[[test]]
+name = "cross_core_print"
+harness = false
+required-features = ["multi-core", "multithreading"]
+
+[[test]]
 name = "cross_core_event_pingpong"
 harness = false
 required-features = ["multi-core", "multithreading"]
@@ -357,6 +367,11 @@ required-features = ["multithreading"]
 
 [[test]]
 name = "interrupt_ceiling_sequence"
+harness = false
+required-features = ["khal-sim", "multithreading"]
+
+[[test]]
+name = "interrupt_mask_guard_order"
 harness = false
 required-features = ["khal-sim", "multithreading"]
 

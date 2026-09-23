@@ -16,6 +16,7 @@ pub use rp235x_pac as pac;
 
 mod alarm;
 mod context;
+mod global_lock;
 mod interrupt;
 mod ipi;
 mod multicore;
@@ -26,6 +27,8 @@ pub use interrupt::InterruptClaim;
 /// RP2350 M33 NVIC: 4 bits → 16 priority levels. Exposed at crate
 /// root so `interrupt.rs` can parameterise `nvic::Nvic<PRIO_BITS>`.
 pub(crate) const PRIO_BITS: u8 = pac::NVIC_PRIO_BITS;
+
+scars_khal::critical_section_impl!(RP2350);
 
 /// SIO peripheral base. SIO is a single-cycle IO peripheral aliased
 /// per-core: reading the same address from each core gives that core's

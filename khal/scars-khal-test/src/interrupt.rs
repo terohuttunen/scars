@@ -113,12 +113,23 @@ impl InterruptController for TestHal {
         hal().interrupts_enabled.load(Ordering::SeqCst)
     }
 
-    fn acquire() -> bool {
-        hal().interrupts_enabled.swap(false, Ordering::SeqCst)
+    unsafe fn acquire_local_lock() {
+        let was_enabled = hal().interrupts_enabled.swap(false, Ordering::SeqCst);
+        let nesting = hal().local_lock_depth.load(Ordering::SeqCst);
+        if nesting == 0 {
+            hal().local_lock_saved.store(was_enabled, Ordering::SeqCst);
+        }
+        hal().local_lock_depth.store(nesting + 1, Ordering::SeqCst);
     }
 
-    fn restore(restore_state: bool) {
-        if restore_state {
+    unsafe fn release_local_lock() {
+        let nesting = hal().local_lock_depth.load(Ordering::SeqCst);
+        if nesting == 0 {
+            panic!("release_local_lock without acquire_local_lock");
+        }
+        let nesting = nesting - 1;
+        hal().local_lock_depth.store(nesting, Ordering::SeqCst);
+        if nesting == 0 && hal().local_lock_saved.load(Ordering::SeqCst) {
             hal().interrupts_enabled.store(true, Ordering::SeqCst);
         }
     }

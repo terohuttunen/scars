@@ -13,7 +13,7 @@ doctest = false
 test = false
 
 [dependencies]
-cortex-m = { version = "0.7.7", features = ["critical-section-single-core", "inline-asm"] }
+cortex-m = { version = "0.7.7", features = ["inline-asm"] }
 cortex-m-rt = { version = "0.7.3", features = ["set-vtor"] }
 defmt = "1.0.1"
 defmt-rtt = "1.0.0"

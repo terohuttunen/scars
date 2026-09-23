@@ -16,7 +16,7 @@ bit_field = "0.10.2"
 const_env = "0.1.2"
 defmt = "1.0.1"
 scars-khal = { version = "0.1.0", path = "../scars-khal" }
-riscv = { version = "0.10.1", features = ["critical-section-single-hart"] }
+riscv = "0.10.1"
 aligned = "0.4.2"
 scars-fault = {path = "../scars-fault"}
 semihosting = { version = "0.1.20", optional = true }

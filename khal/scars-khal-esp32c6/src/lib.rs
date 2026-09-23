@@ -4,6 +4,7 @@ use const_env::from_env;
 use core::arch::global_asm;
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, AtomicU32};
 pub use defmt::println as printk;
 pub use defmt::println as printkln;
 use defmt_rtt as _;
@@ -328,12 +329,14 @@ impl InterruptController for Esp32C6 {
 
     #[inline(always)]
     fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let previous = Self::get_interrupt_priority(interrupt_number);
         Self::plic()
             .mxint_pri(interrupt_number as usize)
             .write(|w| unsafe { w.cpu_mxint_pri().bits(prio) });
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
         previous
     }
 
@@ -376,7 +379,10 @@ impl InterruptController for Esp32C6 {
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number);
         Self::set_interrupt_threshold(interrupt_prio);
-        Self::restore(true);
+        // The trap entry cleared `mstatus.MIE`; setting it lets a
+        // higher-priority interrupt preempt the handler. The local lock
+        // is not held: the interrupted context had interrupts enabled.
+        unsafe { mstatus::set_mie() };
         InterruptClaim {
             interrupt_number,
             restore_threshold,
@@ -384,8 +390,10 @@ impl InterruptController for Esp32C6 {
     }
 
     fn complete_interrupt(claim: Self::InterruptClaim) {
-        // `claim_interrupt` enabled nesting with `restore(true)`.
-        Self::acquire();
+        // `claim_interrupt` set `mstatus.MIE` for nesting; the trap exit
+        // runs with it clear, and its `mret` restores the interrupted
+        // context's state.
+        unsafe { mstatus::clear_mie() };
         Self::set_interrupt_threshold(claim.restore_threshold);
         // Edge-triggered lines latch until cleared.
         Self::plic().mxint_clear().write(|w| unsafe {
@@ -395,7 +403,8 @@ impl InterruptController for Esp32C6 {
     }
 
     fn enable_interrupt(interrupt_number: u16) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let plic = Self::plic();
         let bits = plic.mxint_enable().read().cpu_mxint_enable().bits();
         plic.mxint_enable().write(|w| unsafe {
@@ -408,11 +417,13 @@ impl InterruptController for Esp32C6 {
         unsafe {
             core::arch::asm!("csrs mie, {}", in(reg) 1u32 << (interrupt_number & 31));
         }
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 
     fn disable_interrupt(interrupt_number: u16) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let plic = Self::plic();
         let bits = plic.mxint_enable().read().cpu_mxint_enable().bits();
         plic.mxint_enable().write(|w| unsafe {
@@ -422,7 +433,8 @@ impl InterruptController for Esp32C6 {
         unsafe {
             core::arch::asm!("csrc mie, {}", in(reg) 1u32 << (interrupt_number & 31));
         }
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 
     #[inline(always)]
@@ -431,21 +443,26 @@ impl InterruptController for Esp32C6 {
     }
 
     #[inline(always)]
-    fn acquire() -> bool {
-        let mut mstatus: usize;
-        unsafe {
-            core::arch::asm!("csrrci {}, mstatus, 0b1000", out(reg) mstatus);
-            core::mem::transmute::<_, mstatus::Mstatus>(mstatus).mie()
-        }
+    unsafe fn acquire_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { scars_arch_riscv::acquire_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 
     #[inline(always)]
-    fn restore(restore_state: bool) {
-        if restore_state {
-            unsafe { riscv::register::mstatus::set_mie() }
-        }
+    unsafe fn release_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 }
+
+/// Local-lock nesting of the hart, counted by `acquire_local_lock` and
+/// `release_local_lock`.
+static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// Whether interrupts were enabled at the outermost `acquire_local_lock`.
+static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
+
+scars_khal::critical_section_impl!(Esp32C6);
 
 impl AlarmClockController for Esp32C6 {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
@@ -484,7 +501,8 @@ impl AlarmClockController for Esp32C6 {
         // Saturate rather than truncate: `u64::MAX` would keep only
         // the low 52 bits and fire almost immediately.
         let requested = at.unwrap_or(u64::MAX).min(SYSTIMER_MAX_TICKS);
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let systimer = Self::systimer();
         loop {
             let target = requested
@@ -519,7 +537,8 @@ impl AlarmClockController for Esp32C6 {
                 break;
             }
         }
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 }
 

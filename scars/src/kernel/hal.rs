@@ -175,16 +175,44 @@ pub(crate) fn interrupt_status() -> bool {
     <kernel_hal::HAL as InterruptController>::interrupt_status()
 }
 
-#[allow(dead_code)]
+/// # Safety
+/// As [`InterruptController::acquire_local_lock`].
 #[inline(always)]
-pub(crate) fn acquire() -> bool {
-    <kernel_hal::HAL as InterruptController>::acquire()
+pub(crate) unsafe fn acquire_local_lock() {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as InterruptController>::acquire_local_lock() }
 }
 
-#[allow(dead_code)]
+/// # Safety
+/// As [`InterruptController::release_local_lock`].
 #[inline(always)]
-pub(crate) fn restore(restore_state: bool) {
-    <kernel_hal::HAL as InterruptController>::restore(restore_state)
+pub(crate) unsafe fn release_local_lock() {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as InterruptController>::release_local_lock() }
+}
+
+/// # Safety
+/// As [`CoreController::acquire_global_lock`].
+#[inline(always)]
+pub(crate) unsafe fn acquire_global_lock() {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as CoreController>::acquire_global_lock() }
+}
+
+/// # Safety
+/// As [`CoreController::try_acquire_global_lock`].
+#[inline(always)]
+pub(crate) unsafe fn try_acquire_global_lock() -> bool {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as CoreController>::try_acquire_global_lock() }
+}
+
+/// # Safety
+/// As [`CoreController::release_global_lock`].
+#[inline(always)]
+pub(crate) unsafe fn release_global_lock() {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as CoreController>::release_global_lock() }
 }
 
 #[allow(dead_code)]

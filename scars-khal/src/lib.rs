@@ -28,8 +28,9 @@
 //!   - System call handling
 //!   - Error and exception handling
 //!   - Service call mechanism for deferred kernel operations
-//!   - Per-core identity (`current_core_id`, `NUM_CORES`) and cross-core
-//!     service-call dispatch (`pend_service_call_on`)
+//!   - Per-core identity (`current_core_id`, `NUM_CORES`), cross-core
+//!     service-call dispatch (`pend_service_call_on`) and the global
+//!     lock that excludes the other cores (`acquire_global_lock`)
 //!
 //! - [`HardwareAbstractionLayer`]: Combines all controllers into a single interface
 //!
@@ -229,11 +230,10 @@
 //!         false
 //!     }
 //!
-//!     fn acquire() -> bool {
-//!         false
+//!     unsafe fn acquire_local_lock() {
 //!     }
 //!
-//!     fn restore(restore_state: bool) {
+//!     unsafe fn release_local_lock() {
 //!     }
 //! }
 //!
@@ -462,25 +462,33 @@ pub trait InterruptController: Sync {
     /// `true` if interrupts are currently enabled, `false` otherwise.
     fn interrupt_status() -> bool;
 
-    /// Acquires the interrupt lock.
+    /// Takes the local lock, which excludes the other contexts of the
+    /// calling core: masks the core's interrupts and counts the nesting.
+    /// The outermost acquisition saves whether interrupts were enabled
+    /// and masks them, which holds off that core's interrupts and its
+    /// service call; the other cores keep running. Each acquisition pairs
+    /// with one [`release_local_lock`](Self::release_local_lock) on the
+    /// same core, and the pairs may interleave: the count decides when
+    /// interrupts are unmasked, whatever order the pairs close in. Any
+    /// context.
     ///
-    /// This function acquires the interrupt lock, which prevents other interrupts
-    /// from occurring until the lock is released.
-    ///
-    /// # Returns
-    ///
-    /// The previous interrupt status before acquiring the lock.
-    fn acquire() -> bool;
+    /// # Safety
+    /// The caller pairs the call with one later
+    /// [`release_local_lock`](Self::release_local_lock) on the same core,
+    /// before the core switches threads.
+    unsafe fn acquire_local_lock();
 
-    /// Restores the interrupt lock to the previous state.
+    /// Releases one acquisition of the local lock. The outermost release
+    /// restores the interrupt state the outermost
+    /// [`acquire_local_lock`](Self::acquire_local_lock) saved. Panics when
+    /// the calling core does not hold the lock.
     ///
-    /// Can also be used to acquire or release the lock, by passing
-    /// `false` or `true` as the `restore_state` argument.
-    ///
-    /// # Arguments
-    ///
-    /// * `restore_state` - The previous interrupt status to restore.
-    fn restore(restore_state: bool);
+    /// # Safety
+    /// The call pairs with an earlier
+    /// [`acquire_local_lock`](Self::acquire_local_lock) on the same core
+    /// that no other release has paired with: an unpaired release ends
+    /// another holder's lock early.
+    unsafe fn release_local_lock();
 }
 
 pub type Ticks = u64;
@@ -566,6 +574,72 @@ pub trait CoreController: Sync {
     /// [`current_core_id`]: Self::current_core_id
     /// [`pend_service_call`]: Self::pend_service_call
     fn pend_service_call_on(core: u8);
+
+    /// Takes the global lock, which excludes every other core, spinning
+    /// while another core holds it. Re-entrant on the holding core: each
+    /// acquisition pairs with one
+    /// [`release_global_lock`](Self::release_global_lock), and the
+    /// outermost release frees the lock.
+    ///
+    /// An implementation that provides the `critical-section`
+    /// implementation builds it on this lock, so a critical section and
+    /// every other holder of the lock exclude each other across cores.
+    /// The default, for a single-core platform, does nothing; with
+    /// `NUM_CORES` above 1, the defaults of the global lock fail to
+    /// build where the kernel uses them.
+    ///
+    /// # Safety
+    /// The caller holds the local lock
+    /// ([`InterruptController::acquire_local_lock`]) from before the
+    /// acquisition until after the matching release, so no other context
+    /// of the core enters the re-entrant lock in between, and pairs the
+    /// call with one later
+    /// [`release_global_lock`](Self::release_global_lock) on the same
+    /// core.
+    unsafe fn acquire_global_lock() {
+        const {
+            assert!(
+                Self::NUM_CORES == 1,
+                "a multi-core platform implements the global lock"
+            )
+        };
+    }
+
+    /// Takes the global lock unless another core holds it; see
+    /// [`acquire_global_lock`](Self::acquire_global_lock). `false` when
+    /// another core holds it, and nothing is taken. The default returns
+    /// `true`, for a single-core platform alone.
+    ///
+    /// # Safety
+    /// As [`acquire_global_lock`](Self::acquire_global_lock), for a call
+    /// that returns `true`; one that returns `false` pairs with nothing.
+    unsafe fn try_acquire_global_lock() -> bool {
+        const {
+            assert!(
+                Self::NUM_CORES == 1,
+                "a multi-core platform implements the global lock"
+            )
+        };
+        true
+    }
+
+    /// Releases one acquisition of the global lock; see
+    /// [`acquire_global_lock`](Self::acquire_global_lock). The default
+    /// does nothing, for a single-core platform alone.
+    ///
+    /// # Safety
+    /// The call pairs with an earlier acquisition on the same core that
+    /// no other release has paired with, and the caller still holds the
+    /// local lock: an unpaired release frees the lock inside another
+    /// holder's section.
+    unsafe fn release_global_lock() {
+        const {
+            assert!(
+                Self::NUM_CORES == 1,
+                "a multi-core platform implements the global lock"
+            )
+        };
+    }
 
     /// Start the first thread.
     ///
@@ -654,6 +728,49 @@ pub trait CoreController: Sync {
     /// This may be called automatically by hardware or manually by software
     /// depending on the platform implementation.
     fn clear_service_call();
+}
+
+/// Registers the `critical-section` implementation of the khal whose HAL
+/// type is `$hal`, built on its local and global locks.
+///
+/// Acquisition takes the local lock with
+/// [`InterruptController::acquire_local_lock`], then the global lock with
+/// [`CoreController::acquire_global_lock`]; release gives both back in
+/// reverse. The local lock is counted with the kernel's acquisitions, so
+/// the last release on a core unmasks interrupts, whatever order sections
+/// and kernel guards close in; the global lock excludes the other cores,
+/// and the kernel's spin locks take the same lock. The restore token is `()`: the invoking khal depends on
+/// `critical-section` with no restore-state feature, and no other crate in
+/// the build registers an implementation. Invoked once, at the khal's
+/// crate root.
+#[macro_export]
+macro_rules! critical_section_impl {
+    ($hal:ty) => {
+        struct KhalCriticalSection;
+        ::critical_section::set_impl!(KhalCriticalSection);
+
+        // SAFETY: `acquire` returns with the local and global locks held,
+        // which exclude the core's interrupts until the core's last local
+        // release and the other cores until the outermost `release`.
+        unsafe impl ::critical_section::Impl for KhalCriticalSection {
+            unsafe fn acquire() -> ::critical_section::RawRestoreState {
+                // SAFETY: `critical-section` pairs every acquisition with
+                // one `release` on the same core, which releases the lock.
+                unsafe { <$hal as $crate::InterruptController>::acquire_local_lock() };
+                // SAFETY: the local lock is held until `release` releases
+                // it after this acquisition's pair.
+                unsafe { <$hal as $crate::CoreController>::acquire_global_lock() };
+            }
+
+            unsafe fn release(_token: ::critical_section::RawRestoreState) {
+                // SAFETY: pairs with the global acquisition of the
+                // matching `acquire`, under its local lock.
+                unsafe { <$hal as $crate::CoreController>::release_global_lock() };
+                // SAFETY: pairs with the acquisition of the matching `acquire`.
+                unsafe { <$hal as $crate::InterruptController>::release_local_lock() };
+            }
+        }
+    };
 }
 
 pub trait HardwareAbstractionLayer:

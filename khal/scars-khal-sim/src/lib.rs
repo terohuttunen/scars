@@ -45,8 +45,8 @@ pub struct Simulator {
     /// A service call pended from thread context while a critical
     /// section or the interrupt threshold masked it. Set by
     /// `pend_service_call`, taken by `deliver_deferred_service_call`
-    /// from `restore` and `set_interrupt_threshold` once nothing masks
-    /// it. Clear whenever `service_call_pending` is.
+    /// from `release_local_lock` and `set_interrupt_threshold` once
+    /// nothing masks it. Clear whenever `service_call_pending` is.
     service_call_deferred: AtomicBool,
 }
 

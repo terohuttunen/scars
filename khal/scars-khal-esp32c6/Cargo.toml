@@ -15,7 +15,7 @@ test = false
 [dependencies]
 defmt = "1.0.1"
 defmt-rtt = "1.0.0"
-riscv = { version = "0.10.1", features = ["critical-section-single-hart"] }
+riscv = "0.10.1"
 scars-khal = { path = "../../scars-khal" }
 # `semihosting::process::exit` is how a finished test reports its status;
 # probe-rs services the call and exits with it.

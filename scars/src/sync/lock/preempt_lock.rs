@@ -1,5 +1,7 @@
 use super::{LockOps, NestingLock, ScopedLock, TryLockError};
-use crate::kernel::hal::{self, CoreId, CoreToken, NUM_CORES, acquire, pend_service_call, restore};
+use crate::kernel::hal::{
+    self, CoreId, CoreToken, NUM_CORES, acquire_local_lock, pend_service_call, release_local_lock,
+};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use core::marker::PhantomData;
@@ -513,13 +515,15 @@ unsafe fn release_nesting_lock_inner(restore_state: PreemptLockRestoreState) {
         // section or threshold masks it. Either way the actual
         // event-drain / context-switch happens at a safe point after
         // we return from here.
-        let int_restore = acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { acquire_local_lock() };
         let any_pending =
             Scheduler::is_reschedule_pending() || Scheduler::is_deferred_work_pending();
         PREEMPT_LOCK[core].store(core::ptr::null_mut(), Ordering::Release);
         if any_pending {
             pend_service_call();
         }
-        restore(int_restore);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { release_local_lock() };
     }
 }

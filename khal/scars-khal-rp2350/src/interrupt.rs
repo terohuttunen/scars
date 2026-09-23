@@ -5,10 +5,11 @@
 //! (4 bits → 16 levels) and the size of the per-IRQ kernel table
 //! ([`MAX_INTERRUPT_NUMBER`]).
 
+use core::sync::atomic::{AtomicBool, AtomicU32};
 use scars_arch_cortex_m::nvic;
-use scars_khal::{GetInterruptNumber, InterruptController};
+use scars_khal::{CoreController, GetInterruptNumber, InterruptController};
 
-use crate::{PRIO_BITS, RP2350};
+use crate::{PRIO_BITS, RP2350, sio_cpuid};
 
 pub struct InterruptClaim {
     interrupt_number: u8,
@@ -69,15 +70,29 @@ impl InterruptController for RP2350 {
     }
 
     #[inline(always)]
-    fn acquire() -> bool {
-        nvic::acquire_critical_section()
+    unsafe fn acquire_local_lock() {
+        let core = sio_cpuid() as usize;
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { nvic::acquire_local_lock(&LOCAL_LOCK_DEPTH[core], &LOCAL_LOCK_SAVED[core]) }
     }
 
     #[inline(always)]
-    fn restore(restore_state: bool) {
-        nvic::restore_critical_section(restore_state)
+    unsafe fn release_local_lock() {
+        let core = sio_cpuid() as usize;
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { nvic::release_local_lock(&LOCAL_LOCK_DEPTH[core], &LOCAL_LOCK_SAVED[core]) }
     }
 }
+
+/// Mask nesting of each core, indexed by `SIO.CPUID`, counted by
+/// `acquire_local_lock` and `release_local_lock` on that core.
+static LOCAL_LOCK_DEPTH: [AtomicU32; <RP2350 as CoreController>::NUM_CORES] =
+    [const { AtomicU32::new(0) }; <RP2350 as CoreController>::NUM_CORES];
+
+/// Whether interrupts were enabled at each core's outermost
+/// `acquire_local_lock`, indexed by `SIO.CPUID`.
+static LOCAL_LOCK_SAVED: [AtomicBool; <RP2350 as CoreController>::NUM_CORES] =
+    [const { AtomicBool::new(false) }; <RP2350 as CoreController>::NUM_CORES];
 
 // RP2350 has 52 user IRQ lines (0..=51); round up to leave headroom in
 // the kernel's per-IRQ table.

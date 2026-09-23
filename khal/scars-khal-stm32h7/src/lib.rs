@@ -4,6 +4,7 @@
 use core::arch::{asm, naked_asm};
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, AtomicU32};
 use cortex_m::peripheral::{NVIC, SCB, SYST};
 use cortex_m::register::basepri;
 use cortex_m_rt::entry;
@@ -305,15 +306,26 @@ impl InterruptController for STM32H7 {
     }
 
     #[inline(always)]
-    fn acquire() -> bool {
-        nvic::acquire_critical_section()
+    unsafe fn acquire_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { nvic::acquire_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 
     #[inline(always)]
-    fn restore(restore_state: bool) {
-        nvic::restore_critical_section(restore_state)
+    unsafe fn release_local_lock() {
+        // SAFETY: the caller's pairing contract, over this core's count.
+        unsafe { nvic::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 }
+
+/// Local-lock nesting of the core, counted by `acquire_local_lock` and
+/// `release_local_lock`.
+static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// Whether interrupts were enabled at the outermost `acquire_local_lock`.
+static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
+
+scars_khal::critical_section_impl!(STM32H7);
 
 // STM32H753 has up to ~166 interrupts; round up.
 const MAX_INTERRUPT_NUMBER: usize = 168;
@@ -325,13 +337,15 @@ impl AlarmClockController for STM32H7 {
     fn clock_ticks() -> u64 {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         loop {
             let high = tim3.cnt().read().bits();
             let low = tim2.cnt().read().bits();
             let new_high = tim3.cnt().read().bits();
             if new_high == high {
-                Self::restore(restore_state);
+                // SAFETY: pairs with the acquisition above.
+                unsafe { Self::release_local_lock() };
                 return ((high as u64) << 32) + low as u64;
             }
         }
@@ -339,7 +353,8 @@ impl AlarmClockController for STM32H7 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
         match at {
@@ -369,7 +384,8 @@ impl AlarmClockController for STM32H7 {
                 }
             }
         }
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 }
 

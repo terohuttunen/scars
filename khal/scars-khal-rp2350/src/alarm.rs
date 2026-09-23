@@ -79,7 +79,8 @@ impl AlarmClockController for RP2350 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        let restore_state = Self::acquire();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
         let timer = unsafe { &*pac::TIMER0::ptr() };
         // Pick the per-core alarm slot. Each core owns one alarm
         // (ALARM_<cpuid>) and one IRQ (TIMER0_IRQ_<cpuid>); INTE
@@ -125,7 +126,8 @@ impl AlarmClockController for RP2350 {
                 }
             }
         }
-        Self::restore(restore_state);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 }
 
