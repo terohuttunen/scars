@@ -262,7 +262,7 @@ impl RawScheduler {
         let Some(mut window) = state.window else {
             return;
         };
-        let consumed = Duration::from_ticks(current.execution_time.load(Ordering::Relaxed));
+        let consumed = Duration::from_ticks(current.execution_time.load());
         if !window.fired && consumed >= window.start.saturating_add(config.budget) {
             config.sender.send_events(config.events);
             window.fired = true;

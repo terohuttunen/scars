@@ -7,6 +7,8 @@ use crate::cell::LockedCell;
 #[cfg(feature = "execution-time-monitor")]
 use crate::events::sender::EventSender;
 use crate::events::{AtomicEvents, Events, sender::EventReceiver};
+#[cfg(feature = "execution-time")]
+use crate::kernel::core_owned::CoreOwnedU64;
 #[cfg(any(feature = "raii-locks", feature = "priority-inheritance"))]
 use crate::kernel::list::LinkedList;
 use crate::kernel::{
@@ -23,8 +25,6 @@ use crate::sync::InheritanceLock;
 use crate::sync::Protected;
 #[cfg(feature = "raii-locks")]
 use crate::sync::RawCeilingLock;
-#[cfg(feature = "execution-time")]
-use crate::sync::atomic::AtomicU64;
 use crate::sync::atomic::Ordering;
 use crate::sync::{PreemptLock, PreemptLockKey};
 #[cfg(feature = "execution-time")]
@@ -212,9 +212,10 @@ pub(crate) struct RawThread {
     pub current_wait_events: AtomicPtr<WaitEvents>,
 
     // CPU ticks, charged at the interrupt boundaries of the owning core
-    // (`kernel::execution_time`), outside the preempt lock.
+    // (`kernel::execution_time`), outside the preempt lock. Owned by the
+    // thread's core, read by any.
     #[cfg(feature = "execution-time")]
-    pub execution_time: AtomicU64,
+    pub(crate) execution_time: CoreOwnedU64,
 
     // Monitor configuration, set by the builder; `None` without one.
     #[cfg(feature = "execution-time-monitor")]
@@ -281,7 +282,7 @@ impl RawThread {
             #[cfg(feature = "multithreading")]
             current_wait_events: AtomicPtr::new(ptr::null_mut()),
             #[cfg(feature = "execution-time")]
-            execution_time: AtomicU64::new(0),
+            execution_time: CoreOwnedU64::new(0),
             #[cfg(feature = "execution-time-monitor")]
             monitor: None,
             #[cfg(feature = "execution-time-monitor")]
@@ -317,7 +318,7 @@ impl RawThread {
         {
             crate::kernel::execution_time::current_thread_clock(&self.execution_time).0
         } else {
-            Duration::from_ticks(self.execution_time.load(Ordering::Relaxed))
+            Duration::from_ticks(self.execution_time.load())
         }
     }
 }

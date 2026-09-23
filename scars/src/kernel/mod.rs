@@ -1,5 +1,7 @@
 #![allow(unused_imports)]
 pub(crate) mod clock;
+#[cfg(any(feature = "execution-time", test))]
+pub(crate) mod core_owned;
 pub mod exception;
 #[cfg(feature = "execution-time")]
 pub(crate) mod execution_time;

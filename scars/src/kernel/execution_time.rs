@@ -13,14 +13,15 @@
 //! [`Scheduler::start_on`](crate::kernel::scheduler::Scheduler) before the
 //! first thread runs.
 //!
-//! A thread-context reader of the running thread's clock takes
-//! `execution_time + (now - ACCOUNT_START)` as one coherent sample
-//! ([`current_thread_clock`]): a boundary runs to completion between any two
-//! of the reader's loads and moves the origin, so the origin is re-read after
-//! the other loads and the sample retaken while it moved. All accesses to the
-//! origin and the accumulator are `Relaxed`: every writer is a boundary of the
-//! owning core. `INTERRUPT_CLOCK` is read cross-core; a stale read there is a
-//! stale clock, nothing more.
+//! The origin and the accumulators are [`CoreOwnedU64`]s: written by the
+//! owning core alone, read by any core without a lock, and never through
+//! a `critical-section`. A boundary moves the origin and charges an
+//! accumulator under one hold of the core's local lock. A reader of the
+//! running thread's clock takes `execution_time + (now - ACCOUNT_START)`
+//! under the local lock too ([`current_thread_clock`]), so no boundary of
+//! its core lands inside the sample. A read of another core's
+//! `INTERRUPT_CLOCK` or of a thread running there is current as of that
+//! core's last boundary.
 //!
 //! The budget monitor (`execution-time-monitor`) keeps per-thread state in
 //! `RawThread::monitor_state`, under the preempt lock. A window opens at
@@ -35,64 +36,73 @@
 //! never sooner than `MONITOR_MIN_SLACK`. A thread that holds the preempt
 //! lock defers the reschedule, and the event with it.
 
-use crate::kernel::hal::{CoreId, NUM_CORES, clock_ticks};
+use crate::kernel::core_owned::CoreOwnedU64;
+use crate::kernel::hal::{CoreId, NUM_CORES, acquire_local_lock, clock_ticks, release_local_lock};
 use crate::kernel::scheduler::Scheduler;
-use crate::sync::atomic::{AtomicU64, Ordering};
 use crate::time::{Duration, Instant};
 
-/// Per-core wall tick at which the current charging interval began. Written
-/// and read on the owning core.
-static ACCOUNT_START: [AtomicU64; NUM_CORES] = [const { AtomicU64::new(0) }; NUM_CORES];
+/// Per-core wall tick at which the current charging interval began. Owned
+/// by its core, which alone reads it.
+static ACCOUNT_START: [CoreOwnedU64; NUM_CORES] = [const { CoreOwnedU64::new(0) }; NUM_CORES];
 
-/// Per-core aggregate time spent in interrupt handlers. Written by the owning
-/// core, read cross-core.
-static INTERRUPT_CLOCK: [AtomicU64; NUM_CORES] = [const { AtomicU64::new(0) }; NUM_CORES];
+/// Per-core aggregate time spent in interrupt handlers. Owned by its core,
+/// read by any.
+static INTERRUPT_CLOCK: [CoreOwnedU64; NUM_CORES] = [const { CoreOwnedU64::new(0) }; NUM_CORES];
 
 /// Seed the calling core's charging origin; from `start_on`, before the
 /// first thread runs.
 pub(crate) fn init_account_start() {
-    ACCOUNT_START[CoreId::current().as_usize()].store(clock_ticks(), Ordering::Relaxed);
+    ACCOUNT_START[CoreId::current().as_usize()].replace(clock_ticks());
 }
 
 /// Entry boundary: charge the running thread the interval since the origin
-/// and move the origin to now. Runs after the current-interrupt slot is set.
+/// and move the origin to now, under one hold of the local lock. Runs after
+/// the current-interrupt slot is set.
 pub(crate) fn charge_thread_boundary() {
     let core = CoreId::current().as_usize();
+    // SAFETY: released at the end of this function, on this core.
+    unsafe { acquire_local_lock() };
     let now = clock_ticks();
-    let start = ACCOUNT_START[core].swap(now, Ordering::Relaxed);
+    let start = ACCOUNT_START[core].replace(now);
     Scheduler::current_thread_raw()
         .execution_time
-        .fetch_add(now.saturating_sub(start), Ordering::Relaxed);
+        .add(now.saturating_sub(start));
+    // SAFETY: pairs with the acquisition above.
+    unsafe { release_local_lock() };
 }
 
 /// Exit boundary: charge the interrupt clock the interval since the origin
-/// and move the origin to now. Runs before the current-interrupt slot is
-/// restored.
+/// and move the origin to now, under one hold of the local lock. Runs
+/// before the current-interrupt slot is restored.
 pub(crate) fn charge_interrupt_boundary() {
     let core = CoreId::current().as_usize();
+    // SAFETY: released at the end of this function, on this core.
+    unsafe { acquire_local_lock() };
     let now = clock_ticks();
-    let start = ACCOUNT_START[core].swap(now, Ordering::Relaxed);
-    INTERRUPT_CLOCK[core].fetch_add(now.saturating_sub(start), Ordering::Relaxed);
+    let start = ACCOUNT_START[core].replace(now);
+    INTERRUPT_CLOCK[core].add(now.saturating_sub(start));
+    // SAFETY: pairs with the acquisition above.
+    unsafe { release_local_lock() };
 }
 
 /// The running thread's clock — `execution_time`, its accumulator, plus the
-/// interval since the origin — and the tick it is current at, as one
-/// coherent sample. In an interrupt the interval is the handler's own time.
-/// Bounded by the boundaries landing in the sample.
-pub(crate) fn current_thread_clock(execution_time: &AtomicU64) -> (Duration, Instant) {
+/// interval since the origin — and the tick it is current at, sampled under
+/// the local lock, which holds off the boundaries of the core. In an
+/// interrupt the interval is the handler's own time.
+pub(crate) fn current_thread_clock(execution_time: &CoreOwnedU64) -> (Duration, Instant) {
     let origin = &ACCOUNT_START[CoreId::current().as_usize()];
-    loop {
-        let start = origin.load(Ordering::Relaxed);
-        let accumulated = execution_time.load(Ordering::Relaxed);
-        let now = clock_ticks();
-        if origin.load(Ordering::Relaxed) == start {
-            let clock = accumulated.saturating_add(now.saturating_sub(start));
-            return (Duration::from_ticks(clock), Instant::from_ticks(now));
-        }
-    }
+    // SAFETY: released below, on this core.
+    unsafe { acquire_local_lock() };
+    let start = origin.load();
+    let accumulated = execution_time.load();
+    let now = clock_ticks();
+    // SAFETY: pairs with the acquisition above.
+    unsafe { release_local_lock() };
+    let clock = accumulated.saturating_add(now.saturating_sub(start));
+    (Duration::from_ticks(clock), Instant::from_ticks(now))
 }
 
 /// Interrupt time accumulated on `core`, in ticks.
 pub(crate) fn interrupt_clock_ticks(core: CoreId) -> u64 {
-    INTERRUPT_CLOCK[core.as_usize()].load(Ordering::Relaxed)
+    INTERRUPT_CLOCK[core.as_usize()].load()
 }
