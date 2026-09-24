@@ -41,6 +41,10 @@ impl HardwareAbstractionLayer for E310x {
                 plic: PLIC,
             };
 
+            // The first thread starts at the unmasked threshold, which
+            // admits the service call.
+            Self::set_interrupt_threshold(Self::MAX_INTERRUPT_PRIORITY as u8);
+
             // Enable external interrupts in PLIC
             riscv::register::mie::set_mext();
             // Enable the machine timer interrupt for alarm wakeups
@@ -69,56 +73,64 @@ impl InterruptController for E310x {
     const MAX_INTERRUPT_NUMBER: usize = 52;
     type InterruptClaim = InterruptClaim;
 
+    /// A scars priority `p` is PLIC priority `p + 1`: PLIC priority 0
+    /// never interrupts, and scars priority 0 is the service call's and
+    /// the kernel alarm's, which a threshold of 0 masks. A source reads
+    /// back 0 while the PLIC holds 0 for it, unconfigured.
     #[inline(always)]
     fn get_interrupt_priority(interrupt_number: u16) -> u8 {
-        Self::instance().plic.priority[interrupt_number as usize]
-            .read()
-            .bits() as u8
-    }
-
-    #[inline(always)]
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
-        let previous_priority = Self::instance().plic.priority[interrupt_number as usize]
+        let plic = Self::instance().plic.priority[interrupt_number as usize]
             .read()
             .bits() as u8;
+        plic.saturating_sub(1)
+    }
+
+    /// Panics for `MAX_INTERRUPT_PRIORITY`, which has no PLIC priority.
+    #[inline(always)]
+    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+        assert!(
+            (prio as usize) < Self::MAX_INTERRUPT_PRIORITY,
+            "E310x interrupt priorities are 0 to MAX_INTERRUPT_PRIORITY - 1",
+        );
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
+        let previous_priority = Self::get_interrupt_priority(interrupt_number);
         Self::instance().plic.priority[interrupt_number as usize]
-            .write(|w| unsafe { w.bits(prio as u32) });
+            .write(|w| unsafe { w.bits(prio as u32 + 1) });
         // SAFETY: pairs with the acquisition above.
         unsafe { Self::release_local_lock() };
         previous_priority
     }
 
-    /// The scars-khal threshold convention reserves
-    /// `MAX_INTERRUPT_PRIORITY` as the "no masking" sentinel (matches
-    /// ARM `BASEPRI = 0`). PLIC, however, masks priorities `<=
-    /// PLIC.threshold` directly — `PLIC.threshold = MAX` would mask
-    /// everything. Convert at the boundary: scars `MAX` maps to PLIC
-    /// `0` (no masking, because no real IRQ is at priority 0 — PLIC
-    /// reserves priority 0 for "disabled"); other values pass
-    /// through unchanged.
+    /// A scars threshold `t` is PLIC threshold `t + 1`, which masks the
+    /// sources of scars priority `t` and below; the "no masking"
+    /// sentinel `MAX_INTERRUPT_PRIORITY` is PLIC threshold 0.
     #[inline(always)]
     fn get_interrupt_threshold() -> u8 {
         let plic = Self::instance().plic.threshold.read().bits() as u8;
         if plic == 0 {
             Self::MAX_INTERRUPT_PRIORITY as u8
         } else {
-            plic
+            plic - 1
         }
     }
 
+    /// The service call and the kernel alarm are not PLIC sources: they
+    /// run as the outermost trap returns to a thread whose threshold is
+    /// unmasked. A thread unmasking its threshold runs a requested one
+    /// here.
     #[inline(always)]
     fn set_interrupt_threshold(threshold: u8) {
         let plic_threshold = if threshold as usize >= Self::MAX_INTERRUPT_PRIORITY {
             0
         } else {
-            threshold
+            threshold + 1
         };
         Self::instance()
             .plic
             .threshold
             .write(|w| unsafe { w.bits(plic_threshold as u32) });
+        scars_arch_riscv::deliver_service_call();
     }
 
     fn claim_interrupt() -> Self::InterruptClaim {
@@ -182,10 +194,13 @@ impl InterruptController for E310x {
         unsafe { scars_arch_riscv::acquire_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 
+    /// The last release in a thread runs a service call requested
+    /// under the lock.
     #[inline(always)]
     unsafe fn release_local_lock() {
         // SAFETY: the caller's pairing contract, over this core's count.
-        unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
+        unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) };
+        scars_arch_riscv::deliver_service_call();
     }
 }
 
@@ -313,25 +328,35 @@ impl CoreController for E310x {
 
 unsafe impl Sync for E310x {}
 
+/// `mcause` code of the machine timer interrupt, the kernel alarm.
+const ALARM_CAUSE: usize = 7;
+
 /// Trap entry from `trap.S`. This core reports the architectural
-/// interrupt causes, so the standard dispatch applies.
+/// interrupt causes, so the standard dispatch applies to the external
+/// ones. The machine timer interrupt stays asserted while `mtime` is at
+/// or past `mtimecmp`, so its trap disarms the timer before requesting
+/// the kernel alarm, which re-arms it. A trap returning to a thread
+/// (`outermost` non-zero) runs the requested service call last.
 #[unsafe(no_mangle)]
-extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize) {
+extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize, outermost: usize) {
     let (is_interrupt, code) = scars_arch_riscv::split_cause(mcause);
     // SAFETY: entered from the trap handler with interrupts disabled.
     unsafe {
-        if is_interrupt {
+        if is_interrupt && code == ALARM_CAUSE {
+            E310x::set_wakeup(None);
+            scars_arch_riscv::request_alarm();
+        } else if is_interrupt {
             scars_arch_riscv::dispatch_standard_interrupt(code)
         } else {
             scars_arch_riscv::dispatch_exception(mepc, mtval, code)
         }
+        scars_arch_riscv::run_service_call_at_trap_exit(outermost != 0);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn init() {
     unsafe {
-        riscv::register::mie::set_msoft();
         start_kernel();
     }
 }

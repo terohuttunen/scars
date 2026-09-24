@@ -22,6 +22,11 @@ _start:
 	la	t2, _trap_vector_table
 	csrw	mtvec, t2
 
+	# No thread runs until the first one starts: the trap handler saves
+	# a trap on the stack while mscratch is zero, and a service call
+	# stays requested. The boot ROM and bootloader leave it undefined.
+	csrw	mscratch, zero
+
 	# Initialize .bss-section to zero with 32bit stores
 	# TODO: on 64bit architecture, use 64bit stores
 	la	a0, _bss_start

@@ -1,6 +1,5 @@
 #![no_std]
 use bit_field::BitField;
-use const_env::from_env;
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
@@ -119,9 +118,9 @@ pub const fn split_cause(mcause: usize) -> (bool, usize) {
     ((mcause >> 31) & 1 == 1, mcause & ((1 << 31) - 1))
 }
 
-/// Dispatch the standard machine interrupt causes: software (3) for
-/// service calls, timer (7) for alarm wakeups and external (11) for
-/// peripherals.
+/// Dispatch the standard external interrupt cause (11) to the kernel's
+/// interrupt handler. The platform's trap handler takes the timer cause
+/// (7) itself: it acknowledges the timer and calls `request_alarm`.
 ///
 /// Chips that number their interrupt lines into the same cause space
 /// cannot use this, and dispatch in their own `kernel_trap_handler`.
@@ -131,12 +130,6 @@ pub const fn split_cause(mcause: usize) -> (bool, usize) {
 pub unsafe fn dispatch_standard_interrupt(code: usize) {
     use scars_khal::callbacks::KernelCallbacks;
     match code {
-        3 => {
-            // Clear the software interrupt first
-            RISCV32::clear_service_call();
-            unsafe { RISCV32::kernel_service_call_handler() }
-        }
-        7 => unsafe { RISCV32::kernel_wakeup_handler() },
         11 => unsafe { RISCV32::kernel_interrupt_handler() },
         _ => RISCV32::on_exit(1),
     }
@@ -155,6 +148,10 @@ pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
         8 | 9 | 11 => {
             let context = unsafe { &mut *CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
             context.pc = mepc + 4;
+            // A service-call request: the trap exit runs it.
+            if context.gp_regs[14] == SERVICE_CALL_ECALL {
+                return;
+            }
             let rval = unsafe {
                 RISCV32::kernel_syscall_handler(
                     context.gp_regs[14], // a7
@@ -239,24 +236,127 @@ pub struct RiscvContext {
 
 unsafe extern "C" {
     unsafe fn _start_first_thread(idle_context: *mut ()) -> !;
+
+    /// Absolute symbol from the platform linker script: the interrupt
+    /// threshold register, which `trap.S` saves into and restores from
+    /// each thread context. Raw 0 is the unmasked threshold on every
+    /// platform.
+    static _int_threshold_addr: u32;
 }
 
-/// Absolute address of the CLINT `msip` register, which the service
-/// call is raised through. Chip-specific in both base and offset — the
-/// E310x CLINT places `msip` at its base, the ESP32-C6 at base +
-/// 0x1800 — so every RISC-V board supplies it from the `[env]` block
-/// of its manifest.
-#[from_env]
-const MSIP_ADDR: usize = 0;
+// The service call is work, not an interrupt: requested by a flag, and
+// run by `run_service_call_at_trap_exit` as the outermost trap returns to
+// a thread that admits it, or through an `ecall` from a thread that
+// admits it. A thread admits it with its interrupts enabled and its
+// threshold unmasked: the service call and the kernel alarm run at the
+// lowest interrupt priority, which every other threshold masks. The
+// requests, the admission checks and the run are all on one hart.
 
-const _: () = assert!(
-    MSIP_ADDR != 0,
-    "RISC-V boards must set MSIP_ADDR in the board manifest's [env] block"
-);
+/// `a7` of the `ecall` that enters the trap only to run the requested
+/// service call at its exit. Outside the kernel's syscall numbers.
+const SERVICE_CALL_ECALL: usize = usize::MAX;
 
+/// The service call is requested and has not run. Set by
+/// `request_service_call` and `request_alarm`; cleared by
+/// `run_service_call_at_trap_exit` before each run. `Relaxed`: written
+/// and read on one hart, by the code a trap interrupts and by the trap.
+static SERVICE_CALL_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// The alarm fired and the kernel alarm has not run. Set by
+/// `request_alarm`; cleared by `run_service_call_at_trap_exit` before it
+/// runs the alarm. `Relaxed`: as `SERVICE_CALL_PENDING`.
+static ALARM_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the hart runs a thread: `trap.S` keeps the running thread's
+/// context in `mscratch` outside a trap, and zero inside one and before
+/// the first thread.
 #[inline(always)]
-fn msip() -> *mut u32 {
-    MSIP_ADDR as *mut u32
+fn in_thread() -> bool {
+    riscv::register::mscratch::read() != 0
+}
+
+/// Whether the live interrupt threshold is the unmasked one.
+#[inline(always)]
+fn threshold_unmasked() -> bool {
+    // SAFETY: the linker script places the symbol at the threshold
+    // register, which reads have no effect on.
+    unsafe { core::ptr::read_volatile(&raw const _int_threshold_addr) == 0 }
+}
+
+/// Request the kernel alarm, which the service call runs first. From the
+/// platform's alarm trap, after it acknowledges the alarm at its source.
+pub fn request_alarm() {
+    ALARM_PENDING.store(true, Ordering::Relaxed);
+    SERVICE_CALL_PENDING.store(true, Ordering::Relaxed);
+}
+
+/// Request the service call and run it now when the calling context
+/// admits it; see `deliver_service_call`. Any context.
+pub fn request_service_call() {
+    SERVICE_CALL_PENDING.store(true, Ordering::Relaxed);
+    deliver_service_call();
+}
+
+/// Run a requested service call now, through an `ecall`, when the
+/// calling context admits it: a thread, with interrupts enabled and the
+/// threshold unmasked. A trap runs it at its exit instead, and a thread
+/// masking it runs it at the release of its local lock or threshold,
+/// which call this after unmasking. Any context.
+pub fn deliver_service_call() {
+    if SERVICE_CALL_PENDING.load(Ordering::Relaxed)
+        && in_thread()
+        && riscv::register::mstatus::read().mie()
+        && threshold_unmasked()
+    {
+        // SAFETY: an `ecall` from a thread enters the trap, which saves
+        // and restores every register of the thread, and returns after
+        // the instruction; the kernel's state it changes is shared
+        // memory, which the asm does not claim to leave untouched.
+        unsafe { asm!("ecall", in("a7") SERVICE_CALL_ECALL, options(nostack)) };
+    }
+}
+
+/// Run the requested service call, and the kernel alarm with it, before
+/// the trap returns. Called last by `kernel_trap_handler`, with
+/// `outermost` from `trap.S`: a nested trap returns to a handler and
+/// leaves the request to the outermost one. Runs while the thread the
+/// trap returns to admits it, as its context records: interrupts enabled
+/// (`mstatus.MPIE` saved at its trap entry) and the threshold unmasked.
+/// A service call that switches threads makes the incoming thread's
+/// context the one checked for the next run. Each run has `mstatus.MIE`
+/// set, so external interrupts preempt it through `claim_interrupt`; a
+/// request they make is run by the next pass. Bounded by the requests
+/// made during the runs.
+///
+/// # Safety
+/// From `kernel_trap_handler` alone, after its dispatch, with
+/// interrupts disabled.
+pub unsafe fn run_service_call_at_trap_exit(outermost: bool) {
+    use scars_khal::callbacks::KernelCallbacks;
+    if !outermost {
+        return;
+    }
+    while SERVICE_CALL_PENDING.load(Ordering::Relaxed) {
+        // SAFETY: an outermost trap returns to a thread, whose context is
+        // the current one.
+        let context = unsafe { &*CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
+        if !context.mstatus.get_bit(7) || context.interrupt_threshold != 0 {
+            break;
+        }
+        SERVICE_CALL_PENDING.store(false, Ordering::Relaxed);
+        let alarm = ALARM_PENDING.swap(false, Ordering::Relaxed);
+        // SAFETY: the trap handler's own nesting: `trap.S` saves every
+        // trap that interrupts this one on the ISR stack.
+        unsafe { riscv::register::mstatus::set_mie() };
+        if alarm {
+            unsafe { RISCV32::kernel_wakeup_handler() };
+        }
+        unsafe { RISCV32::kernel_service_call_handler() };
+        // Interrupts stay disabled from here to `mret`, so the loop's
+        // next check of `SERVICE_CALL_PENDING` sees every request made
+        // before the trap returns.
+        unsafe { riscv::register::mstatus::clear_mie() };
+    }
 }
 
 pub struct RISCV32 {}
@@ -400,18 +500,13 @@ impl CoreController for RISCV32 {
         CURRENT_THREAD_CONTEXT.store(context as *mut _, Ordering::SeqCst);
     }
 
+    /// Request the service call, which runs at the exit of the outermost
+    /// trap, or through an `ecall` from a thread that admits it; see
+    /// `request_service_call`.
     fn pend_service_call() {
-        unsafe {
-            // Enable machine software interrupt if not already enabled
-            riscv::register::mie::set_msoft();
-            // Trigger the software interrupt
-            msip().write_volatile(1);
-        }
+        request_service_call()
     }
 
-    fn clear_service_call() {
-        unsafe {
-            msip().write_volatile(0);
-        }
-    }
+    /// The run of a requested service call clears its request.
+    fn clear_service_call() {}
 }

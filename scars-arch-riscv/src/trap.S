@@ -83,6 +83,10 @@ save_context_to_stack:
 	li      t6, 1
 	sw      t6, (0*4)(sp)
 
+	# kernel_trap_handler's `outermost`: 0, the trap returns to a
+	# handler. a3 is saved above.
+	li		a3, 0
+
 	j 		enter_handler
 
 save_context_to_thread:
@@ -139,12 +143,17 @@ save_context_to_thread:
 	# should be restored from thread.
 	sw      x0, (0*4)(sp)
 
+	# kernel_trap_handler's `outermost`: 1, the trap returns to a
+	# thread. a3 is saved in the thread context above.
+	li		a3, 1
+
 enter_handler:
 	# Set context address in mscratch to null to denote that we are in a
 	# trap handler. Nested trap will be detected from null mscratch.
 	csrw	mscratch, x0
 
-	# Load kernel_trap_handler parameters to registers a0..a2.
+	# Load kernel_trap_handler parameters to registers a0..a2; a3 is
+	# `outermost`, set by the save path above.
 	# Machine Exception Program Counter.
 
 	csrr	a0, mepc

@@ -439,7 +439,9 @@ pub trait InterruptController: Sync {
     ///
     /// The threshold acts as a filter: interrupts with priority less
     /// than or equal to `threshold` are blocked; interrupts with
-    /// priority strictly greater than `threshold` are serviced.
+    /// priority strictly greater than `threshold` are serviced. The
+    /// service call and the kernel alarm run at the lowest priority, so
+    /// every threshold other than the sentinel blocks them too.
     ///
     /// `threshold == MAX_INTERRUPT_PRIORITY` is reserved as the "no
     /// masking" sentinel: every interrupt is deliverable regardless

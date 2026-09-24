@@ -385,6 +385,22 @@ harness = false
 required-features = ["khal-sim", "multithreading"]
 
 [[test]]
+name = "event_handler_priority0_ceiling"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "event_handler_preemption"
+harness = false
+required-features = ["khal-e310x", "multithreading"]
+
+[[test]]
+name = "event_handler_preemption_esp32c6"
+path = "tests/event_handler_preemption.rs"
+harness = false
+required-features = ["khal-esp32c6", "multithreading"]
+
+[[test]]
 name = "interrupt_mask_guard_order"
 harness = false
 required-features = ["khal-sim", "multithreading"]

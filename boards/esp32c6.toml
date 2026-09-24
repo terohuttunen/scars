@@ -11,8 +11,6 @@ examples_dirs = []
 script = "khal/scars-khal-esp32c6/default.lds"
 
 [env]
-# CLINT msip, at CLINT base 0x20000000 + 0x1800.
-MSIP_ADDR = "0x20001800"
 # SYSTIMER_TARGET0_INTR source index into the interrupt matrix.
 SYSTIMER_TARGET0_SOURCE = "57"
 SYSTIMER_FREQ_HZ = "16_000_000"

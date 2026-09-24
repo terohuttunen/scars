@@ -81,11 +81,14 @@ impl HardwareAbstractionLayer for Esp32C6 {
                     .write(|w| unsafe { w.bits(0) });
             }
 
-            // Everything the kernel needs arrives as an external
-            // interrupt: peripherals and the SYSTIMER alarm through the
-            // matrix, and only the service call as a CLINT source.
+            // Everything the kernel takes as an interrupt arrives as an
+            // external one: peripherals and the SYSTIMER alarm through
+            // the matrix. The service call is not an interrupt.
             riscv::register::mie::set_mext();
-            riscv::register::mie::set_msoft();
+
+            // The boot ROM leaves the threshold raised; the first thread
+            // starts at the unmasked one, which admits the service call.
+            Self::set_interrupt_threshold(Self::MAX_INTERRUPT_PRIORITY as u8);
 
             let systimer = Self::systimer();
             // Run counter unit 0 free-running, and route comparator 0
@@ -280,22 +283,8 @@ impl CoreController for Esp32C6 {
         RISCV32::set_current_thread_context(context)
     }
 
-    /// The CLINT raises `mip.MSIE` a cycle or so after `msip` is
-    /// written. The kernel expects the service call to be taken by the
-    /// time this returns -- a caller that pends a block and then falls
-    /// through would re-arm itself before the trap lands -- so wait for
-    /// the pending bit to appear. The bound is for the case where the
-    /// trap is taken inside the loop: the bit is already cleared again
-    /// by the time the handler returns here.
     fn pend_service_call() {
-        RISCV32::pend_service_call();
-        for _ in 0..16 {
-            let mip: usize;
-            unsafe { core::arch::asm!("csrr {}, mip", out(reg) mip) };
-            if (mip >> 3) & 1 == 1 {
-                break;
-            }
-        }
+        RISCV32::pend_service_call()
     }
 
     fn clear_service_call() {
@@ -357,13 +346,10 @@ impl InterruptController for Esp32C6 {
         }
     }
 
-    /// The service call is a CLINT source, which the threshold does not
-    /// cover ("Local CLINT interrupts cannot be masked using the
-    /// threshold values", TRM 1.6), and it is left unmasked. It is the
-    /// kernel's own reschedule signal: gating `mie.MSIE` alongside the
-    /// threshold drops one pended while a ceiling is held, leaving
-    /// `msip` set but never taken. Preemption is held off by the
-    /// preempt lock instead.
+    /// The service call and the kernel alarm are not interrupts: they
+    /// run as the outermost trap returns to a thread whose threshold is
+    /// unmasked. A thread unmasking its threshold runs a requested one
+    /// here.
     #[inline(always)]
     fn set_interrupt_threshold(threshold: u8) {
         // The controller delivers a line only while its priority is at
@@ -377,6 +363,7 @@ impl InterruptController for Esp32C6 {
         Self::plic()
             .mxint_thresh()
             .write(|w| unsafe { w.cpu_mxint_thresh().bits(thresh) });
+        scars_arch_riscv::deliver_service_call();
     }
 
     fn claim_interrupt() -> Self::InterruptClaim {
@@ -453,10 +440,13 @@ impl InterruptController for Esp32C6 {
         unsafe { scars_arch_riscv::acquire_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
 
+    /// The last release in a thread runs a service call requested
+    /// under the lock.
     #[inline(always)]
     unsafe fn release_local_lock() {
         // SAFETY: the caller's pairing contract, over this core's count.
-        unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
+        unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) };
+        scars_arch_riscv::deliver_service_call();
     }
 }
 
@@ -610,51 +600,37 @@ fn debugger_attached() -> bool {
         .bit_is_set()
 }
 
-/// `mcause` of the CLINT software interrupt the service call is raised
-/// through. It falls in the same numbering as the CPU interrupt lines,
-/// so line 3 is reserved and must not be handed to a peripheral.
-const SERVICE_CALL_CAUSE: u16 = 3;
-
-const _: () = assert!(
-    ALARM_CPU_INT != SERVICE_CALL_CAUSE,
-    "the alarm cannot share a cause with the service call"
-);
-
 /// Trap entry from the vector table. This interrupt controller numbers
 /// its 32 CPU lines into the `mcause` space, so an interrupt cause *is*
 /// a CPU line rather than one of the architectural software/timer/
-/// external values.
+/// external values. A trap returning to a thread (`outermost` non-zero)
+/// runs the requested service call last.
 #[unsafe(no_mangle)]
-extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize) {
+extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize, outermost: usize) {
     use scars_khal::callbacks::KernelCallbacks;
 
     let (is_interrupt, code) = scars_arch_riscv::split_cause(mcause);
     // SAFETY: entered from the trap handler with interrupts disabled.
     unsafe {
         if !is_interrupt {
-            return scars_arch_riscv::dispatch_exception(mepc, mtval, code);
+            scars_arch_riscv::dispatch_exception(mepc, mtval, code);
+        } else if code as u16 == ALARM_CPU_INT {
+            // The comparator holds the line asserted until it is
+            // acknowledged at the source, and the controller latches
+            // the line pending until it is cleared there too. This
+            // path does not go through claim/complete, so both are
+            // done here, before the kernel alarm is requested.
+            Esp32C6::systimer()
+                .int_clr()
+                .write(|w| w.target0().clear_bit_by_one());
+            Esp32C6::plic()
+                .mxint_clear()
+                .write(|w| unsafe { w.cpu_mxint_clear().bits(1 << ALARM_CPU_INT) });
+            scars_arch_riscv::request_alarm();
+        } else {
+            Esp32C6::kernel_interrupt_handler();
         }
-        match code as u16 {
-            SERVICE_CALL_CAUSE => {
-                <Esp32C6 as CoreController>::clear_service_call();
-                Esp32C6::kernel_service_call_handler()
-            }
-            ALARM_CPU_INT => {
-                // The comparator holds the line asserted until it is
-                // acknowledged at the source, and the controller latches
-                // the line pending until it is cleared there too. This
-                // path does not go through claim/complete, so both have
-                // to be done here.
-                Esp32C6::systimer()
-                    .int_clr()
-                    .write(|w| w.target0().clear_bit_by_one());
-                Esp32C6::plic()
-                    .mxint_clear()
-                    .write(|w| unsafe { w.cpu_mxint_clear().bits(1 << ALARM_CPU_INT) });
-                Esp32C6::kernel_wakeup_handler()
-            }
-            _ => Esp32C6::kernel_interrupt_handler(),
-        }
+        scars_arch_riscv::run_service_call_at_trap_exit(outermost != 0);
     }
 }
 
