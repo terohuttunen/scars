@@ -4,46 +4,75 @@ use core::ops::{Add, AddAssign, Div, Mul, Sub, SubAssign};
 #[cfg(feature = "execution-time")]
 pub mod execution_time;
 
+/// Ticks of `tick_hz` covering `units` of `1 / per_second` seconds,
+/// rounded up to whole ticks and saturating at `u64::MAX`.
+const fn ticks_from_units(units: u64, per_second: u64, tick_hz: u64) -> u64 {
+    let ticks = (units as u128 * tick_hz as u128).div_ceil(per_second as u128);
+    if ticks > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        ticks as u64
+    }
+}
+
+/// Whole units of `1 / per_second` seconds in `ticks` of `tick_hz`,
+/// rounded down and saturating at `u64::MAX`.
+const fn units_from_ticks(ticks: u64, per_second: u64, tick_hz: u64) -> u64 {
+    let units = ticks as u128 * per_second as u128 / tick_hz as u128;
+    if units > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        units as u64
+    }
+}
+
+/// A span of time in ticks of the kernel clock, `TICK_FREQ_HZ`. A
+/// conversion from seconds, milliseconds, microseconds or nanoseconds
+/// rounds up to whole ticks and saturates at [`Duration::MAX`]; a
+/// conversion to them rounds down.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Hash, Debug)]
 pub struct Duration {
     ticks: u64,
 }
 
 impl Duration {
-    pub const SECOND: Duration = Duration {
-        ticks: TICK_FREQ_HZ,
-    };
-    pub const MILLISECOND: Duration = Duration {
-        ticks: TICK_FREQ_HZ / 1000,
-    };
-    pub const MICROSECOND: Duration = Duration {
-        ticks: TICK_FREQ_HZ / 1_000_000,
-    };
+    pub const SECOND: Duration = Duration::from_secs(1);
+    /// One millisecond, rounded up to whole ticks. A multiple of it
+    /// multiplies the rounding; [`from_millis`](Self::from_millis)
+    /// rounds once.
+    pub const MILLISECOND: Duration = Duration::from_millis(1);
+    /// One microsecond, rounded up to whole ticks. A multiple of it
+    /// multiplies the rounding; [`from_micros`](Self::from_micros)
+    /// rounds once.
+    pub const MICROSECOND: Duration = Duration::from_micros(1);
     pub const ZERO: Duration = Duration { ticks: 0 };
     pub const MAX: Duration = Duration { ticks: u64::MAX };
 
     pub const fn new(secs: u64, nanos: u32) -> Duration {
         Duration {
-            ticks: Duration::SECOND.ticks * secs
-                + (Duration::MICROSECOND.ticks * nanos as u64) / 1000,
+            ticks: ticks_from_units(secs, 1, TICK_FREQ_HZ).saturating_add(ticks_from_units(
+                nanos as u64,
+                1_000_000_000,
+                TICK_FREQ_HZ,
+            )),
         }
     }
 
     pub const fn from_secs(secs: u64) -> Duration {
         Duration {
-            ticks: Duration::SECOND.ticks * secs,
+            ticks: ticks_from_units(secs, 1, TICK_FREQ_HZ),
         }
     }
 
     pub const fn from_millis(millis: u64) -> Duration {
         Duration {
-            ticks: Duration::MILLISECOND.ticks * millis,
+            ticks: ticks_from_units(millis, 1_000, TICK_FREQ_HZ),
         }
     }
 
     pub const fn from_micros(micros: u64) -> Duration {
         Duration {
-            ticks: Duration::MICROSECOND.ticks * micros,
+            ticks: ticks_from_units(micros, 1_000_000, TICK_FREQ_HZ),
         }
     }
 
@@ -60,19 +89,19 @@ impl Duration {
     }
 
     pub const fn as_secs(&self) -> u64 {
-        self.ticks / Duration::SECOND.ticks
+        units_from_ticks(self.ticks, 1, TICK_FREQ_HZ)
     }
 
     pub const fn as_millis(&self) -> u64 {
-        self.ticks / Duration::MILLISECOND.ticks
+        units_from_ticks(self.ticks, 1_000, TICK_FREQ_HZ)
     }
 
     pub const fn as_micros(&self) -> u64 {
-        self.ticks / Duration::MICROSECOND.ticks
+        units_from_ticks(self.ticks, 1_000_000, TICK_FREQ_HZ)
     }
 
     pub const fn as_nanos(&self) -> u64 {
-        (self.ticks as u128 * 1_000_000_000 / TICK_FREQ_HZ as u128) as u64
+        units_from_ticks(self.ticks, 1_000_000_000, TICK_FREQ_HZ)
     }
 
     pub const fn saturating_add(self, rhs: Duration) -> Duration {
@@ -246,5 +275,44 @@ impl Sub<Instant> for Instant {
 impl AddAssign<Duration> for Instant {
     fn add_assign(&mut self, rhs: Duration) {
         self.tick = self.tick.saturating_add(rhs.ticks);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tick rate that is not a multiple of 1 kHz or 1 MHz.
+    const RTC_HZ: u64 = 32_768;
+
+    #[test_case]
+    fn units_round_up_to_whole_ticks() {
+        assert_eq!(ticks_from_units(1, 1_000, RTC_HZ), 33);
+        assert_eq!(ticks_from_units(100, 1_000, RTC_HZ), 3_277);
+        assert_eq!(ticks_from_units(1, 1_000_000, RTC_HZ), 1);
+        assert_eq!(ticks_from_units(0, 1_000_000, RTC_HZ), 0);
+    }
+
+    #[test_case]
+    fn whole_seconds_convert_exactly() {
+        assert_eq!(ticks_from_units(1_000, 1_000, RTC_HZ), RTC_HZ);
+        assert_eq!(ticks_from_units(1_000_000, 1_000_000, RTC_HZ), RTC_HZ);
+        assert_eq!(units_from_ticks(RTC_HZ, 1_000, RTC_HZ), 1_000);
+        assert_eq!(
+            units_from_ticks(RTC_HZ, 1_000_000_000, RTC_HZ),
+            1_000_000_000
+        );
+    }
+
+    #[test_case]
+    fn ticks_round_down_to_whole_units() {
+        assert_eq!(units_from_ticks(33, 1_000_000, RTC_HZ), 1_007);
+        assert_eq!(units_from_ticks(32, 1_000, RTC_HZ), 0);
+    }
+
+    #[test_case]
+    fn conversions_saturate() {
+        assert_eq!(ticks_from_units(u64::MAX, 1, RTC_HZ), u64::MAX);
+        assert_eq!(units_from_ticks(u64::MAX, 1_000_000_000, RTC_HZ), u64::MAX);
     }
 }

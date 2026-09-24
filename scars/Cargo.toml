@@ -131,6 +131,10 @@ harness = false
 required-features = ["multi-core", "multithreading"]
 
 [[test]]
+name = "duration_conversions"
+harness = false
+
+[[test]]
 name = "cross_core_event_burst"
 harness = false
 required-features = ["multi-core", "multithreading"]
