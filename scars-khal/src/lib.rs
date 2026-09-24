@@ -569,7 +569,9 @@ pub trait CoreController: Sync {
     ///
     /// The target core observes the request at its next service-call
     /// dispatch point. `core` may equal [`current_core_id`], in which
-    /// case the effect is identical to [`pend_service_call`].
+    /// case the effect is identical to [`pend_service_call`]. Any
+    /// context; never blocks. Requests made before the target's
+    /// dispatch may merge into it.
     ///
     /// [`current_core_id`]: Self::current_core_id
     /// [`pend_service_call`]: Self::pend_service_call

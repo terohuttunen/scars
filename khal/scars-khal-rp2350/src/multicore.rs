@@ -11,10 +11,9 @@
 //! installs core 1's scheduler and idle thread (the kernel reads
 //! `current_core_id()` to skip `init_hal` on this side).
 //!
-//! The FIFO helpers here are separate from `ipi::ipi_push` on
-//! purpose: boot needs `sev`/`wfe` synchronisation with the boot
-//! ROM, and the launch handshake is one-shot — IPI is hot path and
-//! optimised for it.
+//! The inter-core FIFO serves this handshake alone, with `sev`/`wfe`
+//! synchronisation with the boot ROM. The kernel's cross-core signal
+//! is the SIO doorbell in `ipi`.
 
 use scars_arch_cortex_m::{init_pendsv_priority, nvic};
 use scars_khal::InterruptController;
@@ -101,6 +100,9 @@ fn reset_core1() {
     // Drain any junk in the FIFO that may have been left over from a
     // previous launch attempt before we restart the handshake.
     fifo_drain();
+    // Core 1 is in the boot ROM and rings no doorbell until its
+    // scheduler runs; drop any a previous run left set.
+    crate::ipi::clear_doorbells();
 }
 
 /// Run the RP2350 boot-ROM hand-off for core 1. Mirrors pico-sdk's
@@ -177,12 +179,12 @@ unsafe extern "C" fn core1_entry() -> ! {
     let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
     init_pendsv_priority(&mut SCB);
 
-    // Enable IPI handler + this core's alarm in core 1's own NVIC.
-    // Each core has its own NVIC enable state, so this must be set
-    // here even though core 0 did the analogous setup in `init`.
-    nvic::enable(pac::Interrupt::SIO_IRQ_FIFO as u16);
+    // Enable the cross-core doorbell + this core's alarm in core 1's
+    // own NVIC. Each core has its own NVIC enable state, so this must be
+    // set here even though core 0 did the analogous setup in `init`.
+    nvic::enable(pac::Interrupt::SIO_IRQ_BELL as u16);
     nvic::enable(pac::Interrupt::TIMER0_IRQ_1 as u16);
-    <RP2350 as InterruptController>::set_interrupt_priority(pac::Interrupt::SIO_IRQ_FIFO as u16, 0);
+    <RP2350 as InterruptController>::set_interrupt_priority(pac::Interrupt::SIO_IRQ_BELL as u16, 0);
     <RP2350 as InterruptController>::set_interrupt_priority(pac::Interrupt::TIMER0_IRQ_1 as u16, 0);
 
     unsafe { scars_khal::start_kernel() }

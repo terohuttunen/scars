@@ -34,8 +34,7 @@ impl CoreController for RP2350 {
 
     /// RP2350 ships with two Cortex-M33 cores. Both run the SCARS
     /// kernel under their own per-core scheduler; cross-core ops
-    /// are dispatched via [`pend_service_call_on`] + the SIO inter-core
-    /// FIFO.
+    /// are dispatched via [`pend_service_call_on`] + the SIO doorbell.
     const NUM_CORES: usize = 2;
 
     #[inline(always)]
@@ -48,7 +47,7 @@ impl CoreController for RP2350 {
         if core == sio_cpuid() {
             scars_arch_cortex_m::pend_service_call()
         } else {
-            ipi::ipi_push(ipi::IPI_SENTINEL);
+            ipi::ring();
         }
     }
 

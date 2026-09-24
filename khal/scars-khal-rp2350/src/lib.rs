@@ -127,13 +127,6 @@ impl HardwareAbstractionLayer for RP2350 {
         let frequencies = configure_default_clocks();
 
         nvic::enable(pac::Interrupt::TIMER0_IRQ_0 as u16);
-        // Note: `SIO_IRQ_FIFO` is NOT enabled here. The boot-ROM
-        // handshake in `launch_core1` below uses the same FIFO to
-        // exchange the launch sequence with core 1; if our cross-core
-        // IPI handler were armed during the handshake, it would
-        // drain core 1's echoed replies before `launch_core1`'s
-        // blocking pop could read them, and the launch loop would
-        // hang. We enable the IPI after the handshake completes.
         init_pendsv_priority(&mut SCB);
 
         unsafe {
@@ -157,13 +150,12 @@ impl HardwareAbstractionLayer for RP2350 {
         // (after `init_hal` returns) sees a valid core-1 scheduler.
         multicore::launch_core1();
 
-        // Arm core 0's cross-core IPI handler only AFTER the launch
-        // handshake completes — otherwise the IPI's drain handler
-        // would consume core 1's echoed launch replies before
-        // `launch_core1` could read them.
-        nvic::enable(pac::Interrupt::SIO_IRQ_FIFO as u16);
+        // Core 0's cross-core doorbell. `launch_core1` cleared both
+        // cores' doorbells while core 1 was held in the boot ROM; a ring
+        // from core 1 since then stays set and dispatches once enabled.
+        nvic::enable(pac::Interrupt::SIO_IRQ_BELL as u16);
         <Self as InterruptController>::set_interrupt_priority(
-            pac::Interrupt::SIO_IRQ_FIFO as u16,
+            pac::Interrupt::SIO_IRQ_BELL as u16,
             0,
         );
     }
