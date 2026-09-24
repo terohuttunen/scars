@@ -302,6 +302,14 @@ fn on_exit(_exit_code: i32) -> ! {
 }
 
 fn on_fault(info: &FaultInfo) -> ! {
+    report_fault(info);
+    on_exit(1)
+}
+
+/// Print `info` with the running thread's trap frame through defmt. The
+/// fault half of `on_fault`, for a platform that exits through its own
+/// `on_exit`.
+pub fn report_fault(info: &FaultInfo) {
     let plat = RiscvContext {
         frame: CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) as *const _,
     };
@@ -319,7 +327,6 @@ fn on_fault(info: &FaultInfo) -> ! {
     for (i, frame) in info.context_iter().enumerate() {
         defmt::error!("  {}: {}", i + 1, frame);
     }
-    on_exit(1)
 }
 
 #[unsafe(no_mangle)]

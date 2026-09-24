@@ -35,8 +35,11 @@ SECTIONS
     . = ALIGN(4);
   } >rom :rodata
 
-  # Second mapped segment.
-  .text : ALIGN(4) {
+  # Second mapped segment, on its own 64 KiB MMU page: the image builder
+  # merges address-adjacent segments, and the bootloader asserts on an
+  # image with fewer than two mapped segments (`rom_index == 2` in
+  # `unpack_load_app`) and never starts it.
+  .text : ALIGN(0x10000) {
     PROVIDE(_text_start = .);
     *(.text.init) *(.text .text.*)
     PROVIDE(_text_end = .);

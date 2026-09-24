@@ -229,35 +229,39 @@ impl CoreController for Esp32C6 {
     }
 
     fn on_abort() -> ! {
-        RISCV32::on_abort()
+        <Self as CoreController>::on_exit(134)
     }
 
-    /// Reports the exit through semihosting, which the debugger
-    /// services. With no debugger attached the call is an unhandled
-    /// `ebreak`: it traps, the fault path runs, and that path exits
-    /// again -- a loop that keeps re-entering the trap handler and
-    /// takes the USB-JTAG connection down with it. Only the first
-    /// caller reports; any later one parks.
+    /// Reports the exit through semihosting while a debugger is attached
+    /// (`debugger_attached`), which services it. Without one, the
+    /// semihosting `ebreak` is a breakpoint exception, and the fault
+    /// path it enters exits again; the core parks instead, with
+    /// interrupts disabled, where the next debugger connection finds it.
+    /// Only the first caller reports: an `ebreak` the debugger leaves
+    /// unserviced lands in the fault path, which exits through here and
+    /// parks.
     fn on_exit(exit_code: i32) -> ! {
         use core::sync::atomic::{AtomicBool, Ordering};
         static EXITING: AtomicBool = AtomicBool::new(false);
-        if !EXITING.swap(true, Ordering::Relaxed) {
+        if !EXITING.swap(true, Ordering::Relaxed) && debugger_attached() {
             RISCV32::on_exit(exit_code)
         }
-        unsafe {
-            riscv::interrupt::disable();
-            loop {
-                riscv::asm::wfi();
-            }
+        unsafe { riscv::interrupt::disable() };
+        loop {
+            core::hint::spin_loop();
         }
     }
 
     fn on_fault(info: &::scars_khal::FaultInfo) -> ! {
-        RISCV32::on_fault(info)
+        scars_arch_riscv::report_fault(info);
+        <Self as CoreController>::on_exit(1)
     }
 
+    /// An `ebreak` for the debugger; none without one attached.
     fn on_breakpoint() {
-        RISCV32::on_breakpoint();
+        if debugger_attached() {
+            RISCV32::on_breakpoint();
+        }
     }
 
     fn on_idle() {
@@ -546,9 +550,10 @@ impl AlarmClockController for Esp32C6 {
 
 unsafe impl Sync for Esp32C6 {}
 
-/// Write keys that unlock each watchdog's configuration registers.
+/// Write key that unlocks the configuration registers of every watchdog
+/// on this chip: the RTC watchdog, the super watchdog and both timer
+/// group watchdogs.
 const WDT_WKEY: u32 = 0x50D8_3AA1;
-const SWD_WKEY: u32 = 0x8F1D_312A;
 
 /// Turn off every watchdog the ROM bootloader leaves running. Without
 /// this the chip resets out from under the kernel a few hundred
@@ -565,10 +570,11 @@ fn disable_watchdogs() {
         .wdtwprotect()
         .write(|w| unsafe { w.wdt_wkey().bits(0) });
 
-    // Super watchdog: it cannot be turned off, only fed automatically.
+    // Super watchdog: fed automatically from here on. It resets the
+    // whole chip, USB-Serial-JTAG included, when it starves.
     lp_wdt
         .swd_wprotect()
-        .write(|w| unsafe { w.swd_wkey().bits(SWD_WKEY) });
+        .write(|w| unsafe { w.swd_wkey().bits(WDT_WKEY) });
     lp_wdt
         .swd_conf()
         .modify(|_, w| w.swd_auto_feed_en().set_bit());
@@ -582,9 +588,26 @@ fn disable_watchdogs() {
             .write(|w| unsafe { w.wdt_wkey().bits(WDT_WKEY) });
         timg.wdtconfig0()
             .modify(|_, w| w.wdt_en().clear_bit().wdt_flashboot_mod_en().clear_bit());
+        // The configuration takes effect only once latched.
+        timg.wdtconfig0()
+            .modify(|_, w| w.wdt_conf_update_en().set_bit());
         timg.wdtwprotect()
             .write(|w| unsafe { w.wdt_wkey().bits(0) });
     }
+}
+
+/// Whether a debugger holds the core's debug module active, which an
+/// `ebreak` then enters instead of raising a breakpoint exception. Read
+/// from `ASSIST_DEBUG_CORE_0_DEBUG_MODE.DEBUG_MODULE_ACTIVE`, as ESP-IDF's
+/// `esp_cpu_dbgr_is_attached` does.
+fn debugger_attached() -> bool {
+    // SAFETY: a read-only status register.
+    unsafe { &*esp32c6::ASSIST_DEBUG::PTR }
+        .cpu(0)
+        .debug_mode()
+        .read()
+        .debug_module_active()
+        .bit_is_set()
 }
 
 /// `mcause` of the CLINT software interrupt the service call is raised
