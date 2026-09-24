@@ -775,6 +775,56 @@ macro_rules! critical_section_impl {
     };
 }
 
+/// Defines the idle thread hooks of the khal whose HAL type is `$hal`,
+/// one per listed core. The list is every core of the platform in order,
+/// `0` to `NUM_CORES - 1`; any other list fails to compile.
+///
+/// Core `N`'s hook is `_scars_idle_thread_hook_N`, defined weak here as
+/// [`CoreController::on_idle`]; a strong definition of the symbol
+/// replaces it at link time. The kernel's idle thread of core `N` calls
+/// `_scars_idle_thread_hook(N)`, defined here, which runs core `N`'s hook.
+/// Invoked once, at the khal's crate root, which enables
+/// `#![feature(linkage)]`.
+#[macro_export]
+macro_rules! idle_thread_hooks {
+    ($hal:ty; $($core:literal),+ $(,)?) => {
+        const _: () = {
+            let cores = [$($core),+];
+            assert!(
+                cores.len() == <$hal as $crate::CoreController>::NUM_CORES,
+                "idle_thread_hooks! lists every core of the platform",
+            );
+            let mut index = 0;
+            while index < cores.len() {
+                assert!(
+                    cores[index] as usize == index,
+                    "idle_thread_hooks! lists the cores in order from 0",
+                );
+                index += 1;
+            }
+        };
+
+        /// Run the idle thread hook of `core`. Called by the kernel's idle
+        /// thread of `core`, on that core.
+        #[unsafe(no_mangle)]
+        fn _scars_idle_thread_hook(core: u8) {
+            match core {
+                $(
+                    $core => {
+                        #[linkage = "weak"]
+                        #[unsafe(export_name = concat!("_scars_idle_thread_hook_", $core))]
+                        fn hook() {
+                            <$hal as $crate::CoreController>::on_idle()
+                        }
+                        hook()
+                    }
+                )+
+                _ => unreachable!("idle thread of a core idle_thread_hooks! does not list"),
+            }
+        }
+    };
+}
+
 pub trait HardwareAbstractionLayer:
     AlarmClockController + InterruptController + CoreController + Sync
 {

@@ -1,5 +1,6 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
+#![feature(linkage)]
 
 use core::arch::{asm, naked_asm};
 use core::cell::SyncUnsafeCell;
@@ -326,6 +327,7 @@ static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
 static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
 
 scars_khal::critical_section_impl!(STM32H7);
+scars_khal::idle_thread_hooks!(STM32H7; 0);
 
 // STM32H753 has up to ~166 interrupts; round up.
 const MAX_INTERRUPT_NUMBER: usize = 168;

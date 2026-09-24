@@ -23,8 +23,10 @@ const IDLE_THREAD_STACK_SIZE: usize = 1024 * 16;
 mod internal {
     #[allow(dead_code)]
     unsafe extern "Rust" {
+        /// Runs the hook of the core with the given index, defined by the
+        /// khal's `scars_khal::idle_thread_hooks!`.
         #[link_name = "_scars_idle_thread_hook"]
-        pub(super) unsafe fn idle_thread_hook();
+        pub(super) unsafe fn idle_thread_hook(core: u8);
     }
 }
 
@@ -33,15 +35,14 @@ unsafe extern "Rust" {
     unsafe fn _scars_app_init();
 }
 
+/// Run the idle thread hook of `core`, the calling core: the
+/// application's `#[scars::idle_thread_hook]` for that core, or the
+/// khal's `on_idle`.
 #[allow(unused)]
 #[inline(always)]
-fn idle_thread_hook() {
-    unsafe { internal::idle_thread_hook() }
-}
-
-#[unsafe(export_name = "_scars_default_idle_thread_hook")]
-fn default_idle_thread_hook() {
-    crate::idle();
+fn idle_thread_hook(core: CoreId) {
+    // SAFETY: `core` is the calling core, which the khal's list covers.
+    unsafe { internal::idle_thread_hook(core.as_u8()) }
 }
 
 type IdleFn = impl ThreadFn;
@@ -59,13 +60,16 @@ pub(crate) fn init_idle_thread(core: CoreId) -> &'static RawThread {
 
     let idle_static: &'static Thread<IDLE_THREAD_PRIO, IdleFn> = &IDLE_THREADS[core.as_usize()];
     let idle_stack = IDLE_STACKS[core.as_usize()].init();
-    idle_static.init(idle_stack).attach_running(core, || idle())
+    idle_static
+        .init(idle_stack)
+        .attach_running(core, move || idle(core))
 }
 
-fn idle() -> ! {
+/// The idle thread of `core`.
+fn idle(core: CoreId) -> ! {
     // Application init runs exactly once, on core CoreId::DEFAULT. Secondary cores
     // pick up threads bound to them after core CoreId::DEFAULT finishes init.
-    if CoreId::current() == CoreId::DEFAULT {
+    if core == CoreId::DEFAULT {
         #[cfg(not(test))]
         unsafe {
             _scars_app_init();
@@ -92,7 +96,7 @@ fn idle() -> ! {
     }
 
     loop {
-        crate::kernel::idle::idle_thread_hook();
+        idle_thread_hook(core);
     }
 }
 

@@ -76,11 +76,18 @@ The idle thread is special in that it does not follow the priority ceiling proto
 and can run even when higher priority threads hold locks.
 
 To run custom code in the idle thread, the user can define the idle thread hook with
-the `idle_thread_hook` attribute:
+the `idle_thread_hook` attribute. Each core has its own idle thread and hook: the bare
+attribute defines the default core's, `core = N` core `N`'s. A core without a hook of
+its own runs the platform's default idle, `scars::idle()`.
 ```ignore
 #[scars::idle_thread_hook]
 fn idle_thread_hook() {
-    // do something when idle
+    // do something when the default core is idle
+}
+
+#[scars::idle_thread_hook(core = 1)]
+fn core1_idle_thread_hook() {
+    // do something when core 1 is idle
 }
 ```
 The hook-function can use `InterruptLock` and `PreemptLock`; however, due to being exempt

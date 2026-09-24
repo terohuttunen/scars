@@ -1,5 +1,6 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
+#![feature(linkage)]
 
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
@@ -233,6 +234,7 @@ static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
 static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
 
 scars_khal::critical_section_impl!(STM32F1);
+scars_khal::idle_thread_hooks!(STM32F1; 0);
 
 // STM32F103xx interrupt count fits under 60. Size the table at 64 to
 // cover the family with a small safety margin.

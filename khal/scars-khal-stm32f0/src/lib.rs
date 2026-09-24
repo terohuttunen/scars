@@ -1,5 +1,6 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
+#![feature(linkage)]
 
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
@@ -205,6 +206,7 @@ static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
 static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
 
 scars_khal::critical_section_impl!(STM32F0);
+scars_khal::idle_thread_hooks!(STM32F0; 0);
 
 // STM32F051 interrupt count fits under 32; round up for safety.
 const MAX_INTERRUPT_NUMBER: usize = 32;

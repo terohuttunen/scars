@@ -281,24 +281,58 @@ pub fn task(args: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
+#[derive(Debug, FromMeta)]
+struct IdleThreadHookArgs {
+    #[darling(default)]
+    core: Option<u8>,
+}
+
+/// Install the annotated `fn()` as the idle thread hook of one core:
+/// `#[idle_thread_hook(core = N)]` for core `N`, `#[idle_thread_hook]`
+/// for the default core. That core's idle thread calls it in a loop, in
+/// place of the platform's default idle, `scars::idle()`. A core outside
+/// the platform's cores fails to compile.
 #[proc_macro_attribute]
-pub fn idle_thread_hook(_args: TokenStream, item: TokenStream) -> TokenStream {
+pub fn idle_thread_hook(args: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as ItemFn);
+    let attr_args = match NestedMeta::parse_meta_list(args.into()) {
+        Ok(v) => v,
+        Err(e) => {
+            return TokenStream::from(darling::Error::from(e).write_errors());
+        }
+    };
+    let core = match IdleThreadHookArgs::from_list(&attr_args) {
+        Ok(v) => v.core,
+        Err(e) => {
+            return TokenStream::from(e.write_errors());
+        }
+    };
+
+    let symbol = format!("_scars_idle_thread_hook_{}", core.unwrap_or(0));
+    let core_check = match core {
+        Some(core) => quote! {
+            const _: ::scars::CoreId = ::scars::CoreId::new(#core);
+        },
+        None => quote! {
+            const _: () = assert!(
+                ::scars::CoreId::DEFAULT.as_u8() == 0,
+                "`#[idle_thread_hook]` exports the hook of core 0",
+            );
+        },
+    };
 
     let attrs = &item.attrs;
     let vis = &item.vis;
     let sig = &item.sig;
     let body = &item.body;
-
     let ident = &sig.ident;
 
     quote! {
-        #[unsafe(export_name = "_scars_idle_thread_hook")]
-        #(#attrs)* #vis #sig
-        {
-            let type_test: fn() = #ident;
-            { #body }
-        }
+        #[unsafe(export_name = #symbol)]
+        #(#attrs)* #vis #sig { #body }
+
+        const _: fn() = #ident;
+        #core_check
     }
     .into()
 }

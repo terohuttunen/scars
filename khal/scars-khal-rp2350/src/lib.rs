@@ -1,5 +1,6 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
+#![feature(linkage)]
 
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
@@ -29,6 +30,7 @@ pub use interrupt::InterruptClaim;
 pub(crate) const PRIO_BITS: u8 = pac::NVIC_PRIO_BITS;
 
 scars_khal::critical_section_impl!(RP2350);
+scars_khal::idle_thread_hooks!(RP2350; 0, 1);
 
 /// SIO peripheral base. SIO is a single-cycle IO peripheral aliased
 /// per-core: reading the same address from each core gives that core's

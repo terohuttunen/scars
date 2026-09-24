@@ -1,5 +1,6 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
+#![feature(linkage)]
 use const_env::from_env;
 use core::arch::global_asm;
 use core::cell::SyncUnsafeCell;
@@ -463,6 +464,7 @@ static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
 static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
 
 scars_khal::critical_section_impl!(Esp32C6);
+scars_khal::idle_thread_hooks!(Esp32C6; 0);
 
 impl AlarmClockController for Esp32C6 {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;

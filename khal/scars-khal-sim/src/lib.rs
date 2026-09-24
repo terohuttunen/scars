@@ -76,8 +76,4 @@ fn main() {
     }
 }
 
-#[unsafe(no_mangle)]
-#[linkage = "weak"]
-fn _scars_idle_thread_hook() {
-    Simulator::on_idle();
-}
+scars_khal::idle_thread_hooks!(Simulator; 0);

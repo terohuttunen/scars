@@ -1,5 +1,6 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
+#![feature(linkage)]
 
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
@@ -261,6 +262,7 @@ static LOCAL_LOCK_DEPTH: AtomicU32 = AtomicU32::new(0);
 static LOCAL_LOCK_SAVED: AtomicBool = AtomicBool::new(false);
 
 scars_khal::critical_section_impl!(STM32F4);
+scars_khal::idle_thread_hooks!(STM32F4; 0);
 
 // Upper bound on the IRQ number for kernel data-structure sizing.
 // Both stm32f429 (DMA2D = 90) and stm32f446 (FMPI2C1_ERR = 96) fit

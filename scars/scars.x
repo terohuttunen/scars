@@ -1,4 +1,3 @@
-PROVIDE(_scars_idle_thread_hook = _scars_default_idle_thread_hook);
 PROVIDE(_user_exception_handler = _scars_default_user_exception_handler);
 
 PROVIDE(_scars_trace_thread_new = _scars_default_trace_thread_new);

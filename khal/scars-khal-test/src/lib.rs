@@ -158,14 +158,9 @@ fn main() {
     unsafe { start_kernel() }
 }
 
-/// Weak idle hook required by the kernel's idle loop. Never reached in
-/// practice — the idle body exits via `test_succeed` before looping — but
-/// the symbol must resolve at link time.
-#[unsafe(no_mangle)]
-#[linkage = "weak"]
-fn _scars_idle_thread_hook() {
-    TestHal::on_idle();
-}
+// The idle body exits via `test_succeed` before its loop reaches the
+// hook; the kernel's reference to it resolves here.
+scars_khal::idle_thread_hooks!(TestHal; 0);
 
 // ---------------------------------------------------------------------------
 // Internal helpers shared with the trait-impl modules.

@@ -135,6 +135,11 @@ name = "duration_conversions"
 harness = false
 
 [[test]]
+name = "idle_thread_hook_per_core"
+harness = false
+required-features = ["multi-core", "multithreading"]
+
+[[test]]
 name = "cross_core_event_burst"
 harness = false
 required-features = ["multi-core", "multithreading"]
