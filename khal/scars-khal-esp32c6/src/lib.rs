@@ -185,6 +185,11 @@ const ALARM_COMPARATOR: usize = 0;
 /// the khal; application interrupts must use a different line.
 pub const ALARM_CPU_INT: u16 = 1;
 
+/// The CPU lines of the core-local interrupts, 0, 3, 4 and 7, which the
+/// controller's threshold does not mask and the matrix does not route
+/// to (TRM §1.6.2, §10.3.2).
+const CORE_LOCAL_LINES: u32 = 1 << 0 | 1 << 3 | 1 << 4 | 1 << 7;
+
 /// Peripheral interrupt source number of `SYSTIMER_TARGET0_INTR`, i.e.
 /// its index into the matrix's map registers (TRM table 10-1).
 #[from_env]
@@ -201,11 +206,55 @@ const SYSTIMER_FREQ_HZ: u64 = 16_000_000;
 pub const TIMER_FREQ_HZ: u64 = SYSTIMER_FREQ_HZ;
 
 impl Esp32C6 {
-    /// Point peripheral interrupt `source` at CPU interrupt line `line`.
+    /// Point peripheral interrupt `source` at CPU interrupt line `line`;
+    /// line 0 disconnects it (TRM §10.3.3.3). Panics for another
+    /// core-local line.
     pub fn map_source(source: u16, line: u16) {
+        if line != 0 {
+            Self::check_line(line);
+        }
         Self::intmtx()
             .core_0_intr_map(source as usize)
             .write(|w| unsafe { w.bits(line as u32) });
+    }
+
+    /// Panics unless `line` is a CPU line the matrix routes to and the
+    /// threshold masks.
+    #[inline(always)]
+    fn check_line(line: u16) {
+        assert!(
+            line as usize <= <Self as InterruptController>::MAX_INTERRUPT_NUMBER
+                && CORE_LOCAL_LINES & 1 << line == 0,
+            "ESP32-C6 interrupt lines are 1, 2, 5, 6 and 8 to 31",
+        );
+    }
+
+    /// Complete the controller writes made with `mstatus.MIE` clear
+    /// before it can be set again, as TRM §1.6.3.1 prescribes for every
+    /// change to the controller's registers.
+    #[inline(always)]
+    fn complete_controller_writes() {
+        // SAFETY: orders this hart's memory and I/O accesses; changes
+        // no state.
+        unsafe { core::arch::asm!("fence", options(nostack, preserves_flags)) };
+    }
+
+    /// Write `threshold` to the controller and complete the write. With
+    /// `mstatus.MIE` clear.
+    #[inline(always)]
+    fn write_threshold(threshold: Option<u8>) {
+        // The controller delivers a line only while its priority is at
+        // or above the threshold, so `Some(t)` -- which masks priorities
+        // up to and including `t` -- is threshold `t + 1`, and `None`
+        // is threshold 0.
+        let thresh = match threshold {
+            Some(threshold) => threshold + 1,
+            None => 0,
+        };
+        Self::plic()
+            .mxint_thresh()
+            .write(|w| unsafe { w.cpu_mxint_thresh().bits(thresh) });
+        Self::complete_controller_writes();
     }
 }
 
@@ -309,7 +358,8 @@ impl InterruptController for Esp32C6 {
     const MAX_INTERRUPT_PRIORITY: usize = 14;
     /// The controller arbitrates 32 CPU interrupt lines, so a scars
     /// interrupt number *is* a CPU line. Peripheral sources reach a
-    /// line through [`Esp32C6::map_source`].
+    /// line through [`Esp32C6::map_source`]. Lines 0, 3, 4 and 7 are the
+    /// core-local interrupts, for which the controller calls panic.
     const MAX_INTERRUPT_NUMBER: usize = 31;
     type InterruptClaim = InterruptClaim;
 
@@ -324,12 +374,14 @@ impl InterruptController for Esp32C6 {
 
     #[inline(always)]
     fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+        Self::check_line(interrupt_number);
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
         let previous = Self::get_interrupt_priority(interrupt_number);
         Self::plic()
             .mxint_pri(interrupt_number as usize)
             .write(|w| unsafe { w.cpu_mxint_pri().bits(prio) });
+        Self::complete_controller_writes();
         // SAFETY: pairs with the acquisition above.
         unsafe { Self::release_local_lock() };
         previous
@@ -346,22 +398,16 @@ impl InterruptController for Esp32C6 {
 
     /// The service call and the kernel alarm run at the lowest priority:
     /// the service call as the outermost trap returns to a thread whose
-    /// threshold is unmasked, the alarm on a line at priority 0. A thread
-    /// unmasking its threshold runs a requested service call here.
+    /// threshold is unmasked, the alarm on a line at priority 0. The
+    /// release of the local lock the write is made under runs a
+    /// requested service call that the new threshold admits.
     #[inline(always)]
     fn set_interrupt_threshold(threshold: Option<u8>) {
-        // The controller delivers a line only while its priority is at
-        // or above the threshold, so `Some(t)` -- which masks priorities
-        // up to and including `t` -- is threshold `t + 1`, and `None`
-        // is threshold 0.
-        let thresh = match threshold {
-            Some(threshold) => threshold + 1,
-            None => 0,
-        };
-        Self::plic()
-            .mxint_thresh()
-            .write(|w| unsafe { w.cpu_mxint_thresh().bits(thresh) });
-        scars_arch_riscv::deliver_service_call();
+        // SAFETY: paired with the release below, on this core.
+        unsafe { Self::acquire_local_lock() };
+        Self::write_threshold(threshold);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { Self::release_local_lock() };
     }
 
     /// Claims the line the trap was taken for, which `mcause` names while
@@ -370,10 +416,11 @@ impl InterruptController for Esp32C6 {
         let interrupt_number = riscv::register::mcause::read().code() as u16;
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number);
-        Self::set_interrupt_threshold(Some(interrupt_prio));
-        // The trap entry cleared `mstatus.MIE`; setting it lets a
-        // higher-priority interrupt preempt the handler. The local lock
-        // is not held: the interrupted context had interrupts enabled.
+        // The trap entry cleared `mstatus.MIE`.
+        Self::write_threshold(Some(interrupt_prio));
+        // Setting `mstatus.MIE` lets a higher-priority interrupt preempt
+        // the handler. The local lock is not held: the interrupted
+        // context had interrupts enabled.
         unsafe { mstatus::set_mie() };
         InterruptClaim {
             interrupt_number,
@@ -386,15 +433,11 @@ impl InterruptController for Esp32C6 {
         // runs with it clear, and its `mret` restores the interrupted
         // context's state.
         unsafe { mstatus::clear_mie() };
-        Self::set_interrupt_threshold(claim.restore_threshold);
-        // Edge-triggered lines latch until cleared.
-        Self::plic().mxint_clear().write(|w| unsafe {
-            w.cpu_mxint_clear()
-                .bits(1 << (claim.interrupt_number as u32 & 31))
-        });
+        Self::write_threshold(claim.restore_threshold);
     }
 
     fn enable_interrupt(interrupt_number: u16) {
+        Self::check_line(interrupt_number);
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
         let plic = Self::plic();
@@ -409,11 +452,13 @@ impl InterruptController for Esp32C6 {
         unsafe {
             core::arch::asm!("csrs mie, {}", in(reg) 1u32 << (interrupt_number & 31));
         }
+        Self::complete_controller_writes();
         // SAFETY: pairs with the acquisition above.
         unsafe { Self::release_local_lock() };
     }
 
     fn disable_interrupt(interrupt_number: u16) {
+        Self::check_line(interrupt_number);
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
         let plic = Self::plic();
@@ -425,6 +470,7 @@ impl InterruptController for Esp32C6 {
         unsafe {
             core::arch::asm!("csrc mie, {}", in(reg) 1u32 << (interrupt_number & 31));
         }
+        Self::complete_controller_writes();
         // SAFETY: pairs with the acquisition above.
         unsafe { Self::release_local_lock() };
     }
@@ -600,17 +646,12 @@ extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize, oute
         if !is_interrupt {
             scars_arch_riscv::dispatch_exception(mepc, mtval, code);
         } else if code as u16 == ALARM_CPU_INT {
-            // The comparator holds the line asserted until it is
-            // acknowledged at the source, and the controller latches
-            // the line pending until it is cleared there too. This
-            // path does not go through claim/complete, so both are
-            // done here, before the kernel alarm is requested.
+            // The comparator's alarm is level-type: it holds the line
+            // asserted until acknowledged at the source (TRM §13.4.5),
+            // which this path does before requesting the kernel alarm.
             Esp32C6::systimer()
                 .int_clr()
                 .write(|w| w.target0().clear_bit_by_one());
-            Esp32C6::plic()
-                .mxint_clear()
-                .write(|w| unsafe { w.cpu_mxint_clear().bits(1 << ALARM_CPU_INT) });
             scars_arch_riscv::request_alarm();
         } else {
             Esp32C6::kernel_interrupt_handler();
