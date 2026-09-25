@@ -34,6 +34,11 @@ pub struct Board {
     /// thread-driven integration tests.
     #[serde(default)]
     pub lib_only: bool,
+    /// Seconds `xtask test` lets one test binary run: the binary, or the
+    /// board's runner with it, runs under `xtask timeout`, which fails a
+    /// binary that outlives this.
+    #[serde(default = "default_test_timeout")]
+    pub test_timeout: u64,
     pub test_runner: TestRunner,
     pub examples_dirs: Vec<PathBuf>,
     #[serde(default)]
@@ -46,6 +51,10 @@ pub struct Board {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_test_timeout() -> u64 {
+    120
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]

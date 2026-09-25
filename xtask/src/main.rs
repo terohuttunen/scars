@@ -5,7 +5,7 @@ mod upload;
 use anyhow::{Context, Result, anyhow, bail};
 use cargo::CargoTarget;
 use clap::{Parser, Subcommand};
-use manifest::{Board, TestRunner, load_all, load_bench_entries, load_board};
+use manifest::{Board, Runner, TestRunner, load_all, load_bench_entries, load_board};
 use std::path::{Path, PathBuf};
 use xshell::Shell;
 
@@ -91,6 +91,15 @@ enum Cmd {
     /// `[runner]` (`program = "cargo"`, `args = ["xtask", "upload", ...]`);
     /// cargo appends the ELF path.
     Upload(upload::Args),
+    /// Run `command`, and once it outlives `secs` seconds, kill it and
+    /// exit with status 124. Otherwise exit with the command's status, or
+    /// 1 when a signal ended it. `test` runs each test binary under it.
+    #[command(hide = true)]
+    Timeout {
+        secs: u64,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +274,7 @@ fn cmd_test(
     if matches!(sel, BoardSel::All) && !include_hw {
         boards.retain(|b| b.test_runner != TestRunner::ProbeRs);
     }
-    for b in boards {
+    for mut b in boards {
         if b.test_runner == TestRunner::None {
             eprintln!("==> skip tests on {} (no test runner)", b.name);
             continue;
@@ -290,6 +299,21 @@ fn cmd_test(
                 extra.push(name.clone());
             }
         }
+        // Each test binary runs under `xtask timeout`, in front of the
+        // board's runner or as the runner of a native binary. Cargo splits
+        // a runner on whitespace.
+        let xtask = std::env::current_exe().context("locating the xtask binary")?;
+        let xtask = xtask.to_str().filter(|p| !p.contains(char::is_whitespace));
+        let xtask = xtask.ok_or_else(|| anyhow!("xtask path unusable in a cargo runner"))?;
+        let mut args = vec!["timeout".to_owned(), b.test_timeout.to_string()];
+        if let Some(runner) = b.runner.take() {
+            args.push(runner.program);
+            args.extend(runner.args);
+        }
+        b.runner = Some(Runner {
+            program: xtask.to_owned(),
+            args,
+        });
         cargo::run_cargo(
             sh,
             root,
@@ -492,5 +516,29 @@ fn main() -> Result<()> {
         } => cmd_run(&sh, &root, &board, &example, release),
         Cmd::Flash { board, example } => cmd_flash(&sh, &root, &board, &example),
         Cmd::Upload(args) => upload::run(args),
+        Cmd::Timeout { secs, command } => cmd_timeout(secs, &command),
+    }
+}
+
+fn cmd_timeout(secs: u64, command: &[String]) -> Result<()> {
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| anyhow!("timeout: no command"))?;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .with_context(|| format!("starting {program}"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            eprintln!("error: {program} timed out after {secs} s");
+            std::process::exit(124);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
