@@ -139,6 +139,12 @@ pub unsafe fn dispatch_standard_interrupt(code: usize) {
 /// faults. The cause encoding here is architectural, so every chip
 /// shares it.
 ///
+/// A syscall runs with `mstatus.MIE` as its caller had it, which
+/// `mstatus.MPIE` holds at trap entry: interrupts above the caller's
+/// threshold preempt the syscall of a caller with interrupts enabled,
+/// and none preempts that of a caller holding its local lock. Returns
+/// with interrupts disabled.
+///
 /// # Safety
 /// Must be called from the trap handler, with interrupts disabled.
 pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
@@ -152,6 +158,12 @@ pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
             if context.gp_regs[14] == SERVICE_CALL_ECALL {
                 return;
             }
+            let preemptible = riscv::register::mstatus::read().mpie();
+            if preemptible {
+                // SAFETY: the trap handler's own nesting: `trap.S` saves
+                // every trap that interrupts this one on the ISR stack.
+                unsafe { riscv::register::mstatus::set_mie() };
+            }
             let rval = unsafe {
                 RISCV32::kernel_syscall_handler(
                     context.gp_regs[14], // a7
@@ -160,6 +172,11 @@ pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
                     context.gp_regs[9],  // a2
                 )
             };
+            if preemptible {
+                // SAFETY: returns the trap to its disabled state; the
+                // trap exit restores the caller's from its context.
+                unsafe { riscv::register::mstatus::clear_mie() };
+            }
             // The syscall stub reads the return value from a0.
             context.gp_regs[7] = rval;
         }
