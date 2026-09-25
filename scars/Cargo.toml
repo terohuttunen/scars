@@ -406,6 +406,18 @@ harness = false
 required-features = ["khal-sim", "multithreading"]
 
 [[test]]
+name = "ceiling_at_max_interrupt_priority_e310x"
+path = "tests/ceiling_at_max_interrupt_priority.rs"
+harness = false
+required-features = ["khal-e310x", "multithreading"]
+
+[[test]]
+name = "ceiling_at_max_interrupt_priority_esp32c6"
+path = "tests/ceiling_at_max_interrupt_priority.rs"
+harness = false
+required-features = ["khal-esp32c6", "multithreading"]
+
+[[test]]
 name = "interrupt_under_alarm_load"
 harness = false
 required-features = ["khal-esp32c6", "multithreading"]

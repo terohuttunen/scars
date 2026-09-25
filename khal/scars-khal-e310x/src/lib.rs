@@ -42,13 +42,11 @@ impl HardwareAbstractionLayer for E310x {
             };
 
             // The first thread starts at the unmasked threshold, which
-            // admits the service call.
+            // admits the service call and the kernel alarm.
             Self::set_interrupt_threshold(None);
 
             // Enable external interrupts in PLIC
             riscv::register::mie::set_mext();
-            // Enable the machine timer interrupt for alarm wakeups
-            riscv::register::mie::set_mtimer();
         }
     }
 }
@@ -113,15 +111,31 @@ impl InterruptController for E310x {
         }
     }
 
-    /// The service call and the kernel alarm are not PLIC sources: they
-    /// run as the outermost trap returns to a thread whose threshold is
-    /// unmasked. A thread unmasking its threshold runs a requested one
-    /// here.
+    /// The service call and the kernel alarm are not PLIC sources. They
+    /// run at the lowest priority, which every `Some` masks: `Some`
+    /// masks the machine timer interrupt, the alarm, in `mie`, and
+    /// `None` unmasks it; the service call runs as the outermost trap
+    /// returns to a thread whose threshold is `None`. A thread unmasking
+    /// its threshold runs a requested one here.
+    ///
+    /// `trap.S` restores the PLIC threshold across a thread switch
+    /// without the timer mask. Both sides of a switch are at `None`: the
+    /// service call switches away only from a thread at `None`, and a
+    /// thread resumes at the threshold it was switched away at.
     #[inline(always)]
     fn set_interrupt_threshold(threshold: Option<u8>) {
         let plic_threshold = match threshold {
-            Some(threshold) => threshold + 1,
-            None => 0,
+            Some(threshold) => {
+                // SAFETY: masks one interrupt source; touches no memory.
+                unsafe { riscv::register::mie::clear_mtimer() };
+                threshold + 1
+            }
+            None => {
+                // SAFETY: unmasks the alarm, whose trap only requests
+                // the kernel alarm.
+                unsafe { riscv::register::mie::set_mtimer() };
+                0
+            }
         };
         Self::instance()
             .plic

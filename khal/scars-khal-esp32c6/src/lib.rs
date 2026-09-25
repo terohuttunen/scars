@@ -104,11 +104,11 @@ impl HardwareAbstractionLayer for Esp32C6 {
             // Route the comparator's interrupt onto our CPU line, then
             // give that line a priority and enable it: the matrix
             // mapping alone leaves it masked at the controller. The
-            // priority is one above every interrupt priority, which no
-            // threshold masks: the alarm's trap acknowledges it and
-            // requests the kernel alarm.
+            // priority is the lowest, which every threshold but `None`
+            // masks: the kernel alarm runs at the lowest priority, and
+            // its trap preempts no handler.
             Self::map_source(SYSTIMER_TARGET0_SOURCE, ALARM_CPU_INT);
-            Self::set_interrupt_priority(ALARM_CPU_INT, Self::MAX_INTERRUPT_PRIORITY as u8 + 1);
+            Self::set_interrupt_priority(ALARM_CPU_INT, 0);
             Self::enable_interrupt(ALARM_CPU_INT);
         }
     }
@@ -307,8 +307,9 @@ impl GetInterruptNumber for InterruptClaim {
 }
 
 impl InterruptController for Esp32C6 {
-    /// `mxint_pri` is 4 bits, levels 0 (lowest) to 15. Level 15 is the
-    /// kernel alarm's, above every threshold.
+    /// `mxint_pri` is 4 bits, levels 0 (lowest) to 15. A threshold of
+    /// `Some(t)` is controller threshold `t + 1`, which stays within 4
+    /// bits up to level 14.
     const MAX_INTERRUPT_PRIORITY: usize = 14;
     /// The controller arbitrates 32 CPU interrupt lines, so a scars
     /// interrupt number *is* a CPU line. Peripheral sources reach a
@@ -347,10 +348,10 @@ impl InterruptController for Esp32C6 {
         }
     }
 
-    /// The service call and the kernel alarm are not interrupts: they
-    /// run as the outermost trap returns to a thread whose threshold is
-    /// unmasked. A thread unmasking its threshold runs a requested one
-    /// here.
+    /// The service call and the kernel alarm run at the lowest priority:
+    /// the service call as the outermost trap returns to a thread whose
+    /// threshold is unmasked, the alarm on a line at priority 0. A thread
+    /// unmasking its threshold runs a requested service call here.
     #[inline(always)]
     fn set_interrupt_threshold(threshold: Option<u8>) {
         // The controller delivers a line only while its priority is at
