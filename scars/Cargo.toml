@@ -330,6 +330,17 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "interrupt_repend_during_handler"
+harness = false
+required-features = ["khal-sim"]
+
+[[test]]
+name = "interrupt_repend_during_handler_rp2350"
+path = "tests/interrupt_repend_during_handler.rs"
+harness = false
+required-features = ["khal-rp2350"]
+
+[[test]]
 name = "fault_delay_under_preempt_lock"
 harness = false
 required-features = ["multithreading"]

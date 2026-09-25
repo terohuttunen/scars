@@ -289,9 +289,9 @@ impl InterruptController for STM32H7 {
         }
     }
 
-    fn complete_interrupt(claim: Self::InterruptClaim) {
-        nvic::unpend(claim.interrupt_number as u16);
-    }
+    /// Exception return ends the claim. A pend made while the handler
+    /// ran stays set, and the interrupt is taken again.
+    fn complete_interrupt(_claim: Self::InterruptClaim) {}
 
     fn enable_interrupt(interrupt_number: u16) {
         nvic::enable(interrupt_number);
