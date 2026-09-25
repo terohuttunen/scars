@@ -92,15 +92,16 @@ impl HardwareAbstractionLayer for Esp32C6 {
 
             let systimer = Self::systimer();
             // Run counter unit 0 free-running, and route comparator 0
-            // at it in target (one-shot) mode for alarms.
+            // at it in target (one-shot) mode for alarms. The comparator
+            // stays stopped until `set_wakeup` loads its first target.
             systimer.conf().modify(|_, w| {
                 w.clk_en().set_bit();
-                w.timer_unit0_work_en().set_bit();
-                w.target0_work_en().set_bit()
+                w.timer_unit0_work_en().set_bit()
             });
             systimer
                 .target_conf(ALARM_COMPARATOR)
                 .modify(|_, w| w.timer_unit_sel().clear_bit().period_mode().clear_bit());
+            systimer.int_ena().modify(|_, w| w.target0().set_bit());
             // Route the comparator's interrupt onto our CPU line, then
             // give that line a priority and enable it: the matrix
             // mapping alone leaves it masked at the controller. The
@@ -188,11 +189,6 @@ pub const ALARM_CPU_INT: u16 = 1;
 /// its index into the matrix's map registers (TRM table 10-1).
 #[from_env]
 const SYSTIMER_TARGET0_SOURCE: u16 = 57;
-
-/// How far ahead of the counter an alarm target must be armed. The
-/// programming sequence itself takes time, and a target the counter has
-/// already reached never triggers.
-const MIN_ALARM_LEAD_TICKS: u64 = 320;
 
 /// The SYSTIMER counter and alarm are 52-bit: `LO` holds 32 bits and
 /// `HI` only 20. At 16 MHz that wraps in about nine years.
@@ -490,53 +486,38 @@ impl AlarmClockController for Esp32C6 {
         }
     }
 
-    /// The comparator triggers when the counter *reaches* the target, so
-    /// unlike a `mtime`/`mtimecmp` pair it does not fire on a deadline
-    /// that has already passed. The kernel does arm past deadlines --
-    /// one that expires while the wakeup is being serviced, for
-    /// instance -- so a target that is not comfortably ahead of the
-    /// counter is pushed forward and re-armed until it is.
+    /// A target loaded into the stopped comparator raises the alarm when
+    /// the counter reaches it once the comparator runs again, and at once
+    /// when the counter has already passed it; one loaded into the
+    /// running comparator raises it only when reached. The comparator is
+    /// stopped around each load, so a deadline that has passed alarms
+    /// immediately.
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
         // Saturate rather than truncate: `u64::MAX` would keep only
         // the low 52 bits and fire almost immediately.
-        let requested = at.unwrap_or(u64::MAX).min(SYSTIMER_MAX_TICKS);
+        let target = at.unwrap_or(u64::MAX).min(SYSTIMER_MAX_TICKS);
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
         let systimer = Self::systimer();
-        loop {
-            let target = requested
-                .max(Self::clock_ticks() + MIN_ALARM_LEAD_TICKS)
-                .min(SYSTIMER_MAX_TICKS);
-            // Drop any trigger still latched from the previous target:
-            // the comparator does not re-raise while its status bit is
-            // still set, so a stale one silences every later alarm.
-            systimer.int_clr().write(|w| w.target0().clear_bit_by_one());
-            // The comparator latches its target only while it is
-            // stopped: writing `TRGT` and `COMP_LOAD` with it still
-            // running leaves it comparing against the previous value.
-            systimer
-                .conf()
-                .modify(|_, w| w.target0_work_en().clear_bit());
-            systimer
-                .trgt(ALARM_COMPARATOR)
-                .lo()
-                .write(|w| unsafe { w.bits(target as u32) });
-            systimer
-                .trgt(ALARM_COMPARATOR)
-                .hi()
-                .write(|w| unsafe { w.bits((target >> 32) as u32) });
-            systimer
-                .comp_load(ALARM_COMPARATOR)
-                .write(|w| w.load().set_bit());
-            systimer.conf().modify(|_, w| w.target0_work_en().set_bit());
-            systimer.int_ena().modify(|_, w| w.target0().set_bit());
-            // Re-check: if the counter reached the target while it was
-            // being programmed, the trigger was missed.
-            if Self::clock_ticks() < target {
-                break;
-            }
-        }
+        systimer
+            .conf()
+            .modify(|_, w| w.target0_work_en().clear_bit());
+        // The previous target's alarm stays raised until cleared, and
+        // the comparator raises no other while it is.
+        systimer.int_clr().write(|w| w.target0().clear_bit_by_one());
+        systimer
+            .trgt(ALARM_COMPARATOR)
+            .lo()
+            .write(|w| unsafe { w.bits(target as u32) });
+        systimer
+            .trgt(ALARM_COMPARATOR)
+            .hi()
+            .write(|w| unsafe { w.bits((target >> 32) as u32) });
+        systimer
+            .comp_load(ALARM_COMPARATOR)
+            .write(|w| w.load().set_bit());
+        systimer.conf().modify(|_, w| w.target0_work_en().set_bit());
         // SAFETY: pairs with the acquisition above.
         unsafe { Self::release_local_lock() };
     }
