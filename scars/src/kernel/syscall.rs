@@ -33,8 +33,14 @@ pub const SYSCALL_ID_WAIT_EVENT_UNTIL: usize = 4;
 pub const SYSCALL_ID_DELAY_UNTIL: usize = 5;
 pub const SYSCALL_ID_RUNTIME_ERROR: usize = 6;
 
+/// Switch to a ready thread at or above the calling thread's priority.
+/// Thread only; raises `InterruptHandlerViolation` from an interrupt
+/// handler.
 #[cfg(feature = "multithreading")]
 pub fn thread_yield() {
+    if in_interrupt() {
+        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+    }
     let _ = syscall(SYSCALL_ID_YIELD, 0, 0, 0);
 }
 
@@ -73,13 +79,19 @@ pub(crate) fn thread_wait_event_until(wait_events: *mut crate::WaitEvents, deadl
     );
 }
 
+/// Block the calling thread for `duration`; see `delay_until`.
 #[cfg(feature = "multithreading")]
 pub fn delay(duration: Duration) {
     delay_until(Instant::now() + duration)
 }
 
+/// Block the calling thread until `time`. Thread only; raises
+/// `InterruptHandlerViolation` from an interrupt handler.
 #[cfg(feature = "multithreading")]
 pub fn delay_until(time: Instant) {
+    if in_interrupt() {
+        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+    }
     let _ = syscall(
         SYSCALL_ID_DELAY_UNTIL,
         (time.tick >> 32) as usize,

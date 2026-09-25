@@ -305,6 +305,16 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_delay_in_interrupt"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_yield_in_interrupt"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_delay_under_preempt_lock"
 harness = false
 required-features = ["multithreading"]
