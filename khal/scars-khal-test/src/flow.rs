@@ -27,8 +27,10 @@ impl CoreController for TestHal {
         // Record idle as the current context, then run its body directly
         // on the host stack. With the test harness the idle body reaches
         // the test runner (`idle()` -> `test_main()` -> `test_succeed()`,
-        // which exits the process). No actual context switch occurs.
+        // which exits the process). No actual context switch occurs. The
+        // first thread starts with interrupts enabled, as on a core.
         Self::set_current_thread_context(context);
+        crate::set_interrupts_enabled(true);
         let ctx = unsafe { &*context };
         let main_fn: unsafe extern "C" fn(*mut core::ffi::c_void) =
             unsafe { core::mem::transmute(ctx.main_fn) };

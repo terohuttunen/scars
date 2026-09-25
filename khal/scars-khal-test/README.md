@@ -60,7 +60,7 @@ even though tests run in idle context.
 | `advance(delta)` / `advance_to(ticks)` | Move the clock; fire `_kernel_wakeup_handler` if the armed deadline is crossed. |
 | `pump()` | Drive runnable interrupts, then pending service calls, into the kernel until quiescent. |
 | `set_manual_pump(bool)` | Suppress the post-syscall/post-wakeup auto-drain so a test can observe the intermediate state and `pump()` itself. |
-| `reset()` | Clear peripheral state (clock, alarm, interrupt controller, service-call flag, switch log). Leaves `current_context`, which is coupled to the kernel scheduler. |
+| `reset()` | Clear peripheral state (clock, alarm, interrupt controller, service-call flag, switch log) and leave interrupts enabled, as in the idle thread. Leaves `current_context`, which is coupled to the kernel scheduler. |
 | `state() -> HwState` | Snapshot the modeled hardware for assertions. |
 
 `HwState` exposes `now`, `wakeup`, `wakeups_fired`, `threshold`, `pending`,

@@ -573,12 +573,15 @@ impl Scheduler {
     /// Request a reschedule of `kind` on the calling core. Any context.
     /// Pends the service call when the preempt lock is free; a held
     /// lock's release pends it. Raises `BlockingForbidden` for
-    /// `RESCHEDULE_KIND_BLOCK_CURRENT` while the lock is held or the
-    /// threshold is raised, which masks the service call.
+    /// `RESCHEDULE_KIND_BLOCK_CURRENT` while the lock is held, the
+    /// threshold is raised or interrupts are disabled, each of which
+    /// holds off the service call.
     pub(crate) fn set_pending_reschedule(kind: usize) {
         #[cfg(feature = "multithreading")]
         if (kind & RESCHEDULE_KIND_BLOCK_CURRENT) != 0
-            && (!is_preempt_allowed() || hal::get_interrupt_threshold().is_some())
+            && (!is_preempt_allowed()
+                || hal::get_interrupt_threshold().is_some()
+                || !hal::interrupt_status())
         {
             crate::runtime_error!(RuntimeError::BlockingForbidden);
         }

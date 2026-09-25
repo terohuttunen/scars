@@ -54,12 +54,13 @@ pub enum RuntimeError {
     /// Forbidden operation in interrupt handler
     InterruptHandlerViolation,
 
-    /// Attempt to block while holding the preempt lock or an interrupt
-    /// ceiling. The preempt lock holds off the service call that
-    /// commits a block, and an interrupt ceiling masks it; a thread
-    /// switch away from an interrupt-ceiling holder restores the
-    /// incoming thread's threshold, which admits the interrupts the
-    /// ceiling masks.
+    /// Attempt to block while holding the preempt lock, or to wait,
+    /// delay or yield with interrupts disabled or an interrupt ceiling
+    /// held. The preempt lock holds off the service call that commits a
+    /// block, and disabled interrupts or an interrupt ceiling mask it; a
+    /// thread switch away from their holder restores the incoming
+    /// thread's threshold and interrupt enable, which admit the
+    /// interrupts they mask.
     BlockingForbidden,
 
     /// Attempt to use ceiling locking in idle task

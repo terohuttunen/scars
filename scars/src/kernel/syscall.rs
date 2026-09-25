@@ -33,44 +33,52 @@ pub const SYSCALL_ID_WAIT_EVENT_UNTIL: usize = 4;
 pub const SYSCALL_ID_DELAY_UNTIL: usize = 5;
 pub const SYSCALL_ID_RUNTIME_ERROR: usize = 6;
 
-/// Switch to a ready thread at or above the calling thread's priority.
-/// Thread only; raises `InterruptHandlerViolation` from an interrupt
-/// handler.
+/// Raise `InterruptHandlerViolation` from an interrupt handler and
+/// `BlockingForbidden` with interrupts disabled or the threshold
+/// raised, which a thread's interrupt ceiling raises. Every wait, delay
+/// and yield checks its caller with this before its syscall.
 #[cfg(feature = "multithreading")]
-pub fn thread_yield() {
+fn check_wait_context() {
     if in_interrupt() {
         crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
     }
+    if !hal::interrupt_status() || hal::get_interrupt_threshold().is_some() {
+        crate::runtime_error!(RuntimeError::BlockingForbidden);
+    }
+}
+
+/// Switch to a ready thread at or above the calling thread's priority.
+/// Thread only, with interrupts enabled and the threshold unmasked;
+/// raises `InterruptHandlerViolation` from an interrupt handler and
+/// `BlockingForbidden` otherwise.
+#[cfg(feature = "multithreading")]
+pub fn thread_yield() {
+    check_wait_context();
     let _ = syscall(SYSCALL_ID_YIELD, 0, 0, 0);
 }
 
+/// Wait for the events `wait_events` names. Thread only, with
+/// interrupts enabled and the threshold unmasked; raises
+/// `InterruptHandlerViolation` from an interrupt handler and
+/// `BlockingForbidden` otherwise.
 #[cfg(feature = "multithreading")]
 pub(crate) fn thread_wait_event(wait_events: *mut crate::WaitEvents) {
-    if in_interrupt() {
-        // Error: cannot wait in an interrupt handler
-        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
-    }
-
+    check_wait_context();
     syscall(SYSCALL_ID_WAIT_EVENT as usize, wait_events as usize, 0, 0);
 }
 
-/// Test the wait without suspending, whatever the context's options say.
+/// Test the wait without suspending, whatever the context's options
+/// say. Checks its caller as `thread_wait_event` does.
 #[cfg(feature = "multithreading")]
 pub(crate) fn thread_try_wait_event(wait_events: *mut crate::WaitEvents) {
-    if in_interrupt() {
-        // Error: cannot wait in an interrupt handler
-        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
-    }
-
+    check_wait_context();
     syscall(SYSCALL_ID_TRY_WAIT_EVENT, wait_events as usize, 0, 0);
 }
 
+/// `thread_wait_event`, bounded by `deadline`.
 #[cfg(feature = "multithreading")]
 pub(crate) fn thread_wait_event_until(wait_events: *mut crate::WaitEvents, deadline: Instant) {
-    if in_interrupt() {
-        // Error: cannot wait in an interrupt handler
-        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
-    }
+    check_wait_context();
     syscall(
         SYSCALL_ID_WAIT_EVENT_UNTIL,
         wait_events as usize,
@@ -85,13 +93,13 @@ pub fn delay(duration: Duration) {
     delay_until(Instant::now() + duration)
 }
 
-/// Block the calling thread until `time`. Thread only; raises
-/// `InterruptHandlerViolation` from an interrupt handler.
+/// Block the calling thread until `time`. Thread only, with interrupts
+/// enabled and the threshold unmasked; raises
+/// `InterruptHandlerViolation` from an interrupt handler and
+/// `BlockingForbidden` otherwise.
 #[cfg(feature = "multithreading")]
 pub fn delay_until(time: Instant) {
-    if in_interrupt() {
-        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
-    }
+    check_wait_context();
     let _ = syscall(
         SYSCALL_ID_DELAY_UNTIL,
         (time.tick >> 32) as usize,

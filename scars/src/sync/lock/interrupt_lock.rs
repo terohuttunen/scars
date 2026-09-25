@@ -437,7 +437,6 @@ mod tests {
         });
 
         assert!(interrupt_status(), "release must unmask again");
-        crate::khal::set_interrupts_enabled(false);
     }
 
     /// Only the release that drops nesting to zero restores.
@@ -475,6 +474,5 @@ mod tests {
         unsafe { release_local_lock() };
 
         assert!(interrupt_status(), "the last release must unmask");
-        crate::khal::set_interrupts_enabled(false);
     }
 }

@@ -258,6 +258,8 @@ pub fn set_manual_pump(manual: bool) {
 
 /// Reset the modeled *peripheral* hardware to its post-boot defaults:
 /// clock, alarm, interrupt controller, service-call flag, and switch log.
+/// Interrupts are left enabled and the local lock free, as in the idle
+/// thread the tests run in.
 ///
 /// Deliberately leaves `current_context` untouched — it is coupled to the
 /// kernel scheduler, and nulling it would crash any subsequent kernel call
@@ -277,7 +279,7 @@ pub fn reset() {
     }
     h.threshold.store(0, Ordering::SeqCst);
     h.pending.store(0, Ordering::SeqCst);
-    h.interrupts_enabled.store(false, Ordering::SeqCst);
+    h.interrupts_enabled.store(true, Ordering::SeqCst);
     h.local_lock_depth.store(0, Ordering::SeqCst);
     h.local_lock_saved.store(false, Ordering::SeqCst);
     h.service_pending.store(false, Ordering::SeqCst);
