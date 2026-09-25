@@ -573,10 +573,13 @@ impl Scheduler {
     /// Request a reschedule of `kind` on the calling core. Any context.
     /// Pends the service call when the preempt lock is free; a held
     /// lock's release pends it. Raises `BlockingForbidden` for
-    /// `RESCHEDULE_KIND_BLOCK_CURRENT` while the lock is held.
+    /// `RESCHEDULE_KIND_BLOCK_CURRENT` while the lock is held or the
+    /// threshold is raised, which masks the service call.
     pub(crate) fn set_pending_reschedule(kind: usize) {
         #[cfg(feature = "multithreading")]
-        if (kind & RESCHEDULE_KIND_BLOCK_CURRENT) != 0 && !is_preempt_allowed() {
+        if (kind & RESCHEDULE_KIND_BLOCK_CURRENT) != 0
+            && (!is_preempt_allowed() || hal::get_interrupt_threshold().is_some())
+        {
             crate::runtime_error!(RuntimeError::BlockingForbidden);
         }
 
@@ -713,8 +716,8 @@ impl Scheduler {
 
     /// Block the current thread until `wakeup_time`. Runs in the
     /// syscall handler. Raises `BlockingForbidden` when the calling
-    /// thread holds the preempt lock and `IdleThreadSuspend` from the
-    /// idle thread.
+    /// thread holds the preempt lock or an interrupt ceiling and
+    /// `IdleThreadSuspend` from the idle thread.
     pub(crate) fn delay_thread_until(wakeup_time: Instant) {
         if Self::pin_instance()
             .raw_pin()
@@ -796,8 +799,9 @@ impl Scheduler {
 
     /// Wait for events on the current thread. Runs in the syscall
     /// handler. Raises `BlockingForbidden` when the calling thread
-    /// holds the preempt lock, and `IdleThreadSuspend` from the idle
-    /// thread when the wait may suspend.
+    /// holds the preempt lock, or an interrupt ceiling when the wait
+    /// may suspend, and `IdleThreadSuspend` from the idle thread when
+    /// the wait may suspend.
     pub(crate) fn wait_current_thread_event_isr(
         wait_events: *mut crate::WaitEvents,
         deadline: Option<Instant>,

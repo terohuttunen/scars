@@ -17,7 +17,8 @@
 //! excludes the threads and the other handlers the same way. Data
 //! behind such a lock is shared between the two kinds of context
 //! without a wait on either side, which no blocking mutex offers a
-//! handler.
+//! handler. A thread inside an interrupt-ceiling section does not
+//! block: its delays and waits raise `BlockingForbidden`.
 //!
 //! Two forms enter a ceiling:
 //!

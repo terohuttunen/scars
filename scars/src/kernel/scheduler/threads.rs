@@ -441,7 +441,8 @@ impl RawScheduler {
 
     /// Block the current thread until `wakeup_time` and switch to the
     /// next eligible thread. Raises `IdleThreadSuspend` for the idle
-    /// thread.
+    /// thread and `BlockingForbidden` for a thread holding an interrupt
+    /// ceiling.
     pub(super) fn delay_thread_until(
         mut self: Pin<&mut Self>,
         pkey: PreemptLockKey<'_>,
@@ -449,6 +450,9 @@ impl RawScheduler {
     ) {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+        }
+        if self.current_thread.held_ceiling(pkey).is_interrupt() {
+            crate::runtime_error!(RuntimeError::BlockingForbidden);
         }
 
         let next = self.as_mut().pop_next_eligible(pkey);
@@ -493,7 +497,8 @@ impl RawScheduler {
     /// when they satisfy it, report `WouldBlock` when they do not and
     /// the call may not suspend, and block the current thread until
     /// `deadline` otherwise. A wait that may suspend raises
-    /// `IdleThreadSuspend` for the idle thread; whether it may follows
+    /// `IdleThreadSuspend` for the idle thread and `BlockingForbidden`
+    /// for a thread holding an interrupt ceiling; whether it may follows
     /// from `nonblocking` and the wait's options alone, never from the
     /// events pending at the call.
     ///
@@ -521,6 +526,9 @@ impl RawScheduler {
 
         if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+        }
+        if may_suspend && self.current_thread.held_ceiling(pkey).is_interrupt() {
+            crate::runtime_error!(RuntimeError::BlockingForbidden);
         }
 
         let waiting_thread = self.current_thread;
