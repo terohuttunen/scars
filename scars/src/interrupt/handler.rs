@@ -23,11 +23,16 @@ pub struct InterruptHandler<
 impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     InterruptHandler<PRIO, F, CORE>
 {
-    /// `PRIO` must be an interrupt priority; asserted at compile time.
+    /// `PRIO` must be an interrupt priority up to
+    /// `MAX_INTERRUPT_PRIORITY`; asserted at compile time.
     pub const fn new() -> InterruptHandler<PRIO, F, CORE> {
         assert!(
             PRIO.is_interrupt(),
             "Interrupt handler priority must be an interrupt priority"
+        );
+        assert!(
+            PRIO.is_supported(),
+            "Interrupt handler priority must be at most MAX_INTERRUPT_PRIORITY"
         );
         InterruptHandler {
             handler: ConstStaticCell::new(RawInterruptHandler::new(PRIO, CORE)),

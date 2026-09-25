@@ -4,10 +4,10 @@
 //! so the kernel's "interrupt threshold" abstraction degrades to a
 //! binary mask on this architecture:
 //!
-//! - `set_threshold(MAX_PRIO)` clears `PRIMASK`. The sentinel value
-//!   that the kernel uses for "no masking".
-//! - `set_threshold(_)` sets `PRIMASK`. All maskable IRQs are
-//!   suppressed for the duration of the critical section.
+//! - `set_threshold(None)` clears `PRIMASK`: no masking.
+//! - `set_threshold(Some(_))` sets `PRIMASK`. All maskable IRQs are
+//!   suppressed for the duration of the critical section, hardware
+//!   priority 0 included.
 //!
 //! The kernel's invariant is that scars-internal exceptions (SVCall,
 //! PendSV, TIM2) all run at the lowest NVIC priority, and higher
@@ -16,7 +16,7 @@
 //! suppress every IRQ — over-restrictive but correct.
 //!
 //! PRIMASK is the sole source of truth: `get_threshold` reads it and
-//! reports either `MAX_PRIO` (unmasked) or `0` (masked). The kernel
+//! reports either `None` (unmasked) or `Some(0)` (masked). The kernel
 //! only uses get/set as a save/restore pair, so `set(get())` is
 //! idempotent and that's all the round-trip we need. The per-thread
 //! `Context.primask` field saves/restores the bit across thread
@@ -33,6 +33,10 @@ pub struct Nvic<const PRIO_BITS: u8>;
 impl<const PRIO_BITS: u8> Nvic<PRIO_BITS> {
     pub const MAX_PRIO: u8 = (1u8 << PRIO_BITS) - 1;
     const PRIO_SHIFT: u8 = 8 - PRIO_BITS;
+
+    /// The highest SCARS interrupt priority, hardware priority 0, which
+    /// PRIMASK masks.
+    pub const MAX_INTERRUPT_PRIORITY: u8 = Self::MAX_PRIO;
 
     #[inline]
     pub fn get_priority(interrupt_number: u16) -> u8 {
@@ -61,20 +65,19 @@ impl<const PRIO_BITS: u8> Nvic<PRIO_BITS> {
     }
 
     #[inline]
-    pub fn get_threshold() -> u8 {
+    pub fn get_threshold() -> Option<u8> {
         if cortex_m::register::primask::read().is_active() {
-            Self::MAX_PRIO
+            None
         } else {
-            0
+            Some(0)
         }
     }
 
     #[inline]
-    pub fn set_threshold(threshold: u8) {
-        if threshold == Self::MAX_PRIO {
-            unsafe { cortex_m::interrupt::enable() };
-        } else {
-            cortex_m::interrupt::disable();
+    pub fn set_threshold(threshold: Option<u8>) {
+        match threshold {
+            None => unsafe { cortex_m::interrupt::enable() },
+            Some(_) => cortex_m::interrupt::disable(),
         }
     }
 }

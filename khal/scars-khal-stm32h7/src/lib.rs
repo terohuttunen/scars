@@ -259,7 +259,7 @@ impl GetInterruptNumber for InterruptClaim {
 }
 
 impl InterruptController for STM32H7 {
-    const MAX_INTERRUPT_PRIORITY: usize = nvic::Nvic::<PRIO_BITS>::MAX_PRIO as usize;
+    const MAX_INTERRUPT_PRIORITY: usize = nvic::Nvic::<PRIO_BITS>::MAX_INTERRUPT_PRIORITY as usize;
     const MAX_INTERRUPT_NUMBER: usize = MAX_INTERRUPT_NUMBER;
     type InterruptClaim = InterruptClaim;
 
@@ -274,12 +274,12 @@ impl InterruptController for STM32H7 {
     }
 
     #[inline]
-    fn get_interrupt_threshold() -> u8 {
+    fn get_interrupt_threshold() -> Option<u8> {
         nvic::Nvic::<PRIO_BITS>::get_threshold()
     }
 
     #[inline]
-    fn set_interrupt_threshold(threshold: u8) {
+    fn set_interrupt_threshold(threshold: Option<u8>) {
         nvic::Nvic::<PRIO_BITS>::set_threshold(threshold)
     }
 

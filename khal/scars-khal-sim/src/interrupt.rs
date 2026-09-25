@@ -20,6 +20,8 @@ pub(crate) static INTERRUPTS_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub struct VirtualInterruptController {
     priority: [AtomicU8; MAX_INTERRUPT + 1],
+    /// The threshold as the controller holds it: 0 masks nothing, and
+    /// `t + 1` masks the priorities `t` and below.
     threshold: AtomicU8,
     enable: [AtomicBool; MAX_INTERRUPT + 1],
     /// Bit `n` set means IRQ `n` is pending.
@@ -74,7 +76,7 @@ impl VirtualInterruptController {
         VirtualInterruptController {
             priority: [INITIAL_PRIORITY; MAX_INTERRUPT + 1],
             // Reset state: nothing masked, as BASEPRI = 0 on Cortex-M.
-            threshold: AtomicU8::new(MAX_INTERRUPT_PRIORITY),
+            threshold: AtomicU8::new(0),
             enable: [INITIAL_ENABLE; MAX_INTERRUPT + 1],
             pending: AtomicU32::new(0),
             interrupt_sigmask: unsafe { interrupt_sigmask.assume_init() },
@@ -115,6 +117,7 @@ impl VirtualInterruptController {
 
 pub struct InterruptClaim {
     interrupt_number: u16,
+    /// The controller's threshold before the claim, in its encoding.
     restore_threshold: u8,
 }
 
@@ -126,10 +129,10 @@ impl GetInterruptNumber for InterruptClaim {
 
 impl VirtualInterruptController {
     /// Whether the current threshold masks the service call, which has
-    /// the lowest priority of all: any threshold below "all
-    /// deliverable" does.
+    /// the lowest priority of all: every threshold that masks anything
+    /// does.
     pub(crate) fn masks_service_call(&self) -> bool {
-        self.threshold.load(Ordering::SeqCst) < MAX_INTERRUPT_PRIORITY
+        self.threshold.load(Ordering::SeqCst) != 0
     }
 }
 
@@ -138,7 +141,6 @@ fn find_runnable() -> Option<u16> {
     let ic = &Simulator::instance().interrupt_controller;
     let pending = ic.pending.load(Ordering::SeqCst);
     let threshold = ic.threshold.load(Ordering::SeqCst);
-    let no_mask = threshold >= MAX_INTERRUPT_PRIORITY;
     let mut best: Option<(u16, u8)> = None;
     let mut bits = pending;
     while bits != 0 {
@@ -151,7 +153,7 @@ fn find_runnable() -> Option<u16> {
             continue;
         }
         let prio = ic.priority[i].load(Ordering::SeqCst);
-        if !no_mask && prio <= threshold {
+        if prio < threshold {
             continue;
         }
         if best.is_none_or(|(_, p)| prio > p) {
@@ -197,19 +199,24 @@ impl InterruptController for Simulator {
     }
 
     #[inline(always)]
-    fn get_interrupt_threshold() -> u8 {
-        Self::instance()
+    fn get_interrupt_threshold() -> Option<u8> {
+        match Self::instance()
             .interrupt_controller
             .threshold
             .load(Ordering::SeqCst)
+        {
+            0 => None,
+            threshold => Some(threshold - 1),
+        }
     }
 
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: u8) {
+    fn set_interrupt_threshold(threshold: Option<u8>) {
         let sim = Self::instance();
-        sim.interrupt_controller
-            .threshold
-            .store(threshold, Ordering::SeqCst);
+        sim.interrupt_controller.threshold.store(
+            threshold.map_or(0, |threshold| threshold + 1),
+            Ordering::SeqCst,
+        );
         // Lowering the threshold can expose previously masked pending
         // interrupts; re-dispatch if anything became runnable.
         if find_runnable().is_some() {
@@ -231,7 +238,7 @@ impl InterruptController for Simulator {
         ic.pending
             .fetch_and(!(1u32 << (interrupt_number as u32)), Ordering::SeqCst);
         let interrupt_prio = ic.priority[interrupt_number as usize].load(Ordering::SeqCst);
-        let restore_threshold = ic.threshold.swap(interrupt_prio, Ordering::SeqCst);
+        let restore_threshold = ic.threshold.swap(interrupt_prio + 1, Ordering::SeqCst);
         INTERRUPTS_ENABLED.store(true, Ordering::SeqCst);
         unblock_interrupt_signals(false);
         Self::deliver_deferred_service_call();

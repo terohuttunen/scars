@@ -671,6 +671,9 @@ pub struct CeilingLockRestoreState {
 ///   act on an owned `CeilingLock` instance; check
 ///   `CoreId::current() == self.raw.core` before acquiring; return a
 ///   [`CeilingLockGuard`] that releases on drop.
+///
+/// `CEILING` is a thread priority or an interrupt priority up to
+/// `MAX_INTERRUPT_PRIORITY`; both APIs assert it at compile time.
 #[pin_project]
 pub struct CeilingLock<const CEILING: Priority> {
     #[pin]
@@ -678,8 +681,15 @@ pub struct CeilingLock<const CEILING: Priority> {
 }
 
 impl<const CEILING: Priority> CeilingLock<CEILING> {
+    /// Fails compilation where evaluated for an unsupported `CEILING`.
+    const CEILING_SUPPORTED: () = assert!(
+        CEILING.is_supported(),
+        "Ceiling priority must be at most MAX_INTERRUPT_PRIORITY"
+    );
+
     #[cfg(feature = "raii-locks")]
     pub const fn new(core: CoreId) -> Self {
+        let () = Self::CEILING_SUPPORTED;
         Self {
             raw: RawCeilingLock::new(CEILING, core),
         }
@@ -728,6 +738,7 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
     /// inheritance lock.
     #[inline(always)]
     pub fn with<R>(f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R) -> R {
+        let () = Self::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
         // SAFETY: the section is the calling core's.
         let key = unsafe { CeilingLockKey::new(CoreId::current()) };
@@ -745,6 +756,7 @@ impl<const CEILING: Priority> CeilingLock<CEILING> {
     pub fn try_with<R>(
         f: impl FnOnce(CeilingLockKey<'_, CEILING>) -> R,
     ) -> Result<R, TryLockError> {
+        let () = Self::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
         // SAFETY: the section is the calling core's.
@@ -960,6 +972,7 @@ impl<const CEILING: Priority, const CORE: CoreId> CoreCeilingLock<CEILING, CORE>
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CoreCeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> R {
+        let () = CeilingLock::<CEILING>::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
         // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CoreCeilingLockKey::new() };
@@ -978,6 +991,7 @@ impl<const CEILING: Priority, const CORE: CoreId> CoreCeilingLock<CEILING, CORE>
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CoreCeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> Result<R, TryLockError> {
+        let () = CeilingLock::<CEILING>::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
         // SAFETY: the section is open on `CORE`, which the token proved.

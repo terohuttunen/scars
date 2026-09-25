@@ -45,6 +45,18 @@ impl Priority {
         matches!(self, Priority::Thread(_))
     }
 
+    /// Whether the platform supports the priority: every thread
+    /// priority, and the interrupt priorities up to
+    /// `MAX_INTERRUPT_PRIORITY`, which an interrupt threshold masks.
+    pub const fn is_supported(&self) -> bool {
+        match self {
+            Priority::Thread(_) => true,
+            Priority::Interrupt(prio) => {
+                *prio as usize <= crate::kernel::hal::MAX_INTERRUPT_PRIORITY
+            }
+        }
+    }
+
     pub const fn get_value(&self) -> u8 {
         match self {
             Priority::Thread(prio) => *prio,

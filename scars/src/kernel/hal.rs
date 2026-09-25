@@ -159,13 +159,13 @@ pub(crate) fn disable_interrupt(interrupt_number: u16) {
 
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn get_interrupt_threshold() -> u8 {
+pub(crate) fn get_interrupt_threshold() -> Option<u8> {
     <kernel_hal::HAL as InterruptController>::get_interrupt_threshold()
 }
 
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn set_interrupt_threshold(threshold: u8) {
+pub(crate) fn set_interrupt_threshold(threshold: Option<u8>) {
     <kernel_hal::HAL as InterruptController>::set_interrupt_threshold(threshold);
 }
 

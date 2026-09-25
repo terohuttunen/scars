@@ -502,11 +502,9 @@ impl Scheduler {
     /// `Thread(_)` and `None` share one hardware value; unmasked reads
     /// back as `None`, which round-trips through `set_ceiling` either way.
     pub(crate) fn get_ceiling() -> PriorityOpt {
-        let threshold = hal::get_interrupt_threshold();
-        if threshold as usize >= hal::MAX_INTERRUPT_PRIORITY {
-            PriorityOpt::none()
-        } else {
-            PriorityOpt::interrupt(threshold)
+        match hal::get_interrupt_threshold() {
+            Some(threshold) => PriorityOpt::interrupt(threshold),
+            None => PriorityOpt::none(),
         }
     }
 

@@ -90,6 +90,10 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
             PRIO.is_interrupt(),
             "Event handler priority must be an interrupt priority"
         );
+        assert!(
+            PRIO.is_supported(),
+            "Event handler priority must be at most MAX_INTERRUPT_PRIORITY"
+        );
         EventHandler {
             handler: ConstStaticCell::new(RawEventHandler::new(PRIO, CORE, Self::closure_wrapper)),
             closure: UnsafeCell::new(MaybeUninit::uninit()),

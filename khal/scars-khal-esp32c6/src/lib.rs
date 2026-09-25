@@ -88,7 +88,7 @@ impl HardwareAbstractionLayer for Esp32C6 {
 
             // The boot ROM leaves the threshold raised; the first thread
             // starts at the unmasked one, which admits the service call.
-            Self::set_interrupt_threshold(Self::MAX_INTERRUPT_PRIORITY as u8);
+            Self::set_interrupt_threshold(None);
 
             let systimer = Self::systimer();
             // Run counter unit 0 free-running, and route comparator 0
@@ -103,9 +103,12 @@ impl HardwareAbstractionLayer for Esp32C6 {
                 .modify(|_, w| w.timer_unit_sel().clear_bit().period_mode().clear_bit());
             // Route the comparator's interrupt onto our CPU line, then
             // give that line a priority and enable it: the matrix
-            // mapping alone leaves it masked at the controller.
+            // mapping alone leaves it masked at the controller. The
+            // priority is one above every interrupt priority, which no
+            // threshold masks: the alarm's trap acknowledges it and
+            // requests the kernel alarm.
             Self::map_source(SYSTIMER_TARGET0_SOURCE, ALARM_CPU_INT);
-            Self::set_interrupt_priority(ALARM_CPU_INT, Self::MAX_INTERRUPT_PRIORITY as u8);
+            Self::set_interrupt_priority(ALARM_CPU_INT, Self::MAX_INTERRUPT_PRIORITY as u8 + 1);
             Self::enable_interrupt(ALARM_CPU_INT);
         }
     }
@@ -294,7 +297,7 @@ impl CoreController for Esp32C6 {
 
 pub struct InterruptClaim {
     interrupt_number: u16,
-    restore_threshold: u8,
+    restore_threshold: Option<u8>,
 }
 
 impl GetInterruptNumber for InterruptClaim {
@@ -304,8 +307,9 @@ impl GetInterruptNumber for InterruptClaim {
 }
 
 impl InterruptController for Esp32C6 {
-    /// `mxint_pri` is 4 bits: levels 0 (lowest) to 15.
-    const MAX_INTERRUPT_PRIORITY: usize = 15;
+    /// `mxint_pri` is 4 bits, levels 0 (lowest) to 15. Level 15 is the
+    /// kernel alarm's, above every threshold.
+    const MAX_INTERRUPT_PRIORITY: usize = 14;
     /// The controller arbitrates 32 CPU interrupt lines, so a scars
     /// interrupt number *is* a CPU line. Peripheral sources reach a
     /// line through [`Esp32C6::map_source`].
@@ -334,15 +338,12 @@ impl InterruptController for Esp32C6 {
         previous
     }
 
-    /// scars reserves `MAX_INTERRUPT_PRIORITY` as the "no masking"
-    /// sentinel, which the controller spells as threshold 0.
+    /// `None` is controller threshold 0, which masks no line.
     #[inline(always)]
-    fn get_interrupt_threshold() -> u8 {
-        let raw = Self::plic().mxint_thresh().read().cpu_mxint_thresh().bits();
-        if raw == 0 {
-            Self::MAX_INTERRUPT_PRIORITY as u8
-        } else {
-            raw - 1
+    fn get_interrupt_threshold() -> Option<u8> {
+        match Self::plic().mxint_thresh().read().cpu_mxint_thresh().bits() {
+            0 => None,
+            raw => Some(raw - 1),
         }
     }
 
@@ -351,15 +352,15 @@ impl InterruptController for Esp32C6 {
     /// unmasked. A thread unmasking its threshold runs a requested one
     /// here.
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: u8) {
+    fn set_interrupt_threshold(threshold: Option<u8>) {
         // The controller delivers a line only while its priority is at
-        // or above the threshold, so a scars ceiling of `N` -- which
-        // masks priorities up to and including `N` -- is threshold
-        // `N + 1`. Raw 0 is the "no masking" state; mapping a ceiling of
-        // 0 onto it as well would make the two indistinguishable on
-        // read-back, and a saved threshold would never be restored.
-        let raised = (threshold as usize) < Self::MAX_INTERRUPT_PRIORITY;
-        let thresh = if raised { threshold + 1 } else { 0 };
+        // or above the threshold, so `Some(t)` -- which masks priorities
+        // up to and including `t` -- is threshold `t + 1`, and `None`
+        // is threshold 0.
+        let thresh = match threshold {
+            Some(threshold) => threshold + 1,
+            None => 0,
+        };
         Self::plic()
             .mxint_thresh()
             .write(|w| unsafe { w.cpu_mxint_thresh().bits(thresh) });
@@ -370,7 +371,7 @@ impl InterruptController for Esp32C6 {
         let interrupt_number = Self::plic().mxint_claim().read().cpu_mxint_claim().bits() as u16;
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number);
-        Self::set_interrupt_threshold(interrupt_prio);
+        Self::set_interrupt_threshold(Some(interrupt_prio));
         // The trap entry cleared `mstatus.MIE`; setting it lets a
         // higher-priority interrupt preempt the handler. The local lock
         // is not held: the interrupted context had interrupts enabled.

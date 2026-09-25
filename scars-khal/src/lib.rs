@@ -350,9 +350,8 @@ pub trait GetInterruptNumber {
 ///
 /// Implementations of this trait must be thread-safe.
 pub trait InterruptController: Sync {
-    /// The maximum priority level for interrupts.
-    ///
-    /// This constant defines the highest possible priority level for interrupts.
+    /// The highest interrupt priority. Interrupt priorities run from 0 to
+    /// `MAX_INTERRUPT_PRIORITY`, and a threshold masks each of them.
     const MAX_INTERRUPT_PRIORITY: usize;
 
     /// The maximum interrupt number.
@@ -424,38 +423,20 @@ pub trait InterruptController: Sync {
     /// * `interrupt_number` - The interrupt number to disable.
     fn disable_interrupt(interrupt_number: u16);
 
-    /// Returns the current interrupt priority threshold.
-    ///
-    /// See [`set_interrupt_threshold`](Self::set_interrupt_threshold)
-    /// for the threshold convention. A round-trip
-    /// `set_interrupt_threshold(t); get_interrupt_threshold()` must
-    /// return `t` for every value the kernel actually uses (priority
-    /// ceilings and `MAX_INTERRUPT_PRIORITY`).
-    fn get_interrupt_threshold() -> u8;
+    /// Returns the current interrupt priority threshold, as
+    /// [`set_interrupt_threshold`](Self::set_interrupt_threshold) takes
+    /// it. Returns the value last set, for every `None` and every
+    /// `Some(t)` with `t` up to `MAX_INTERRUPT_PRIORITY`.
+    fn get_interrupt_threshold() -> Option<u8>;
 
-    /// Sets the interrupt priority threshold.
+    /// Sets the interrupt priority threshold of the calling core.
     ///
-    /// # Convention
-    ///
-    /// The threshold acts as a filter: interrupts with priority less
-    /// than or equal to `threshold` are blocked; interrupts with
-    /// priority strictly greater than `threshold` are serviced. The
-    /// service call and the kernel alarm run at the lowest priority, so
-    /// every threshold other than the sentinel blocks them too.
-    ///
-    /// `threshold == MAX_INTERRUPT_PRIORITY` is reserved as the "no
-    /// masking" sentinel: every interrupt is deliverable regardless
-    /// of priority. The kernel uses this value for the thread-context
-    /// ceiling (see `set_ceiling_threshold` in `scars::interrupt`).
-    ///
-    /// Implementations whose underlying state does not naturally
-    /// encode the sentinel must convert at this boundary; `get` /
-    /// `set` must round-trip every value the kernel passes.
-    ///
-    /// # Arguments
-    ///
-    /// * `threshold` - The new interrupt priority threshold as a `u8`.
-    fn set_interrupt_threshold(threshold: u8);
+    /// `Some(t)` blocks the interrupts with priority `t` or lower and
+    /// services those above it; `t` is at most `MAX_INTERRUPT_PRIORITY`.
+    /// `None` blocks no interrupt. The service call and the kernel
+    /// alarm run at the lowest priority, so every `Some` blocks them
+    /// too.
+    fn set_interrupt_threshold(threshold: Option<u8>);
 
     /// Returns the current interrupt status.
     ///

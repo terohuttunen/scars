@@ -1,9 +1,7 @@
 //! Hardware interrupt entry point and interrupt-threshold control.
 
 use super::{MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_interrupt_vector, interrupt_context};
-use crate::kernel::hal::{
-    CoreId, MAX_INTERRUPT_PRIORITY, claim_interrupt, complete_interrupt, set_interrupt_threshold,
-};
+use crate::kernel::hal::{CoreId, claim_interrupt, complete_interrupt, set_interrupt_threshold};
 use crate::priority::PriorityOpt;
 use scars_khal::GetInterruptNumber;
 
@@ -18,10 +16,8 @@ unsafe extern "C" {
 /// priorities deliverable.
 pub(crate) fn set_ceiling_threshold(ceiling: PriorityOpt) {
     match ceiling {
-        PriorityOpt::Interrupt(prio) => set_interrupt_threshold(prio),
-        PriorityOpt::Thread(_) | PriorityOpt::None => {
-            set_interrupt_threshold(MAX_INTERRUPT_PRIORITY as u8)
-        }
+        PriorityOpt::Interrupt(prio) => set_interrupt_threshold(Some(prio)),
+        PriorityOpt::Thread(_) | PriorityOpt::None => set_interrupt_threshold(None),
     }
 }
 

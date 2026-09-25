@@ -8,6 +8,7 @@ pub const MAX_INTERRUPT: usize = <TestHal as InterruptController>::MAX_INTERRUPT
 
 pub struct InterruptClaim {
     interrupt_number: u16,
+    /// The controller's threshold before the claim, in its encoding.
     restore_threshold: u8,
 }
 
@@ -26,7 +27,6 @@ pub(crate) fn find_runnable() -> Option<u16> {
     let ic = hal();
     let pending = ic.pending.load(Ordering::SeqCst);
     let threshold = ic.threshold.load(Ordering::SeqCst);
-    let no_mask = threshold >= MAX_INTERRUPT_PRIORITY;
     let mut best: Option<(u16, u8)> = None;
     let mut bits = pending;
     while bits != 0 {
@@ -39,7 +39,7 @@ pub(crate) fn find_runnable() -> Option<u16> {
             continue;
         }
         let prio = ic.priority[i].load(Ordering::SeqCst);
-        if !no_mask && prio <= threshold {
+        if prio < threshold {
             continue;
         }
         if best.is_none_or(|(_, p)| prio > p) {
@@ -72,13 +72,16 @@ impl InterruptController for TestHal {
     }
 
     #[inline(always)]
-    fn get_interrupt_threshold() -> u8 {
-        hal().threshold.load(Ordering::SeqCst)
+    fn get_interrupt_threshold() -> Option<u8> {
+        hal().threshold.load(Ordering::SeqCst).checked_sub(1)
     }
 
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: u8) {
-        hal().threshold.store(threshold, Ordering::SeqCst);
+    fn set_interrupt_threshold(threshold: Option<u8>) {
+        hal().threshold.store(
+            threshold.map_or(0, |threshold| threshold + 1),
+            Ordering::SeqCst,
+        );
     }
 
     fn claim_interrupt() -> InterruptClaim {
@@ -87,7 +90,7 @@ impl InterruptController for TestHal {
         ic.pending
             .fetch_and(!(1u32 << (interrupt_number as u32)), Ordering::SeqCst);
         let interrupt_prio = ic.priority[interrupt_number as usize].load(Ordering::SeqCst);
-        let restore_threshold = ic.threshold.swap(interrupt_prio, Ordering::SeqCst);
+        let restore_threshold = ic.threshold.swap(interrupt_prio + 1, Ordering::SeqCst);
         InterruptClaim {
             interrupt_number,
             restore_threshold,

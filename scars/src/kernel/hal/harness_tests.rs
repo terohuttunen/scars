@@ -14,14 +14,14 @@ type Hal = khal::HAL;
 #[test_case]
 fn reset_clears_peripheral_state() {
     // Dirty some state, then confirm reset returns the clean defaults.
-    <Hal as InterruptController>::set_interrupt_threshold(5);
+    <Hal as InterruptController>::set_interrupt_threshold(Some(5));
     khal::pend_interrupt(7);
     khal::reset();
 
     let s = khal::state();
     assert_eq!(s.now, 0);
     assert!(s.wakeup.is_none());
-    assert_eq!(s.threshold, 0);
+    assert_eq!(s.threshold, None);
     assert_eq!(s.pending, 0);
     assert_eq!(s.wakeups_fired, 0);
     assert!(!s.service_pending);
@@ -46,9 +46,18 @@ fn pending_priority_and_enable_are_observable() {
 #[test_case]
 fn threshold_round_trips() {
     khal::reset();
-    <Hal as InterruptController>::set_interrupt_threshold(4);
-    assert_eq!(<Hal as InterruptController>::get_interrupt_threshold(), 4);
-    assert_eq!(khal::state().threshold, 4);
+    <Hal as InterruptController>::set_interrupt_threshold(Some(4));
+    assert_eq!(
+        <Hal as InterruptController>::get_interrupt_threshold(),
+        Some(4)
+    );
+    assert_eq!(khal::state().threshold, Some(4));
+    <Hal as InterruptController>::set_interrupt_threshold(None);
+    assert_eq!(
+        <Hal as InterruptController>::get_interrupt_threshold(),
+        None
+    );
+    assert_eq!(khal::state().threshold, None);
 }
 
 #[test_case]

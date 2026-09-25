@@ -40,8 +40,8 @@
 //!
 //! # Event handlers
 //!
-//! An [`EventHandler`] is declared with an interrupt priority, asserted at
-//! construction. It is equivalent to a hardware interrupt at that priority
+//! An [`EventHandler`] is declared with an interrupt priority up to
+//! `MAX_INTERRUPT_PRIORITY`, asserted at construction. It is equivalent to a hardware interrupt at that priority
 //! apart from how it is raised: it has no interrupt number, and the
 //! scheduler dispatches it from the service call once events are pending
 //! for it. Any context able to send events can raise one.

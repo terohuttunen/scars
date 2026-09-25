@@ -72,7 +72,7 @@ impl PendingEventsQueue {
 
                 let interrupt_priority = pending_event_handler.get_ref().priority();
                 if let crate::priority::Priority::Interrupt(prio) = interrupt_priority {
-                    hal::set_interrupt_threshold(prio);
+                    hal::set_interrupt_threshold(Some(prio));
                 }
 
                 // SAFETY: `interrupt` is the service call's own handler

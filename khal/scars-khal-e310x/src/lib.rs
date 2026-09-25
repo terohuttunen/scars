@@ -43,7 +43,7 @@ impl HardwareAbstractionLayer for E310x {
 
             // The first thread starts at the unmasked threshold, which
             // admits the service call.
-            Self::set_interrupt_threshold(Self::MAX_INTERRUPT_PRIORITY as u8);
+            Self::set_interrupt_threshold(None);
 
             // Enable external interrupts in PLIC
             riscv::register::mie::set_mext();
@@ -59,7 +59,7 @@ pub const TIMER_FREQ_HZ: u64 = MTIME_FREQ_HZ;
 
 pub struct InterruptClaim {
     interrupt_number: u16,
-    restore_threshold: u8,
+    restore_threshold: Option<u8>,
 }
 
 impl GetInterruptNumber for InterruptClaim {
@@ -69,7 +69,7 @@ impl GetInterruptNumber for InterruptClaim {
 }
 
 impl InterruptController for E310x {
-    const MAX_INTERRUPT_PRIORITY: usize = 7;
+    const MAX_INTERRUPT_PRIORITY: usize = 6;
     const MAX_INTERRUPT_NUMBER: usize = 52;
     type InterruptClaim = InterruptClaim;
 
@@ -85,12 +85,12 @@ impl InterruptController for E310x {
         plic.saturating_sub(1)
     }
 
-    /// Panics for `MAX_INTERRUPT_PRIORITY`, which has no PLIC priority.
+    /// Panics above `MAX_INTERRUPT_PRIORITY`, which is PLIC priority 7.
     #[inline(always)]
     fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
         assert!(
-            (prio as usize) < Self::MAX_INTERRUPT_PRIORITY,
-            "E310x interrupt priorities are 0 to MAX_INTERRUPT_PRIORITY - 1",
+            (prio as usize) <= Self::MAX_INTERRUPT_PRIORITY,
+            "E310x interrupt priorities are 0 to MAX_INTERRUPT_PRIORITY",
         );
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
@@ -102,16 +102,14 @@ impl InterruptController for E310x {
         previous_priority
     }
 
-    /// A scars threshold `t` is PLIC threshold `t + 1`, which masks the
-    /// sources of scars priority `t` and below; the "no masking"
-    /// sentinel `MAX_INTERRUPT_PRIORITY` is PLIC threshold 0.
+    /// A scars threshold `Some(t)` is PLIC threshold `t + 1`, which
+    /// masks the sources of scars priority `t` and below; `None` is PLIC
+    /// threshold 0, which masks none.
     #[inline(always)]
-    fn get_interrupt_threshold() -> u8 {
-        let plic = Self::instance().plic.threshold.read().bits() as u8;
-        if plic == 0 {
-            Self::MAX_INTERRUPT_PRIORITY as u8
-        } else {
-            plic - 1
+    fn get_interrupt_threshold() -> Option<u8> {
+        match Self::instance().plic.threshold.read().bits() as u8 {
+            0 => None,
+            plic => Some(plic - 1),
         }
     }
 
@@ -120,11 +118,10 @@ impl InterruptController for E310x {
     /// unmasked. A thread unmasking its threshold runs a requested one
     /// here.
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: u8) {
-        let plic_threshold = if threshold as usize >= Self::MAX_INTERRUPT_PRIORITY {
-            0
-        } else {
-            threshold + 1
+    fn set_interrupt_threshold(threshold: Option<u8>) {
+        let plic_threshold = match threshold {
+            Some(threshold) => threshold + 1,
+            None => 0,
         };
         Self::instance()
             .plic
@@ -137,7 +134,7 @@ impl InterruptController for E310x {
         let interrupt_number = Self::instance().plic.claim.read().bits() as u16;
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number as u16);
-        Self::set_interrupt_threshold(interrupt_prio);
+        Self::set_interrupt_threshold(Some(interrupt_prio));
         // The trap entry cleared `mstatus.MIE`; setting it lets a
         // higher-priority interrupt preempt the handler. The local lock
         // is not held: the interrupted context had interrupts enabled.

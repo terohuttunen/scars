@@ -4,7 +4,7 @@
 //! the NVIC register block directly. They are parameterised on
 //! `PRIO_BITS` (the implementation's `NVIC_PRIO_BITS` constant from
 //! the PAC) and convert between the SCARS priority convention
-//! (higher value = higher priority, range `0..=(2^PRIO_BITS - 1)`)
+//! (higher value = higher priority, range `0..=MAX_INTERRUPT_PRIORITY`)
 //! and the Cortex-M hardware convention (lower value = higher
 //! priority, MSB-aligned in an 8-bit register).
 
@@ -19,6 +19,11 @@ pub struct Nvic<const PRIO_BITS: u8>;
 impl<const PRIO_BITS: u8> Nvic<PRIO_BITS> {
     pub const MAX_PRIO: u8 = (1u8 << PRIO_BITS) - 1;
     const PRIO_SHIFT: u8 = 8 - PRIO_BITS;
+
+    /// The highest SCARS interrupt priority, hardware priority 1:
+    /// BASEPRI 0 masks nothing, so no BASEPRI value masks hardware
+    /// priority 0.
+    pub const MAX_INTERRUPT_PRIORITY: u8 = Self::MAX_PRIO - 1;
 
     #[inline]
     pub fn get_priority(interrupt_number: u16) -> u8 {
@@ -36,15 +41,27 @@ impl<const PRIO_BITS: u8> Nvic<PRIO_BITS> {
         old
     }
 
+    /// The threshold in BASEPRI; `None` while BASEPRI is 0.
     #[inline]
-    pub fn get_threshold() -> u8 {
-        Self::MAX_PRIO - (basepri::read() >> Self::PRIO_SHIFT)
+    pub fn get_threshold() -> Option<u8> {
+        match basepri::read() >> Self::PRIO_SHIFT {
+            0 => None,
+            raw => Some(Self::MAX_PRIO - raw),
+        }
     }
 
+    /// `Some(t)`, `t` at most `MAX_INTERRUPT_PRIORITY`, writes BASEPRI
+    /// at hardware priority `MAX_PRIO - t`, which masks that priority
+    /// and every less urgent one; `None` writes BASEPRI 0, which masks
+    /// nothing.
     #[inline]
-    pub fn set_threshold(threshold: u8) {
+    pub fn set_threshold(threshold: Option<u8>) {
+        let raw = match threshold {
+            Some(threshold) => (Self::MAX_PRIO - threshold) << Self::PRIO_SHIFT,
+            None => 0,
+        };
         unsafe {
-            basepri::write((Self::MAX_PRIO - threshold) << Self::PRIO_SHIFT);
+            basepri::write(raw);
         }
     }
 }

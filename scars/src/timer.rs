@@ -224,7 +224,7 @@ fn dispatch_pass(
 
 /// A set of timers, one per element of `Fns`, sharing one kernel timer
 /// and one event handler at `PRIO` on `CORE`. `PRIO` must be an
-/// interrupt priority; asserted by `new`.
+/// interrupt priority up to `MAX_INTERRUPT_PRIORITY`; asserted by `new`.
 pub struct TimerSet<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId = { CoreId::DEFAULT }>
 {
     raw: ConstStaticCell<RawTimerSet<Fns>>,
@@ -235,6 +235,10 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
         assert!(
             PRIO.is_interrupt(),
             "Timer set priority must be an interrupt priority"
+        );
+        assert!(
+            PRIO.is_supported(),
+            "Timer set priority must be at most MAX_INTERRUPT_PRIORITY"
         );
         TimerSet {
             raw: ConstStaticCell::new(RawTimerSet::new(PRIO, CORE, dispatch::<Fns>)),

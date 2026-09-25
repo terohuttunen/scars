@@ -68,7 +68,7 @@ pub struct HwState {
     pub now: u64,
     pub wakeup: Option<u64>,
     pub wakeups_fired: u32,
-    pub threshold: u8,
+    pub threshold: Option<u8>,
     pub pending: u32,
     pub interrupts_enabled: bool,
     pub service_pending: bool,
@@ -88,6 +88,8 @@ pub struct TestHal {
     wakeups_fired: AtomicU32,
     // Interrupt controller.
     priority: [AtomicU8; NUM_IRQ],
+    /// The threshold as the controller holds it: 0 masks nothing, and
+    /// `t + 1` masks the priorities `t` and below.
     threshold: AtomicU8,
     enable: [AtomicBool; NUM_IRQ],
     pending: AtomicU32,
@@ -311,7 +313,7 @@ pub fn state() -> HwState {
             Some(wakeup)
         },
         wakeups_fired: h.wakeups_fired.load(Ordering::SeqCst),
-        threshold: h.threshold.load(Ordering::SeqCst),
+        threshold: h.threshold.load(Ordering::SeqCst).checked_sub(1),
         pending: h.pending.load(Ordering::SeqCst),
         interrupts_enabled: h.interrupts_enabled.load(Ordering::SeqCst),
         service_pending: h.service_pending.load(Ordering::SeqCst),

@@ -154,7 +154,8 @@ impl Publish for RawEventHandlerExecutor {
 }
 
 /// Executor polled from an event handler at interrupt priority `PRIO` on
-/// core `CORE`. `PRIO` must be an interrupt priority; asserted by `new`.
+/// core `CORE`. `PRIO` must be an interrupt priority up to
+/// `MAX_INTERRUPT_PRIORITY`; asserted by `new`.
 pub struct EventHandlerExecutor<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
     raw: ConstStaticCell<RawEventHandlerExecutor>,
 }
@@ -164,6 +165,10 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
         assert!(
             PRIO.is_interrupt(),
             "Event handler executor priority must be an interrupt priority"
+        );
+        assert!(
+            PRIO.is_supported(),
+            "Event handler executor priority must be at most MAX_INTERRUPT_PRIORITY"
         );
         EventHandlerExecutor {
             raw: ConstStaticCell::new(RawEventHandlerExecutor::new(PRIO, CORE)),
