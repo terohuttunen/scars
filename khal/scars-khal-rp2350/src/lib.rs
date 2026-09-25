@@ -126,6 +126,9 @@ impl HardwareAbstractionLayer for RP2350 {
     unsafe fn init(hal: *mut Self) {
         let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
 
+        // Before `launch_core1`, which starts the other core's atomics.
+        global_lock::enable_global_exclusives();
+
         let frequencies = configure_default_clocks();
 
         nvic::enable(pac::Interrupt::TIMER0_IRQ_0 as u16);

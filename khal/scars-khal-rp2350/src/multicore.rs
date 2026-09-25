@@ -176,6 +176,8 @@ pub(crate) fn launch_core1() {
 /// `CoreController::start_first_thread`, which runs after
 /// `SCHEDULER_INITIALIZED[1]` is set.
 unsafe extern "C" fn core1_entry() -> ! {
+    // Before this core's first atomic on shared memory.
+    crate::global_lock::enable_global_exclusives();
     let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
     init_pendsv_priority(&mut SCB);
 

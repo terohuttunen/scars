@@ -116,6 +116,11 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "cross_core_atomic_increment"
+harness = false
+required-features = ["multi-core", "multithreading"]
+
+[[test]]
 name = "cross_core_global_lock"
 harness = false
 required-features = ["multi-core", "multithreading"]

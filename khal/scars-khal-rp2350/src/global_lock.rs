@@ -7,10 +7,28 @@
 //!
 //! `OWNER` is claimed by compare-exchange in SRAM, where the bus
 //! fabric's global exclusive monitor makes the M33's exclusive accesses
-//! atomic across the cores. No SIO hardware spinlock is claimed.
+//! atomic across the cores once `enable_global_exclusives` has run on
+//! each. No SIO hardware spinlock is claimed.
 
-use crate::sio_cpuid;
+use crate::{pac, sio_cpuid};
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+/// Route the calling core's exclusive accesses to the global exclusive
+/// monitor by setting its `ACTLR.EXTEXCLALL`. The M33's default memory
+/// map makes SRAM non-shareable, and an exclusive access to
+/// non-shareable memory consults the core's local monitor alone; with
+/// the bit set, every exclusive access consults the global monitor
+/// too, which excludes the other core's `LDREX`/`STREX` pairs on the
+/// same address. Each core runs this before its first atomic
+/// read-modify-write on memory the other core reaches.
+pub(crate) fn enable_global_exclusives() {
+    // SAFETY: `ACTLR` is the calling core's own register on its private
+    // peripheral bus; `EXTEXCLALL` selects which monitors its exclusive
+    // accesses consult, and changes no other state.
+    unsafe { &*pac::PPB::ptr() }
+        .actlr()
+        .modify(|_, w| w.extexclall().set_bit());
+}
 
 /// `OWNER` while no core holds the lock.
 const UNOWNED: u8 = u8::MAX;
