@@ -13,8 +13,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::Duration;
 use scars::{EventOptions, Events, WaitEvents};
-
-const STACK_SIZE: usize = 2048;
+use scars_test::stack;
 
 const PRIORITY: Priority = Priority::thread(2);
 const WATCHDOG_PRIORITY: Priority = Priority::thread(3);
@@ -32,11 +31,11 @@ type PingerF = impl ThreadFn;
 type PongerF = impl ThreadFn;
 type WatchdogF = impl ThreadFn;
 
-static PINGER_STACK: Stack<STACK_SIZE> = Stack::new();
+static PINGER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static PINGER: Thread<PRIORITY, PingerF, { CoreId::DEFAULT }> = Thread::new("pinger");
-static PONGER_STACK: Stack<STACK_SIZE> = Stack::new();
+static PONGER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static PONGER: Thread<PRIORITY, PongerF, { CoreId::new(1) }> = Thread::new("ponger");
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF, { CoreId::DEFAULT }> =
     Thread::new("watchdog");
 

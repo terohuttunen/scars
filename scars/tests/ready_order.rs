@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::{CoreCeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WORKER_PRIORITY: Priority = Priority::thread(5);
 const CONTROLLER_PRIORITY: Priority = Priority::thread(10);
@@ -27,17 +22,17 @@ type ControllerF = impl ThreadFn;
 type WatchdogF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static W1_STACK: Stack<STACK_SIZE> = Stack::new();
+static W1_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static W1: Thread<WORKER_PRIORITY, W1F> = Thread::new("w1");
-static W2_STACK: Stack<STACK_SIZE> = Stack::new();
+static W2_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static W2: Thread<WORKER_PRIORITY, W2F> = Thread::new("w2");
-static W3_STACK: Stack<STACK_SIZE> = Stack::new();
+static W3_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static W3: Thread<WORKER_PRIORITY, W3F> = Thread::new("w3");
-static CTRL_STACK: Stack<STACK_SIZE> = Stack::new();
+static CTRL_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CTRL: Thread<CONTROLLER_PRIORITY, ControllerF> = Thread::new("controller");
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// Gate on which the three equal-priority workers block before any of them

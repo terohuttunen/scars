@@ -20,11 +20,7 @@ use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_khal::InterruptController;
-
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const IRQ_PRIORITY: Priority =
     Priority::interrupt(<scars::khal::HAL as InterruptController>::MAX_INTERRUPT_PRIORITY as u8);
@@ -119,7 +115,7 @@ type IrqF = impl InterruptHandlerFn;
 type CheckerF = impl ThreadFn;
 
 static IRQ_HANDLER: InterruptHandler<IRQ_PRIORITY, IrqF> = InterruptHandler::new();
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

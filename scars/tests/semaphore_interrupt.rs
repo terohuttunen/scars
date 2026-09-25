@@ -18,8 +18,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::sync::{CoreInterruptLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(3);
 const HIGH_PRIORITY: Priority = Priority::thread(4);
@@ -41,23 +40,23 @@ type HandlerF = impl InterruptHandlerFn;
 static HANDLER: InterruptHandler<HANDLER_PRIORITY, HandlerF> = InterruptHandler::new();
 
 type HighF = impl ThreadFn;
-static HIGH_STACK: Stack<STACK_SIZE> = Stack::new();
+static HIGH_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static HIGH: Thread<HIGH_PRIORITY, HighF> = Thread::new("high");
 
 type TickerF = impl ThreadFn;
-static TICKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static TICKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static TICKER: Thread<TICKER_PRIORITY, TickerF> = Thread::new("ticker");
 
 type MidF = impl ThreadFn;
-static MID_STACK: Stack<STACK_SIZE> = Stack::new();
+static MID_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static MID: Thread<MID_PRIORITY, MidF> = Thread::new("mid");
 
 type LowF = impl ThreadFn;
-static LOW_STACK: Stack<STACK_SIZE> = Stack::new();
+static LOW_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static LOW: Thread<LOW_PRIORITY, LowF> = Thread::new("low");
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 /// Acquires units under `WAIT` until the last one, which ends the test.

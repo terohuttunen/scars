@@ -3,6 +3,9 @@ target = "thumbv7m-none-eabi"
 package = "scars"
 features = ["chip-stm32f103"]
 kernel_features = ["bench-large"]
+# The lib unit tests' image does not fit the 128 KB flash; they run on
+# the `test` board.
+lib_tests = false
 test_runner = "probe-rs"
 examples_dirs = ["examples/stm32f1", "examples/shared"]
 

@@ -11,11 +11,7 @@ use scars::prelude::*;
 use scars::task::{EventHandlerExecutor, JoinHandle, Sleep, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
 const WATCHDOG_PRIORITY: Priority = Priority::thread(3);
@@ -29,7 +25,7 @@ static WORKER_POOL: TaskPool<WorkerF, 1> = TaskPool::new();
 static JOINER_POOL: TaskPool<JoinerF, 1> = TaskPool::new();
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 #[define_opaque(WorkerF)]

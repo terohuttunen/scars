@@ -14,8 +14,7 @@ use scars::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::sync::{Guarded, InterruptMutex, SpinLock};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const IRQ_PRIORITY: Priority = Priority::interrupt(1);
 const RUNNER_PRIORITY: Priority = Priority::thread(1);
@@ -33,7 +32,7 @@ type IrqF = impl InterruptHandlerFn;
 type RunnerF = impl ThreadFn;
 
 static IRQ_HANDLER: InterruptHandler<IRQ_PRIORITY, IrqF> = InterruptHandler::new();
-static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RUNNER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static RUNNER: Thread<RUNNER_PRIORITY, RunnerF> = Thread::new("runner");
 
 /// Pend the IRQ with the last guard held, and give it time to run.

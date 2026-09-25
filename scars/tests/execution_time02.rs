@@ -6,9 +6,7 @@ use scars::Stack;
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::{Duration, Instant};
-use scars_test;
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const TICKER_PRIORITY: Priority = Priority::thread(10);
 const PROBER_PRIORITY: Priority = Priority::thread(5);
@@ -24,11 +22,11 @@ type TickerF = impl ThreadFn;
 type ProberF = impl ThreadFn;
 type WatchdogF = impl ThreadFn;
 
-static TICKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static TICKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static TICKER: Thread<TICKER_PRIORITY, TickerF> = Thread::new("ticker");
-static PROBER_STACK: Stack<STACK_SIZE> = Stack::new();
+static PROBER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static PROBER: Thread<PROBER_PRIORITY, ProberF> = Thread::new("prober");
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 /// The running thread's CPU clock is monotonic under interrupt load.

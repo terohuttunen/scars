@@ -14,8 +14,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::sync::critical_section;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 2048;
+use scars_test::stack;
 
 const PRIORITY: Priority = Priority::thread(2);
 const ROUNDS: u32 = 100_000;
@@ -35,9 +34,9 @@ static DONE: AtomicU32 = AtomicU32::new(0);
 type SectionF = impl ThreadFn;
 type SpinF = impl ThreadFn;
 
-static STACK0: Stack<STACK_SIZE> = Stack::new();
+static STACK0: Stack<{ stack::MEDIUM }> = Stack::new();
 static SECTION: Thread<PRIORITY, SectionF, { CoreId::DEFAULT }> = Thread::new("section");
-static STACK1: Stack<STACK_SIZE> = Stack::new();
+static STACK1: Stack<{ stack::MEDIUM }> = Stack::new();
 static SPINNER: Thread<PRIORITY, SpinF, { CoreId::new(1) }> = Thread::new("spinner");
 
 /// Increment `COUNTER` without an atomic read-modify-write.

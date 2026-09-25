@@ -11,8 +11,8 @@ use scars::prelude::*;
 use scars::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
+use scars_test::stack;
 
-const STACK_SIZE: usize = 1024;
 const PRIORITY: Priority = Priority::thread(2);
 const ROUNDS: u32 = 1_000_000;
 
@@ -22,9 +22,9 @@ static CORE1_DONE: AtomicBool = AtomicBool::new(false);
 type Core0F = impl ThreadFn;
 type Core1F = impl ThreadFn;
 
-static STACK0: Stack<STACK_SIZE> = Stack::new();
+static STACK0: Stack<{ stack::SMALL }> = Stack::new();
 static CORE0: Thread<PRIORITY, Core0F, { CoreId::DEFAULT }> = Thread::new("core0");
-static STACK1: Stack<STACK_SIZE> = Stack::new();
+static STACK1: Stack<{ stack::SMALL }> = Stack::new();
 static CORE1: Thread<PRIORITY, Core1F, { CoreId::new(1) }> = Thread::new("core1");
 
 #[scars::init]

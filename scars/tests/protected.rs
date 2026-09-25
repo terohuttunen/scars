@@ -6,19 +6,14 @@ use scars::Stack;
 use scars::prelude::*;
 use scars::sync::{CoreCeilingLock, Protected, TryLockError};
 use scars::thread::{Thread, ThreadFn};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CHECKER_PRIORITY: Priority = Priority::thread(1);
 const CEILING: Priority = Priority::thread(5);
 
 type CheckerF = impl ThreadFn;
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 static P: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);

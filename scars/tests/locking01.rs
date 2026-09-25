@@ -8,12 +8,7 @@ use scars::prelude::*;
 use scars::sync::CoreCeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 // Lower priority thread
 const LOW_PRIORITY: Priority = Priority::thread(3);
@@ -34,16 +29,16 @@ type MediumThreadF = impl ThreadFn;
 type HighThreadF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static LOW_STACK: Stack<STACK_SIZE> = Stack::new();
+static LOW_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static LOW_THREAD: Thread<LOW_PRIORITY, LowThreadF> = Thread::new("low");
 
-static MEDIUM_STACK: Stack<STACK_SIZE> = Stack::new();
+static MEDIUM_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static MEDIUM_THREAD: Thread<MEDIUM_PRIORITY, MediumThreadF> = Thread::new("medium");
 
-static HIGH_STACK: Stack<STACK_SIZE> = Stack::new();
+static HIGH_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static HIGH_THREAD: Thread<HIGH_PRIORITY, HighThreadF> = Thread::new("high");
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// Ceiling lock section prevents preemption by lower priority thread

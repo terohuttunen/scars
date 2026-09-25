@@ -114,6 +114,11 @@ channel, so `test` and `bench` skip the board.
    requires (e.g. `critical-section` for single-core targets without native
    64-bit atomics). `scars` keeps a bare dep; Cargo unifies the khal's
    choice into the kernel.
+5. A board with little RAM sizes the tests' thread stacks through
+   `SCARS_TEST_STACK_SMALL`, `_MEDIUM` and `_LARGE` in its `[env]` (see
+   `scars_test::stack`). A board whose flash does not hold the lib unit
+   tests sets `lib_tests = false`; `xtask test` then runs its integration
+   tests alone.
 
 ### Adding an example
 
@@ -321,7 +326,8 @@ mod tests {
 
 - Requires nightly Rust (see `rust-toolchain` file)
 - Uses `#![no_std]` - avoid std library dependencies
-- Stack sizes: 1024 bytes for embedded, 16384 for simulator
+- Test thread stacks: a test takes its sizes from the `scars_test::stack` tiers (`SMALL`,
+  `MEDIUM`, `LARGE`) and defines none of its own; a board tunes the tiers in its manifest
 - All priority ceiling protocol based synchronization primitives require const generic priority ceiling parameter
 - Avoid monomorphization of generic functions. Generic code should be used for ergonomics in the
   interface, but the underlying implementation should not generate new code for each instantiation.

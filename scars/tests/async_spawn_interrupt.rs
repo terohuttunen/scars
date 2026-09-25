@@ -20,8 +20,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::task::{EventHandlerExecutor, Sleep, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(3);
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
@@ -46,12 +45,12 @@ type SleeperF = impl core::future::Future<Output = u32> + Send;
 static POOL: TaskPool<SleeperF, 16> = TaskPool::new();
 
 type JoinerF = impl ThreadFn;
-static JOINER_STACKS: [Stack<STACK_SIZE>; 2] = [const { Stack::new() }; 2];
+static JOINER_STACKS: [Stack<{ stack::SMALL }>; 2] = [const { Stack::new() }; 2];
 static JOINERS: [Thread<JOINER_PRIORITY, JoinerF>; 2] =
     [Thread::new("joiner0"), Thread::new("joiner1")];
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 #[define_opaque(SleeperF)]

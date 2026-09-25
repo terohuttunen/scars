@@ -8,12 +8,7 @@ use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::sync::{CoreCeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WORKER_PRIORITY: Priority = Priority::thread(5);
 const CONTROLLER_PRIORITY: Priority = Priority::thread(10);
@@ -27,15 +22,15 @@ type ControllerF = impl ThreadFn;
 type WatchdogF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static A_STACK: Stack<STACK_SIZE> = Stack::new();
+static A_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static A: Thread<WORKER_PRIORITY, AF> = Thread::new("a");
-static B_STACK: Stack<STACK_SIZE> = Stack::new();
+static B_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static B: Thread<WORKER_PRIORITY, BF> = Thread::new("b");
-static CTRL_STACK: Stack<STACK_SIZE> = Stack::new();
+static CTRL_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CTRL: Thread<CONTROLLER_PRIORITY, ControllerF> = Thread::new("controller");
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 static GATE: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);

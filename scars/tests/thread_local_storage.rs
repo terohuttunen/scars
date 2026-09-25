@@ -9,11 +9,7 @@ use scars::Stack;
 use scars::local::{ConstLocalCell, LocalCell, LocalStorage};
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const READER_PRIORITY: Priority = Priority::thread(2);
 const OTHER_PRIORITY: Priority = Priority::thread(1);
@@ -29,9 +25,9 @@ type OtherF = impl ThreadFn;
 static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
 static LIMIT: LocalCell<Limit> = LocalCell::new();
 
-static READER_STACK: Stack<STACK_SIZE> = Stack::new();
+static READER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static READER: Thread<READER_PRIORITY, ReaderF> = Thread::new("reader");
-static OTHER_STACK: Stack<STACK_SIZE> = Stack::new();
+static OTHER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static OTHER: Thread<OTHER_PRIORITY, OtherF> = Thread::new("other");
 
 #[scars::init]

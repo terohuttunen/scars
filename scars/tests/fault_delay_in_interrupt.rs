@@ -16,11 +16,7 @@ use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const THREAD_PRIORITY: Priority = Priority::thread(3);
 const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
@@ -30,7 +26,7 @@ const TRIGGER_EVENT: Events = 1u32;
 type ThreadF = impl ThreadFn;
 type HandlerF = impl EventHandlerFn;
 
-static STACK: Stack<STACK_SIZE> = Stack::new();
+static STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static THREAD: Thread<THREAD_PRIORITY, ThreadF> = Thread::new("thread");
 static HANDLER: EventHandler<HANDLER_PRIORITY, HandlerF> = EventHandler::new();
 

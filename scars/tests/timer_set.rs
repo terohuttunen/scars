@@ -15,12 +15,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars::timer::{TimerSet, TimerTuple};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const TIMER_PRIORITY: Priority = Priority::interrupt(1);
 const CHECKER_PRIORITY: Priority = Priority::thread(1);
@@ -41,7 +36,7 @@ type CheckerF = impl ThreadFn;
 static TIMERS: TimerSet<TIMER_PRIORITY, TimersF> = TimerSet::new();
 static PERIODIC_RUN: AtomicU32 = AtomicU32::new(0);
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

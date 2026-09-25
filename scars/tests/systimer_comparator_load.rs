@@ -15,8 +15,7 @@ use scars::prelude::*;
 use scars::sync::InterruptLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const CHECKER_PRIORITY: Priority = Priority::thread(1);
 
@@ -79,7 +78,7 @@ fn alarm_seen_by(until: u64) -> Option<u64> {
 
 type CheckerF = impl ThreadFn;
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

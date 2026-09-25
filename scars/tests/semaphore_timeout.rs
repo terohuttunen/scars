@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::{CoreCeilingLock, Semaphore, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WAITER_PRIORITY: Priority = Priority::thread(5);
 const RELEASER_PRIORITY: Priority = Priority::thread(3);
@@ -24,11 +19,11 @@ type WaiterF = impl ThreadFn;
 type ReleaserF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
-static RELEASER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RELEASER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static RELEASER: Thread<RELEASER_PRIORITY, ReleaserF> = Thread::new("releaser");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 static SEM: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);

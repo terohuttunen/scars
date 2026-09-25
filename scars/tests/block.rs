@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::{CeilingCondvar, CeilingMutex};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const THREAD0_PRIORITY: Priority = Priority::thread(3);
 const THREAD1_PRIORITY: Priority = Priority::thread(5);
@@ -30,16 +25,16 @@ type Thread1F = impl ThreadFn;
 type Thread2F = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static THREAD0_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD0_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static THREAD0: Thread<THREAD0_PRIORITY, Thread0F> = Thread::new("thread0");
 
-static THREAD1_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD1_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static THREAD1: Thread<THREAD1_PRIORITY, Thread1F> = Thread::new("thread1");
 
-static THREAD2_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD2_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static THREAD2: Thread<THREAD2_PRIORITY, Thread2F> = Thread::new("thread2");
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// Block two threads with different priorities and verify that the

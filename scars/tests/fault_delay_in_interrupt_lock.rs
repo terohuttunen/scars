@@ -13,17 +13,13 @@ use scars::prelude::*;
 use scars::sync::CoreInterruptLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CORE: scars::CoreId = scars::CoreId::DEFAULT;
 const SLEEPER_PRIORITY: Priority = Priority::thread(3);
 
 type SleeperF = impl ThreadFn;
-static SLEEPER_STACK: Stack<STACK_SIZE> = Stack::new();
+static SLEEPER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static SLEEPER: Thread<SLEEPER_PRIORITY, SleeperF> = Thread::new("sleeper");
 
 #[scars::init]

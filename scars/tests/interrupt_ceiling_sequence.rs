@@ -16,8 +16,7 @@ use scars::sync::CoreCeilingLock;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const IRQ_PRIORITY: Priority = Priority::interrupt(2);
 const HIGH_CEILING: Priority = Priority::interrupt(5);
@@ -30,7 +29,7 @@ type IrqF = impl InterruptHandlerFn;
 type CheckerF = impl ThreadFn;
 
 static IRQ_HANDLER: InterruptHandler<IRQ_PRIORITY, IrqF> = InterruptHandler::new();
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

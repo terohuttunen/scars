@@ -20,8 +20,7 @@ use scars::sync::OnceLock;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(3);
 const ANY_PRIORITY: Priority = Priority::thread(4);
@@ -45,19 +44,19 @@ type HandlerF = impl InterruptHandlerFn;
 static HANDLER: InterruptHandler<HANDLER_PRIORITY, HandlerF> = InterruptHandler::new();
 
 type AnyF = impl ThreadFn;
-static ANY_STACK: Stack<STACK_SIZE> = Stack::new();
+static ANY_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static ANY: Thread<ANY_PRIORITY, AnyF> = Thread::new("any");
 
 type TickerF = impl ThreadFn;
-static TICKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static TICKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static TICKER: Thread<TICKER_PRIORITY, TickerF> = Thread::new("ticker");
 
 type AllF = impl ThreadFn;
-static ALL_STACK: Stack<STACK_SIZE> = Stack::new();
+static ALL_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static ALL: Thread<ALL_PRIORITY, AllF> = Thread::new("all");
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 #[scars::init]

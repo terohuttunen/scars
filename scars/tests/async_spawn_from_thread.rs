@@ -12,11 +12,7 @@ use scars::prelude::*;
 use scars::task::{EventHandlerExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
 const SPAWNER_PRIORITY: Priority = Priority::thread(2);
@@ -27,7 +23,7 @@ type TaskF = impl core::future::Future<Output = ()>;
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
 
 type SpawnerF = impl ThreadFn;
-static SPAWNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static SPAWNER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static SPAWNER: Thread<SPAWNER_PRIORITY, SpawnerF> = Thread::new("spawner");
 
 #[define_opaque(TaskF)]

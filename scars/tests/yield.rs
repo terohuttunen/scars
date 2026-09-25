@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::channel::CeilingSender;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 // Lower priority thread
 const THREAD0_PRIORITY: Priority = Priority::thread(3);
@@ -33,19 +28,19 @@ type Thread2F = impl ThreadFn;
 type Thread3F = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static THREAD0_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD0_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD0: Thread<THREAD0_PRIORITY, Thread0F> = Thread::new("thread0");
 
-static THREAD1_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD1_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD1: Thread<THREAD1_PRIORITY, Thread1F> = Thread::new("thread1");
 
-static THREAD2_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD2_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD2: Thread<THREAD1_PRIORITY, Thread2F> = Thread::new("thread2");
 
-static THREAD3_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD3_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD3: Thread<THREAD1_PRIORITY, Thread3F> = Thread::new("thread3");
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 fn send_numbers_and_sleep(

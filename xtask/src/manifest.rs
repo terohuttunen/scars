@@ -34,6 +34,12 @@ pub struct Board {
     /// thread-driven integration tests.
     #[serde(default)]
     pub lib_only: bool,
+    /// When false, `xtask test` builds and runs the integration test
+    /// targets the board's features enable, each named by `--test`,
+    /// without the crate's lib unit tests. A board whose flash does not
+    /// hold the unit tests' image sets this; the `test` board runs them.
+    #[serde(default = "default_true")]
+    pub lib_tests: bool,
     /// Seconds `xtask test` lets one test binary run: the binary, or the
     /// board's runner with it, runs under `xtask timeout`, which fails a
     /// binary that outlives this.

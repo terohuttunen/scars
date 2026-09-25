@@ -17,8 +17,7 @@ use scars::prelude::*;
 use scars::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 2048;
+use scars_test::stack;
 
 const DRIVER_PRIORITY: Priority = Priority::thread(2);
 const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
@@ -37,7 +36,7 @@ type Burst1F = impl EventHandlerFn;
 type Sink0F = impl EventHandlerFn;
 type Sink1F = impl EventHandlerFn;
 
-static DRIVER_STACK: Stack<STACK_SIZE> = Stack::new();
+static DRIVER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static DRIVER: Thread<DRIVER_PRIORITY, DriverF, { CoreId::DEFAULT }> = Thread::new("driver");
 static BURST0: EventHandler<HANDLER_PRIORITY, Burst0F, { CoreId::new(0) }> = EventHandler::new();
 static BURST1: EventHandler<HANDLER_PRIORITY, Burst1F, { CoreId::new(1) }> = EventHandler::new();

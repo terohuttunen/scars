@@ -8,12 +8,7 @@ use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::sync::{CeilingCondvar, CeilingMutex};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WAITER_PRIORITY: Priority = Priority::thread(3);
 const PEER_PRIORITY: Priority = Priority::thread(5);
@@ -29,13 +24,13 @@ type PeerF = impl ThreadFn;
 type NotifierF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
-static PEER_STACK: Stack<STACK_SIZE> = Stack::new();
+static PEER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static PEER: Thread<PEER_PRIORITY, PeerF> = Thread::new("peer");
-static NOTIFIER_STACK: Stack<STACK_SIZE> = Stack::new();
+static NOTIFIER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static NOTIFIER: Thread<NOTIFIER_PRIORITY, NotifierF> = Thread::new("notifier");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 static MUTEX: CeilingMutex<bool, CEILING> = CeilingMutex::new(false);

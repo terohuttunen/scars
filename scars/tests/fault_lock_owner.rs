@@ -16,12 +16,7 @@ use scars::prelude::*;
 use scars::sync::CoreCeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HOLDER_PRIORITY: Priority = Priority::thread(3);
 const RELEASER_PRIORITY: Priority = Priority::thread(7);
@@ -30,9 +25,9 @@ const CEILING: Priority = HOLDER_PRIORITY;
 type HolderF = impl ThreadFn;
 type ReleaserF = impl ThreadFn;
 
-static HOLDER_STACK: Stack<STACK_SIZE> = Stack::new();
+static HOLDER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static HOLDER: Thread<HOLDER_PRIORITY, HolderF> = Thread::new("holder");
-static RELEASER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RELEASER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static RELEASER: Thread<RELEASER_PRIORITY, ReleaserF> = Thread::new("releaser");
 
 static LOCK: CoreCeilingLock<CEILING> = CoreCeilingLock::new();

@@ -6,12 +6,7 @@ use scars::Stack;
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::{EventOptions, Events, WaitEvents};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 // Lower priority thread
 const THREAD0_PRIORITY: Priority = Priority::thread(3);
@@ -26,10 +21,10 @@ const UNBLOCK_EVENT: Events = 1u32;
 type Thread0F = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static THREAD0_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD0_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static THREAD0: Thread<THREAD0_PRIORITY, Thread0F> = Thread::new("thread0");
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// Block a thread waiting for event and let it timeout

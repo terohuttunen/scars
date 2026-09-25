@@ -20,8 +20,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::sync::{CoreCeilingLock, OnceLock, Semaphore};
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(3);
 const CEILING: Priority = Priority::thread(4);
@@ -45,15 +44,15 @@ type HandlerF = impl InterruptHandlerFn;
 static HANDLER: InterruptHandler<HANDLER_PRIORITY, HandlerF> = InterruptHandler::new();
 
 type ReleaserF = impl ThreadFn;
-static RELEASER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RELEASER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static RELEASER: Thread<RELEASER_PRIORITY, ReleaserF> = Thread::new("releaser");
 
 type ReaderF = impl ThreadFn;
-static READER_STACK: Stack<STACK_SIZE> = Stack::new();
+static READER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static READER: Thread<READER_PRIORITY, ReaderF> = Thread::new("reader");
 
 type WaiterF = impl ThreadFn;
-static WAITER_STACKS: [Stack<STACK_SIZE>; 3] = [const { Stack::new() }; 3];
+static WAITER_STACKS: [Stack<{ stack::SMALL }>; 3] = [const { Stack::new() }; 3];
 static WAITERS: [Thread<WAITER_PRIORITY, WaiterF>; 3] = [
     Thread::new("waiter0"),
     Thread::new("waiter1"),
@@ -61,7 +60,7 @@ static WAITERS: [Thread<WAITER_PRIORITY, WaiterF>; 3] = [
 ];
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 /// Acquires units under `WAIT` until the last one, which ends the test.

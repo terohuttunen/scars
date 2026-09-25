@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::CeilingMutex;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HOLDER_PRIORITY: Priority = Priority::thread(3);
 const WAITER_PRIORITY: Priority = Priority::thread(5);
@@ -24,11 +19,11 @@ type HolderF = impl ThreadFn;
 type WaiterF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static HOLDER_STACK: Stack<STACK_SIZE> = Stack::new();
+static HOLDER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static HOLDER: Thread<HOLDER_PRIORITY, HolderF> = Thread::new("holder");
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 static MUTEX: CeilingMutex<u32, MUTEX_CEILING> = CeilingMutex::new(0);

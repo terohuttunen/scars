@@ -20,8 +20,7 @@ use scars::sync::{BarrierResult, CoreInterruptLock, Notify, Protected};
 use scars::task::{ThreadExecutor, task_pool::TaskPool, timeout};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(3);
 const RUNNER_PRIORITY: Priority = Priority::thread(3);
@@ -48,15 +47,15 @@ static MAIN_POOL: TaskPool<MainF, 1> = TaskPool::new();
 static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type RunnerF = impl ThreadFn;
-static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RUNNER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static RUNNER: Thread<RUNNER_PRIORITY, RunnerF> = Thread::new("runner");
 
 type ThreadTakerF = impl ThreadFn;
-static TAKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static TAKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static TAKER: Thread<TAKER_PRIORITY, ThreadTakerF> = Thread::new("taker");
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 /// Records a taken unit; the last one ends the test.

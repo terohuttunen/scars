@@ -21,8 +21,7 @@ use scars::sync::{BarrierResult, CoreInterruptLock, Notify, Protected};
 use scars::task::{EventHandlerExecutor, task_pool::TaskPool, timeout};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(3);
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
@@ -48,11 +47,11 @@ type TakerF = impl core::future::Future<Output = ()> + Send;
 static TAKER_POOL: TaskPool<TakerF, 3> = TaskPool::new();
 
 type ChurnerF = impl ThreadFn;
-static CHURNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHURNER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHURNER: Thread<CHURNER_PRIORITY, ChurnerF> = Thread::new("churner");
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 /// Records a taken unit; the last one ends the test.

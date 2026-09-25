@@ -14,12 +14,7 @@ use scars::sync::OnceLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars::{Events, ThreadRef, WaitEvents, WaitTimeoutError};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WAITER_PRIORITY: Priority = Priority::thread(1);
 const SENDER_PRIORITY: Priority = Priority::thread(3);
@@ -29,9 +24,9 @@ const EVENT: Events = 1u32 << 0;
 type WaiterF = impl ThreadFn;
 type SenderF = impl ThreadFn;
 
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
-static SENDER_STACK: Stack<STACK_SIZE> = Stack::new();
+static SENDER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static SENDER: Thread<SENDER_PRIORITY, SenderF> = Thread::new("sender");
 
 static WAITER_REF: OnceLock<ThreadRef> = OnceLock::new();

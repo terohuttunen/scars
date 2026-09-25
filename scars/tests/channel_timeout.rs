@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::{SendUntilError, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WAITER_PRIORITY: Priority = Priority::thread(5);
 const PRODUCER_PRIORITY: Priority = Priority::thread(3);
@@ -25,11 +20,11 @@ type WaiterF = impl ThreadFn;
 type ProducerF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
-static PRODUCER_STACK: Stack<STACK_SIZE> = Stack::new();
+static PRODUCER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static PRODUCER: Thread<PRODUCER_PRIORITY, ProducerF> = Thread::new("producer");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// Exercises `LockedChannel::recv_until` and `send_until` on both

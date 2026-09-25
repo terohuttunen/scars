@@ -20,8 +20,7 @@ use scars::prelude::*;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const EVENT_HANDLER_PRIORITY: Priority = Priority::interrupt(1);
 const IRQ_PRIORITY: Priority = Priority::interrupt(3);
@@ -104,7 +103,7 @@ type CheckerF = impl ThreadFn;
 
 static IRQ_HANDLER: InterruptHandler<IRQ_PRIORITY, IrqF> = InterruptHandler::new();
 static EVENT_HANDLER: EventHandler<EVENT_HANDLER_PRIORITY, EventHandlerF> = EventHandler::new();
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

@@ -17,9 +17,7 @@ use scars::prelude::*;
 use scars::sync::atomic::{AtomicU8, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const SENDER_PRIORITY: Priority = Priority::thread(3);
 const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
@@ -33,7 +31,7 @@ static HANDLER_CORE: AtomicU8 = AtomicU8::new(NOT_RUN);
 type SenderF = impl ThreadFn;
 type HandlerF = impl EventHandlerFn;
 
-static STACK: Stack<STACK_SIZE> = Stack::new();
+static STACK: Stack<{ stack::SMALL }> = Stack::new();
 static SENDER: Thread<SENDER_PRIORITY, SenderF, { CoreId::DEFAULT }> = Thread::new("sender");
 static HANDLER: EventHandler<HANDLER_PRIORITY, HandlerF, { CoreId::new(1) }> = EventHandler::new();
 

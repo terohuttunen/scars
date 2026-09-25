@@ -18,11 +18,7 @@ use scars::task::{ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::Duration;
 use scars::{EventOptions, Events, WaitEvents};
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const NOTIFIER_PRIORITY: Priority = Priority::thread(5);
 const RUNNER_PRIORITY: Priority = Priority::thread(2);
@@ -44,15 +40,15 @@ static WAITER_POOL: TaskPool<WaiterF, 1> = TaskPool::new();
 static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 type NotifierF = impl ThreadFn;
-static NOTIFIER_STACK: Stack<STACK_SIZE> = Stack::new();
+static NOTIFIER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static NOTIFIER: Thread<NOTIFIER_PRIORITY, NotifierF> = Thread::new("notifier");
 
 type RunnerF = impl ThreadFn;
-static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RUNNER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static RUNNER: Thread<RUNNER_PRIORITY, RunnerF> = Thread::new("runner");
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 #[define_opaque(WaiterF)]

@@ -25,12 +25,7 @@ use scars::sync::rendezvous::{CeilingRendezvous, LockedRendezvous};
 use scars::task::{EventHandlerExecutor, Sleep, combinators::timeout, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const THREAD_PRIORITY: Priority = Priority::thread(3);
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
@@ -40,7 +35,7 @@ const CEILING: Priority = EXECUTOR_PRIORITY;
 type ThreadF = impl ThreadFn;
 type TaskF = impl core::future::Future<Output = ()>;
 
-static THREAD_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD: Thread<THREAD_PRIORITY, ThreadF> = Thread::new("thread");
 static EXECUTOR: EventHandlerExecutor<EXECUTOR_PRIORITY> = EventHandlerExecutor::new();
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();

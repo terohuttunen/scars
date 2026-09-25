@@ -60,3 +60,28 @@ pub fn test_fail() -> ! {
     println!("[failed]");
     unsafe { exit_scars(1) }
 }
+
+pub mod stack {
+    //! Thread stack sizes for tests, in bytes, in three tiers,
+    //! `SMALL <= MEDIUM <= LARGE`. A test gives each thread the smallest
+    //! tier it runs in on every board. A board sets each tier's size
+    //! through `SCARS_TEST_STACK_SMALL`, `SCARS_TEST_STACK_MEDIUM` and
+    //! `SCARS_TEST_STACK_LARGE` in its manifest's `[env]`. Unset, every
+    //! tier is 16384 bytes on a hosted target, and a bare-metal target's
+    //! tiers are 1024, 2048 and 4096 bytes.
+
+    mod sizes {
+        include!(concat!(env!("OUT_DIR"), "/stack_sizes.rs"));
+    }
+
+    /// A thread that calls kernel services and assertions from its own
+    /// body.
+    pub const SMALL: usize = sizes::SMALL;
+
+    /// A thread that runs an executor or formats output, or otherwise
+    /// needs more than `SMALL`.
+    pub const MEDIUM: usize = sizes::MEDIUM;
+
+    /// A thread that needs more than `MEDIUM`.
+    pub const LARGE: usize = sizes::LARGE;
+}

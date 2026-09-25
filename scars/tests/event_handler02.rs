@@ -10,12 +10,7 @@ use scars::events::{EventHandler, EventHandlerFn};
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const THREAD_PRIORITY: Priority = Priority::thread(3);
 const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
@@ -32,13 +27,13 @@ type Thread0F = impl ThreadFn;
 type HandlerF = impl EventHandlerFn;
 type CheckerF = impl ThreadFn;
 
-static THREAD0_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD0_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static THREAD0: Thread<THREAD_PRIORITY, Thread0F> = Thread::new("thread0");
 
 static HANDLER0: EventHandler<HANDLER_PRIORITY, HandlerF> = EventHandler::new();
 static TIMER0: EventTimer = EventTimer::new(scars::CoreId::DEFAULT);
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// An [`EventTimer`] armed to deliver events to an [`EventHandler`] runs

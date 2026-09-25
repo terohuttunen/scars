@@ -13,11 +13,7 @@ use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
 use scars::sync::{CorePreemptLock, Notify};
 use scars::thread::{Thread, ThreadFn};
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CORE: scars::CoreId = scars::CoreId::DEFAULT;
 const BLOCKER_PRIORITY: Priority = Priority::thread(3);
@@ -25,7 +21,7 @@ const BLOCKER_PRIORITY: Priority = Priority::thread(3);
 static NOTIFY: Notify<CorePreemptLock<CORE>> = Notify::new();
 
 type BlockerF = impl ThreadFn;
-static BLOCKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static BLOCKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static BLOCKER: Thread<BLOCKER_PRIORITY, BlockerF> = Thread::new("blocker");
 
 #[scars::init]

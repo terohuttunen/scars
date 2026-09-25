@@ -10,17 +10,13 @@ use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
 use scars::sync::CoreInterruptLock;
 use scars::thread::{Thread, ThreadFn};
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CORE: scars::CoreId = scars::CoreId::DEFAULT;
 const YIELDER_PRIORITY: Priority = Priority::thread(3);
 
 type YielderF = impl ThreadFn;
-static YIELDER_STACK: Stack<STACK_SIZE> = Stack::new();
+static YIELDER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static YIELDER: Thread<YIELDER_PRIORITY, YielderF> = Thread::new("yielder");
 
 #[scars::init]

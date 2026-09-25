@@ -7,9 +7,7 @@ use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::Duration;
 use scars::{EventOptions, Events, WaitEvents};
-use scars_test;
-
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CONTROLLER_PRIORITY: Priority = Priority::thread(10);
 const WORKER_PRIORITY: Priority = Priority::thread(5);
@@ -27,11 +25,11 @@ type ControllerF = impl ThreadFn;
 type WorkerF = impl ThreadFn;
 type WatchdogF = impl ThreadFn;
 
-static CONTROLLER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CONTROLLER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CONTROLLER: Thread<CONTROLLER_PRIORITY, ControllerF> = Thread::new("controller");
-static WORKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WORKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WORKER: Thread<WORKER_PRIORITY, WorkerF> = Thread::new("worker");
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 /// Execution-time monitor budget firing.

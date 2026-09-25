@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::CoreCeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const HOLDER_PRIORITY: Priority = Priority::thread(3);
 const PEER_PRIORITY: Priority = Priority::thread(5);
@@ -30,15 +25,15 @@ type PreemptorF = impl ThreadFn;
 type WatchdogF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static HOLDER_STACK: Stack<STACK_SIZE> = Stack::new();
+static HOLDER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static HOLDER: Thread<HOLDER_PRIORITY, HolderF> = Thread::new("holder");
-static PEER_STACK: Stack<STACK_SIZE> = Stack::new();
+static PEER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static PEER: Thread<PEER_PRIORITY, PeerF> = Thread::new("peer");
-static PREEMPTOR_STACK: Stack<STACK_SIZE> = Stack::new();
+static PREEMPTOR_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static PREEMPTOR: Thread<PREEMPTOR_PRIORITY, PreemptorF> = Thread::new("preemptor");
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// A ready thread that holds a priority-ceiling lock is dispatched ahead of an

@@ -16,11 +16,7 @@ use scars::sync::CoreCeilingLock;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(0);
 const CEILING: Priority = HANDLER_PRIORITY;
@@ -38,7 +34,7 @@ type HandlerF = impl EventHandlerFn;
 type CheckerF = impl ThreadFn;
 
 static HANDLER: EventHandler<HANDLER_PRIORITY, HandlerF> = EventHandler::new();
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

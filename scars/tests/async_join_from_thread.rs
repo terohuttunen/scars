@@ -12,11 +12,7 @@ use scars::prelude::*;
 use scars::task::{EventHandlerExecutor, Sleep, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
 const JOINER_PRIORITY: Priority = Priority::thread(3);
@@ -28,11 +24,11 @@ type WorkerF = impl core::future::Future<Output = u32>;
 static WORKER_POOL: TaskPool<WorkerF, 1> = TaskPool::new();
 
 type JoinerF = impl ThreadFn;
-static JOINER_STACK: Stack<STACK_SIZE> = Stack::new();
+static JOINER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static JOINER: Thread<JOINER_PRIORITY, JoinerF> = Thread::new("joiner");
 
 type WatchdogF = impl ThreadFn;
-static WATCHDOG_STACK: Stack<STACK_SIZE> = Stack::new();
+static WATCHDOG_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 
 #[define_opaque(WorkerF)]

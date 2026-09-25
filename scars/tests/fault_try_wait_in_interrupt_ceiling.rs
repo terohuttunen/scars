@@ -12,17 +12,13 @@ use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
 use scars::sync::CoreCeilingLock;
 use scars::thread::{Thread, ThreadFn};
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CEILING: Priority = Priority::interrupt(1);
 const WAITER_PRIORITY: Priority = Priority::thread(3);
 
 type WaiterF = impl ThreadFn;
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
 
 #[scars::init]

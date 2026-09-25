@@ -6,12 +6,7 @@ use scars::Stack;
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const THREAD0_PRIORITY: Priority = Priority::thread(1);
 const THREAD1_PRIORITY: Priority = Priority::thread(2);
@@ -21,13 +16,13 @@ type Thread0F = impl ThreadFn;
 type Thread1F = impl ThreadFn;
 type Thread2F = impl ThreadFn;
 
-static THREAD0_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD0_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD0: Thread<THREAD0_PRIORITY, Thread0F> = Thread::new("thread0");
 
-static THREAD1_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD1_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD1: Thread<THREAD1_PRIORITY, Thread1F> = Thread::new("thread1");
 
-static THREAD2_STACK: Stack<STACK_SIZE> = Stack::new();
+static THREAD2_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static THREAD2: Thread<THREAD2_PRIORITY, Thread2F> = Thread::new("thread2");
 
 #[scars::init]
@@ -36,7 +31,7 @@ fn init() {
     let thread0 = THREAD0.init(THREAD0_STACK.init());
     assert_eq!(thread0.name(), "thread0");
     assert_eq!(thread0.base_priority(), THREAD0_PRIORITY);
-    assert_eq!(thread0.stack_ref().alloc_size(), STACK_SIZE);
+    assert_eq!(thread0.stack_ref().alloc_size(), stack::SMALL);
 
     let thread0_handle = thread0.attach(move || {
         assert!(true);
@@ -48,7 +43,7 @@ fn init() {
     let thread1 = THREAD1.init(THREAD1_STACK.init());
     assert_eq!(thread1.name(), "thread1");
     assert_eq!(thread1.base_priority(), THREAD1_PRIORITY);
-    assert_eq!(thread1.stack_ref().alloc_size(), STACK_SIZE);
+    assert_eq!(thread1.stack_ref().alloc_size(), stack::SMALL);
 
     let thread1_handle = thread1.attach(move || {
         let v = 1234u32;

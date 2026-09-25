@@ -10,8 +10,7 @@ use scars::prelude::*;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-const STACK_SIZE: usize = 2048;
+use scars_test::stack;
 
 const PRIORITY: Priority = Priority::thread(2);
 const LINES: u32 = 2_000;
@@ -21,9 +20,9 @@ static DONE: AtomicU32 = AtomicU32::new(0);
 type PrinterF = impl ThreadFn;
 type Printer1F = impl ThreadFn;
 
-static STACK0: Stack<STACK_SIZE> = Stack::new();
+static STACK0: Stack<{ stack::MEDIUM }> = Stack::new();
 static PRINTER0: Thread<PRIORITY, PrinterF, { CoreId::DEFAULT }> = Thread::new("printer0");
-static STACK1: Stack<STACK_SIZE> = Stack::new();
+static STACK1: Stack<{ stack::MEDIUM }> = Stack::new();
 static PRINTER1: Thread<PRIORITY, Printer1F, { CoreId::new(1) }> = Thread::new("printer1");
 
 fn print_lines() {

@@ -11,8 +11,7 @@ use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
-
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const CHECKER_PRIORITY: Priority = Priority::thread(1);
 
@@ -27,7 +26,7 @@ const MARGIN: Duration = Duration::from_micros(5);
 
 type CheckerF = impl ThreadFn;
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// How late past its deadline a delay of `duration` returns.

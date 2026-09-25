@@ -7,12 +7,7 @@ use scars::prelude::*;
 use scars::sync::rendezvous::CeilingRendezvous;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const CALLER_PRIORITY: Priority = Priority::thread(5);
 const ACCEPTOR_PRIORITY: Priority = Priority::thread(3);
@@ -21,9 +16,9 @@ const CEILING: Priority = CALLER_PRIORITY;
 type CallerF = impl ThreadFn;
 type AcceptorF = impl ThreadFn;
 
-static CALLER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CALLER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CALLER: Thread<CALLER_PRIORITY, CallerF> = Thread::new("caller");
-static ACCEPTOR_STACK: Stack<STACK_SIZE> = Stack::new();
+static ACCEPTOR_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static ACCEPTOR: Thread<ACCEPTOR_PRIORITY, AcceptorF> = Thread::new("acceptor");
 
 // Explicit `u32 -> u32` rendezvous so the call result can be checked by the

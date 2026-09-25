@@ -6,6 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use cargo::CargoTarget;
 use clap::{Parser, Subcommand};
 use manifest::{Board, Runner, TestRunner, load_all, load_bench_entries, load_board};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use xshell::Shell;
 
@@ -167,6 +168,91 @@ fn kernel_feature_union(b: &Board) -> Vec<String> {
     v
 }
 
+/// The integration test targets of `b`'s package that the board's
+/// features enable: its `[[test]]` entries whose `required-features`
+/// the board enables, and the `tests/*.rs` files no entry names, which
+/// cargo discovers with none required. The board's features expand
+/// through the package's `[features]` table; a `dep:` or `crate/feature`
+/// entry enables no feature of the package. The package's directory is
+/// named after it.
+fn enabled_test_targets(root: &Path, b: &Board) -> Result<Vec<String>> {
+    let dir = root.join(&b.package);
+    let cargo_toml = dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&cargo_toml)
+        .with_context(|| format!("reading {}", cargo_toml.display()))?;
+    let value: toml::Value =
+        toml::from_str(&text).with_context(|| format!("parsing {}", cargo_toml.display()))?;
+    let strings = |v: Option<&toml::Value>| -> Vec<String> {
+        v.and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let table = value.get("features");
+    let mut enabled: BTreeSet<String> = BTreeSet::new();
+    let mut pending = kernel_feature_union(b);
+    if b.default_features {
+        pending.push("default".into());
+    }
+    while let Some(feature) = pending.pop() {
+        if feature.starts_with("dep:") || feature.contains('/') || !enabled.insert(feature.clone())
+        {
+            continue;
+        }
+        pending.extend(strings(table.and_then(|t| t.get(&feature))));
+    }
+
+    let mut targets = Vec::new();
+    let mut named_paths = BTreeSet::new();
+    for test in value
+        .get("test")
+        .and_then(|t| t.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let name = test
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or_else(|| anyhow!("{}: [[test]] without a name", cargo_toml.display()))?;
+        let path = test
+            .get("path")
+            .and_then(|p| p.as_str())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(format!("tests/{name}.rs")));
+        named_paths.insert(path);
+        if strings(test.get("required-features"))
+            .iter()
+            .all(|f| enabled.contains(f))
+        {
+            targets.push(name.to_owned());
+        }
+    }
+    let autotests = value
+        .get("package")
+        .and_then(|p| p.get("autotests"))
+        .and_then(|a| a.as_bool())
+        .unwrap_or(true);
+    if autotests {
+        let tests_dir = dir.join("tests");
+        for entry in std::fs::read_dir(&tests_dir)
+            .with_context(|| format!("listing {}", tests_dir.display()))?
+        {
+            let path = entry?.path();
+            let relative = path.strip_prefix(&dir)?.to_path_buf();
+            if path.extension().is_some_and(|e| e == "rs") && !named_paths.contains(&relative) {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    targets.push(stem.to_owned());
+                }
+            }
+        }
+    }
+    Ok(targets)
+}
+
 /// Whether the active toolchain has the standard library for `target`:
 /// rustup places each installed target under `lib/rustlib/<triple>/lib`
 /// in the sysroot.
@@ -297,6 +383,11 @@ fn cmd_test(
             if !b.lib_only {
                 extra.push("--test".into());
                 extra.push(name.clone());
+            }
+        } else if !b.lib_tests {
+            for name in enabled_test_targets(root, &b)? {
+                extra.push("--test".into());
+                extra.push(name);
             }
         }
         // Each test binary runs under `xtask timeout`, in front of the

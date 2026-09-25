@@ -12,8 +12,8 @@ use scars::prelude::*;
 use scars::sync::atomic::{AtomicU8, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
+use scars_test::stack;
 
-const STACK_SIZE: usize = 1024;
 const CHECKER_PRIORITY: Priority = Priority::thread(1);
 
 /// Distinct from any real core index, so "never ran" is not mistaken
@@ -37,7 +37,7 @@ fn idle_core1() {
 
 type CheckerF = impl ThreadFn;
 
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

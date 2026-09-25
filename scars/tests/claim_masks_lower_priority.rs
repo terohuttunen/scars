@@ -16,8 +16,7 @@ use scars::prelude::*;
 use scars::sync::InterruptLock;
 use scars::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
-
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const HIGH_PRIORITY: Priority = Priority::interrupt(5);
 const LOW_PRIORITY: Priority = Priority::interrupt(1);
@@ -44,7 +43,7 @@ type CheckerF = impl ThreadFn;
 
 static HIGH: InterruptHandler<HIGH_PRIORITY, HighF> = InterruptHandler::new();
 static LOW: InterruptHandler<LOW_PRIORITY, LowF> = InterruptHandler::new();
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

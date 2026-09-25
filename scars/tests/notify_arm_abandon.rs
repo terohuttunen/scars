@@ -10,11 +10,7 @@ use scars::prelude::*;
 use scars::sync::{CoreCeilingLock, Notify};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const WAITER_PRIORITY: Priority = Priority::thread(3);
 const NOTIFIER_PRIORITY: Priority = Priority::thread(5);
@@ -24,9 +20,9 @@ static NOTIFY: Notify<CoreCeilingLock<CEILING>> = Notify::new();
 
 type WaiterF = impl ThreadFn;
 type NotifierF = impl ThreadFn;
-static WAITER_STACK: Stack<STACK_SIZE> = Stack::new();
+static WAITER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
-static NOTIFIER_STACK: Stack<STACK_SIZE> = Stack::new();
+static NOTIFIER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static NOTIFIER: Thread<NOTIFIER_PRIORITY, NotifierF> = Thread::new("notifier");
 
 #[scars::init]

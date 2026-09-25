@@ -14,16 +14,12 @@ use scars::prelude::*;
 use scars::task::{Sleep, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const RUNNER_PRIORITY: Priority = Priority::thread(3);
 
 type RunnerF = impl ThreadFn;
-static RUNNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static RUNNER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static RUNNER: Thread<RUNNER_PRIORITY, RunnerF> = Thread::new("runner");
 
 static EXECUTOR: ThreadExecutor = ThreadExecutor::new();

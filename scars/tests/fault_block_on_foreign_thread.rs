@@ -19,11 +19,7 @@ use scars::prelude::*;
 use scars::task::{ThreadExecutor, ThreadExecutorHandle, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024 * 2;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const OWNER_PRIORITY: Priority = Priority::thread(7);
 const FOREIGN_PRIORITY: Priority = Priority::thread(3);
@@ -31,9 +27,9 @@ const FOREIGN_PRIORITY: Priority = Priority::thread(3);
 type OwnerF = impl ThreadFn;
 type ForeignF = impl ThreadFn;
 
-static OWNER_STACK: Stack<STACK_SIZE> = Stack::new();
+static OWNER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static OWNER: Thread<OWNER_PRIORITY, OwnerF> = Thread::new("owner");
-static FOREIGN_STACK: Stack<STACK_SIZE> = Stack::new();
+static FOREIGN_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static FOREIGN: Thread<FOREIGN_PRIORITY, ForeignF> = Thread::new("foreign");
 
 static EXECUTOR: ThreadExecutor = ThreadExecutor::new();

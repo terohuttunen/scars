@@ -19,8 +19,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars::timer::{TimerSet, TimerTuple};
-
-const STACK_SIZE: usize = 1024;
+use scars_test::stack;
 
 const IRQ_PRIORITY: Priority = Priority::interrupt(3);
 const TIMER_PRIORITY: Priority = Priority::interrupt(0);
@@ -73,7 +72,7 @@ type CheckerF = impl ThreadFn;
 
 static IRQ_HANDLER: InterruptHandler<IRQ_PRIORITY, IrqF> = InterruptHandler::new();
 static TIMERS: TimerSet<TIMER_PRIORITY, TimersF> = TimerSet::new();
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 #[scars::init]

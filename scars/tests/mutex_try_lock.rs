@@ -8,12 +8,7 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::sync::{Mutex, TryLockError};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
-use scars_test;
-
-#[cfg(not(feature = "khal-sim"))]
-const STACK_SIZE: usize = 1024;
-#[cfg(feature = "khal-sim")]
-const STACK_SIZE: usize = 16384;
+use scars_test::stack;
 
 const LOW_PRIORITY: Priority = Priority::thread(3);
 const HIGH_PRIORITY: Priority = Priority::thread(5);
@@ -23,11 +18,11 @@ type LowThreadF = impl ThreadFn;
 type HighThreadF = impl ThreadFn;
 type CheckerF = impl ThreadFn;
 
-static LOW_STACK: Stack<STACK_SIZE> = Stack::new();
+static LOW_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static LOW_THREAD: Thread<LOW_PRIORITY, LowThreadF> = Thread::new("low");
-static HIGH_STACK: Stack<STACK_SIZE> = Stack::new();
+static HIGH_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static HIGH_THREAD: Thread<HIGH_PRIORITY, HighThreadF> = Thread::new("high");
-static CHECKER_STACK: Stack<STACK_SIZE> = Stack::new();
+static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 static MUTEX: Mutex<u32> = Mutex::new(0);
