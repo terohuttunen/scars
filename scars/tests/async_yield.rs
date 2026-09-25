@@ -5,8 +5,8 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::task::{EventHandlerExecutor, task_pool::TaskPool, yield_now};
 
 const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);

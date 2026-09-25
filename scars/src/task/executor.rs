@@ -790,9 +790,10 @@ mod tests {
     /// A joiner whose waker reads the output when woken, as a
     /// higher-priority thread joiner on the same core does when `finish`
     /// resumes it.
-    static JOINER_HANDLE: core::sync::atomic::AtomicPtr<JoinHandle<u32>> =
-        core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
-    static JOINER_SAW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
+    static JOINER_HANDLE: crate::sync::atomic::AtomicPtr<JoinHandle<u32>> =
+        crate::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+    static JOINER_SAW: crate::sync::atomic::AtomicU32 =
+        crate::sync::atomic::AtomicU32::new(u32::MAX);
 
     const JOINER_WAKER_VTABLE: core::task::RawWakerVTable = core::task::RawWakerVTable::new(
         |data| core::task::RawWaker::new(data, &JOINER_WAKER_VTABLE),
@@ -802,11 +803,11 @@ mod tests {
     );
 
     fn joiner_wake(_: *const ()) {
-        let handle = unsafe { &*JOINER_HANDLE.load(core::sync::atomic::Ordering::Relaxed) };
+        let handle = unsafe { &*JOINER_HANDLE.load(crate::sync::atomic::Ordering::Relaxed) };
         let mut output = Poll::Pending;
         handle.try_read_output(&mut output, Waker::noop());
         if let Poll::Ready(value) = output {
-            JOINER_SAW.store(value, core::sync::atomic::Ordering::Relaxed);
+            JOINER_SAW.store(value, crate::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -821,7 +822,7 @@ mod tests {
         let handle = &join;
         JOINER_HANDLE.store(
             handle as *const _ as *mut _,
-            core::sync::atomic::Ordering::Relaxed,
+            crate::sync::atomic::Ordering::Relaxed,
         );
 
         let waker = unsafe {
@@ -835,7 +836,7 @@ mod tests {
         assert!(output.is_pending());
 
         EXECUTOR.raw.poll();
-        assert_eq!(JOINER_SAW.load(core::sync::atomic::Ordering::Relaxed), 7);
+        assert_eq!(JOINER_SAW.load(crate::sync::atomic::Ordering::Relaxed), 7);
 
         // The joiner took the output, so this handle no longer holds the slot.
         drop(join);
@@ -872,22 +873,22 @@ mod tests {
     /// Counts drops of a task's future and of its output, so a double or
     /// missing drop is observable.
     struct DropCounts {
-        future: core::sync::atomic::AtomicU32,
-        output: core::sync::atomic::AtomicU32,
+        future: crate::sync::atomic::AtomicU32,
+        output: crate::sync::atomic::AtomicU32,
     }
 
     impl DropCounts {
         const fn new() -> DropCounts {
             DropCounts {
-                future: core::sync::atomic::AtomicU32::new(0),
-                output: core::sync::atomic::AtomicU32::new(0),
+                future: crate::sync::atomic::AtomicU32::new(0),
+                output: crate::sync::atomic::AtomicU32::new(0),
             }
         }
 
         fn get(&self) -> (u32, u32) {
             (
-                self.future.load(core::sync::atomic::Ordering::Relaxed),
-                self.output.load(core::sync::atomic::Ordering::Relaxed),
+                self.future.load(crate::sync::atomic::Ordering::Relaxed),
+                self.output.load(crate::sync::atomic::Ordering::Relaxed),
             )
         }
     }
@@ -898,7 +899,7 @@ mod tests {
         fn drop(&mut self) {
             self.0
                 .output
-                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                .fetch_add(1, crate::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -911,7 +912,7 @@ mod tests {
         fn drop(&mut self) {
             self.counts
                 .future
-                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                .fetch_add(1, crate::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -937,7 +938,7 @@ mod tests {
         fn drop(&mut self) {
             self.0
                 .future
-                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                .fetch_add(1, crate::sync::atomic::Ordering::Relaxed);
         }
     }
 

@@ -5,8 +5,8 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::sync::{CoreInterruptLock, Notify};
 use scars::task::{EventHandlerExecutor, Sleep, task_pool::TaskPool, timeout};
 use scars::time::Duration;

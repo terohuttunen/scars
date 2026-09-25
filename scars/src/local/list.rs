@@ -459,7 +459,7 @@ mod tests {
 
     #[test_case]
     fn set_drops_the_previous_value() {
-        use core::sync::atomic::{AtomicU32, Ordering};
+        use crate::sync::atomic::{AtomicU32, Ordering};
 
         static DROPS: AtomicU32 = AtomicU32::new(0);
         struct Counted(#[allow(dead_code)] u32);

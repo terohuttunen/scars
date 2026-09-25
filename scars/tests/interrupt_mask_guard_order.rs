@@ -5,12 +5,12 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::sync::{Guarded, InterruptMutex, SpinLock};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};

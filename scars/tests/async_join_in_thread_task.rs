@@ -6,9 +6,9 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicBool, Ordering};
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::sync::{BarrierResult, CorePreemptLock, Notify, Protected};
 use scars::task::{EventHandlerExecutor, JoinHandle, Sleep, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};

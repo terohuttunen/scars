@@ -2,9 +2,9 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicBool, Ordering};
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::sync::{CoreCeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;

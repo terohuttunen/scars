@@ -9,12 +9,12 @@
 
 extern crate std;
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::sync::{CoreInterruptLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};

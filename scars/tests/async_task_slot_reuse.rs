@@ -10,9 +10,9 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::task::{Sleep, ThreadExecutor, task_pool::TaskPool, yield_now};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;

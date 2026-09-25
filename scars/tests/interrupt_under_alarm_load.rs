@@ -9,13 +9,13 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::kernel::exception::set_fault_hook;
 use scars::khal::{Esp32C6, pac};
 use scars::prelude::*;
 use scars::sync::InterruptLock;
+use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars::timer::{TimerSet, TimerTuple};
