@@ -113,12 +113,14 @@ struct FaultWrapper<'a> {
 }
 
 pub fn runtime_error(error: &dyn Fault) -> ! {
-    // Already inside an exception context: dispatch straight to the fault
-    // path. The trap below exists only to reach such a context, and a
-    // backend need not be able to take one from inside a handler -- the
-    // simulator raises its syscall as a signal to the current thread,
-    // which cannot be delivered while that thread runs a handler.
-    if in_interrupt() {
+    // Inside an exception context, or with interrupts disabled, the
+    // fault path runs directly. The trap below reaches an exception
+    // context from a thread, and a backend takes it only from a thread
+    // with interrupts enabled: the simulator raises its syscall as a
+    // signal to the current thread, which is not delivered while that
+    // thread runs a handler, and a Cortex-M `svc` with PRIMASK set
+    // escalates to HardFault.
+    if in_interrupt() || !hal::interrupt_status() {
         crate::kernel::exception::handle_runtime_error(error);
     }
 
