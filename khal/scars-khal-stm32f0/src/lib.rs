@@ -211,15 +211,22 @@ scars_khal::idle_thread_hooks!(STM32F0; 0);
 // STM32F051 interrupt count fits under 32; round up for safety.
 const MAX_INTERRUPT_NUMBER: usize = 32;
 
+/// Read the 64-bit monotonic tick: `OVERFLOW_HIGH` extended by a TIM2
+/// wrap the update interrupt has not counted yet, which `UIF` holds
+/// pending while interrupts are masked. `UIF` read set on both sides of
+/// the `CNT` read places the wrap before it; `UIF` or `OVERFLOW_HIGH`
+/// changing across it repeats the read. Correct while interrupts stay
+/// masked for less than one wrap, since `UIF` holds one.
 #[inline]
 fn read_ticks() -> u64 {
     let tim2 = unsafe { &*pac::TIM2::ptr() };
     loop {
-        let high1 = OVERFLOW_HIGH.load(Ordering::Acquire);
+        let high = OVERFLOW_HIGH.load(Ordering::Acquire);
+        let wrapped = tim2.sr().read().uif().bit_is_set();
         let low = tim2.cnt().read().cnt().bits() as u64;
-        let high2 = OVERFLOW_HIGH.load(Ordering::Acquire);
-        if high1 == high2 {
-            return (high1 << 16) | low;
+        let wrapped_after = tim2.sr().read().uif().bit_is_set();
+        if wrapped == wrapped_after && OVERFLOW_HIGH.load(Ordering::Acquire) == high {
+            return ((high + wrapped as u64) << 16) | low;
         }
     }
 }
@@ -288,8 +295,15 @@ extern "C" fn _scars_stm32f0_tim2_irq() {
     let sr = tim2.sr().read();
 
     if sr.uif().bit_is_set() {
+        // Under the local lock against `read_ticks` on this core, which
+        // sees the wrap either pending in `UIF` or counted in
+        // `OVERFLOW_HIGH`.
+        // SAFETY: paired with the release below, in this handler.
+        unsafe { <STM32F0 as InterruptController>::acquire_local_lock() };
         tim2.sr().modify(|_, w| w.uif().clear_bit());
         OVERFLOW_HIGH.fetch_add(1, Ordering::AcqRel);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { <STM32F0 as InterruptController>::release_local_lock() };
         let target = WAKEUP_TARGET.load(Ordering::Acquire);
         arm_compare(target);
     }

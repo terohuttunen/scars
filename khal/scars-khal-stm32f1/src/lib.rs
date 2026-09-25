@@ -240,19 +240,22 @@ scars_khal::idle_thread_hooks!(STM32F1; 0);
 // cover the family with a small safety margin.
 const MAX_INTERRUPT_NUMBER: usize = 64;
 
-/// Read 64-bit monotonic tick, handling the OVERFLOW_HIGH/TIM2.CNT
-/// race the same way the F4 path handles the TIM5/TIM2 chain: re-read
-/// the upper word after the lower and discard the sample if a wrap
-/// snuck in between.
+/// Read the 64-bit monotonic tick: `OVERFLOW_HIGH` extended by a TIM2
+/// wrap the update interrupt has not counted yet, which `UIF` holds
+/// pending while interrupts are masked. `UIF` read set on both sides of
+/// the `CNT` read places the wrap before it; `UIF` or `OVERFLOW_HIGH`
+/// changing across it repeats the read. Correct while interrupts stay
+/// masked for less than one wrap, since `UIF` holds one.
 #[inline]
 fn read_ticks() -> u64 {
     let tim2 = unsafe { &*pac::TIM2::ptr() };
     loop {
-        let high1 = OVERFLOW_HIGH.load(Ordering::Acquire);
+        let high = OVERFLOW_HIGH.load(Ordering::Acquire);
+        let wrapped = tim2.sr().read().uif().bit_is_set();
         let low = tim2.cnt().read().cnt().bits() as u64;
-        let high2 = OVERFLOW_HIGH.load(Ordering::Acquire);
-        if high1 == high2 {
-            return (high1 << 16) | low;
+        let wrapped_after = tim2.sr().read().uif().bit_is_set();
+        if wrapped == wrapped_after && OVERFLOW_HIGH.load(Ordering::Acquire) == high {
+            return ((high + wrapped as u64) << 16) | low;
         }
     }
 }
@@ -339,8 +342,15 @@ extern "C" fn _scars_stm32f1_tim2_irq() {
     if sr.uif().bit_is_set() {
         // Clear UIF before incrementing — if a new UIF fires while we
         // process this one, NVIC will re-pend us, and we'll re-enter.
+        // Under the local lock against `read_ticks` on this core, which
+        // sees the wrap either pending in `UIF` or counted in
+        // `OVERFLOW_HIGH`.
+        // SAFETY: paired with the release below, in this handler.
+        unsafe { <STM32F1 as InterruptController>::acquire_local_lock() };
         tim2.sr().modify(|_, w| w.uif().clear_bit());
         OVERFLOW_HIGH.fetch_add(1, Ordering::AcqRel);
+        // SAFETY: pairs with the acquisition above.
+        unsafe { <STM32F1 as InterruptController>::release_local_lock() };
         // Re-arm compare if target now sits in the (new) current
         // overflow window.
         let target = WAKEUP_TARGET.load(Ordering::Acquire);

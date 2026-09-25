@@ -385,6 +385,10 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "clock_monotonic_interrupts_disabled"
+harness = false
+
+[[test]]
 name = "fault_delay_under_preempt_lock"
 harness = false
 required-features = ["multithreading"]
