@@ -367,8 +367,10 @@ impl InterruptController for Esp32C6 {
         scars_arch_riscv::deliver_service_call();
     }
 
+    /// Claims the line the trap was taken for, which `mcause` names while
+    /// `mstatus.MIE` stays clear.
     fn claim_interrupt() -> Self::InterruptClaim {
-        let interrupt_number = Self::plic().mxint_claim().read().cpu_mxint_claim().bits() as u16;
+        let interrupt_number = riscv::register::mcause::read().code() as u16;
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number);
         Self::set_interrupt_threshold(Some(interrupt_prio));
