@@ -44,6 +44,8 @@ use crate::runtime_error;
 use crate::sync::notify::{AsyncWaitMarker, AsyncWaiter};
 use crate::sync::{NestingLock, TryLockError};
 use core::cell::UnsafeCell;
+#[cfg(feature = "multithreading")]
+use core::marker::PhantomData;
 use core::pin::Pin;
 
 pub struct Protected<T, L: NestingLock> {
@@ -198,22 +200,20 @@ impl<T, L: NestingLock> Protected<T, L> {
 impl<T, L: NestingLock> Protected<T, L> {
     /// Run `f` repeatedly under `with` until it returns
     /// [`BarrierResult::Done`]. On [`BarrierResult::Wait`] the calling
-    /// thread suspends until notified, then the loop retries.
+    /// thread suspends until notified, then the loop retries. The key,
+    /// the value borrow and the marker of one run share the section's
+    /// lifetime `'k`, so the marker `f` returns ends at the barrier.
     pub fn with_barrier<R, F>(&self, mut f: F) -> R
     where
-        F: FnMut(L::Key<'_>, &mut T) -> BarrierResult<R>,
+        F: for<'k> FnMut(L::Key<'k>, &'k mut T) -> BarrierResult<R, WaitMarker<'k>>,
     {
         loop {
-            match self.with(|key, t| f(key, t)) {
-                BarrierResult::Done(r) => return r,
-                BarrierResult::Wait(marker) => {
-                    // L is released here. Pend the block *outside* the
-                    // closure so the lock's ceiling threshold (if any)
-                    // drops before `block_current` runs.
-                    marker.commit();
-                    Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
-                }
+            if let Some(r) = self.with(|key, t| Self::commit_barrier(f(L::upcast_key(key), t))) {
+                return r;
             }
+            // L is released: the lock's ceiling threshold, if any, drops
+            // before `block_current` runs.
+            Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
             // Wake; loop and re-run the closure.
         }
     }
@@ -227,20 +227,30 @@ impl<T, L: NestingLock> Protected<T, L> {
         mut f: F,
     ) -> Result<R, TimedOut>
     where
-        F: FnMut(L::Key<'_>, &mut T) -> BarrierResult<R>,
+        F: for<'k> FnMut(L::Key<'k>, &'k mut T) -> BarrierResult<R, WaitMarker<'k>>,
     {
         loop {
-            match self.with(|key, t| f(key, t)) {
-                BarrierResult::Done(r) => return Ok(r),
-                BarrierResult::Wait(marker) => {
-                    // L released; write the deadline + pend the kind
-                    // outside the closure.
-                    marker.commit();
-                    Scheduler::set_current_pending_block_deadline(Some(deadline));
-                    Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
-                }
+            if let Some(r) = self.with(|key, t| Self::commit_barrier(f(L::upcast_key(key), t))) {
+                return Ok(r);
             }
+            // L is released, as in `with_barrier`.
+            Scheduler::set_current_pending_block_deadline(Some(deadline));
+            Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
             Scheduler::take_last_wait_timed_out()?;
+        }
+    }
+
+    /// The value of a `Done`, or `None` for a `Wait`, whose arm is
+    /// committed here, inside the section that armed it: the marker
+    /// does not outlive the key, and the arm stays in force past the
+    /// section's release for the caller to pend the block.
+    fn commit_barrier<'k, R>(result: BarrierResult<R, WaitMarker<'k>>) -> Option<R> {
+        match result {
+            BarrierResult::Done(r) => Some(r),
+            BarrierResult::Wait(marker) => {
+                marker.commit();
+                None
+            }
         }
     }
 }
@@ -283,26 +293,33 @@ impl<T, L: NestingLock + 'static> Protected<T, L> {
 /// [`Notify::arm`](crate::sync::Notify::arm) that pairs construction
 /// with enqueueing the thread.
 ///
-/// The marker owns the arm until the barrier loop takes it over with
+/// The marker owns the arm until the barrier takes it over with
 /// `commit`. Dropping it any other way undoes the arm,
 /// so an [`arm`](crate::sync::Notify::arm) whose marker never reaches a
 /// barrier cannot leave the thread queued on a wait list it will never
 /// block on.
+///
+/// `'k` is the lifetime of the key the arm took, so the marker does
+/// not outlive the section that armed it: the barrier commits it
+/// inside that section and pends the block after the release; a
+/// marker dropped instead undoes the arm inside the section. `!Send`
+/// and `!Sync`: the drop undoes the arm of the thread that runs it.
 #[cfg(feature = "multithreading")]
 #[must_use = "dropping the marker undoes the arm; return it as BarrierResult::Wait"]
-pub struct WaitMarker {
-    _seal: (),
+pub struct WaitMarker<'k> {
+    _key: PhantomData<*const &'k ()>,
 }
 
 #[cfg(feature = "multithreading")]
-impl WaitMarker {
+impl<'k> WaitMarker<'k> {
     #[inline]
     pub(crate) fn new() -> Self {
-        WaitMarker { _seal: () }
+        WaitMarker { _key: PhantomData }
     }
 
-    /// Hand the arm to the barrier loop, which commits the block. Skips
-    /// the disarm that `Drop` would otherwise perform.
+    /// Hand the arm to the barrier, which pends the block once the
+    /// section is released. Skips the disarm that `Drop` would
+    /// otherwise perform.
     #[inline]
     pub(crate) fn commit(self) {
         core::mem::forget(self);
@@ -310,7 +327,7 @@ impl WaitMarker {
 }
 
 #[cfg(feature = "multithreading")]
-impl Drop for WaitMarker {
+impl Drop for WaitMarker<'_> {
     fn drop(&mut self) {
         // Not committed: the caller armed a wait and abandoned it.
         Scheduler::disarm_current_wait();
@@ -325,7 +342,7 @@ impl Drop for WaitMarker {
 /// [`Notify::async_arm`](crate::sync::Notify::async_arm) for the async
 /// one, so a closure cannot arm the wrong kind of waiter.
 #[cfg(feature = "multithreading")]
-pub enum BarrierResult<R, M = WaitMarker> {
+pub enum BarrierResult<R, M> {
     /// Return this value from the barrier.
     Done(R),
     /// Suspend the waiter; on wake, retry the closure.

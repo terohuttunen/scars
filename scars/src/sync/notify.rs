@@ -128,12 +128,13 @@ impl<L: NestingLock> Notify<L> {
     /// closure as `BarrierResult::Wait(marker)`; the barrier loop
     /// suspends the thread on commit. The thread wakes on
     /// [`notify_one`](Self::notify_one) or
-    /// [`notify_all`](Self::notify_all).
+    /// [`notify_all`](Self::notify_all). The marker carries `key`'s
+    /// lifetime, so it does not leave the section `key` belongs to.
     ///
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
-    pub fn arm(&'static self, key: L::Key<'_>) -> WaitMarker {
+    pub fn arm<'k>(&'static self, key: L::Key<'k>) -> WaitMarker<'k> {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t,
             ExecutionContext::Interrupt(_) => {
