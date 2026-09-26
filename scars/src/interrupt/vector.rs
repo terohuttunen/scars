@@ -1,9 +1,11 @@
-use super::{InterruptNumber, MAX_INTERRUPT_NUMBER, RawInterruptHandler};
+use super::{InterruptNumber, MAX_INTERRUPT_NUMBER, RawInterruptHandler, in_interrupt};
 use crate::cell::LockedCell;
-use crate::kernel::hal::NUM_CORES;
+use crate::kernel::hal::{CoreId, NUM_CORES};
 use crate::sync::lock::interrupt_lock::{CoreInterruptLock, CoreInterruptLockKey};
 
-/// One vector table per core.
+/// One vector table per core. `set_interrupt_vector` writes a core's
+/// table outside interrupt context, under that core's interrupt lock;
+/// `get_dispatched_vector` reads it in the dispatch of an interrupt.
 static INTERRUPT_VECTORS: [LockedCell<
     [InterruptVector; MAX_INTERRUPT_NUMBER + 1],
     CoreInterruptLock,
@@ -24,12 +26,29 @@ pub(crate) fn get_interrupt_vector(
     INTERRUPT_VECTORS[key.core.as_usize()].as_array_of_cells()[number as usize].get(key)
 }
 
+/// The interrupt vector for `number` on the calling core, read without
+/// the interrupt lock.
+///
+/// # Safety
+/// Called by the dispatch of interrupt `number` on the calling core.
+pub(crate) unsafe fn get_dispatched_vector(number: InterruptNumber) -> InterruptVector {
+    let table = INTERRUPT_VECTORS[CoreId::current().as_usize()].as_ptr();
+    // SAFETY: `set_interrupt_vector` runs outside interrupt context and
+    // masks the core's interrupts while it writes, so no write preempts
+    // the caller's dispatch and the dispatch does not run inside a write.
+    unsafe { (*table)[number as usize] }
+}
+
 /// Set the interrupt vector for `number` on the core named by `key`.
+/// Raises `InterruptHandlerViolation` from interrupt context.
 pub(crate) fn set_interrupt_vector(
     number: InterruptNumber,
     key: CoreInterruptLockKey<'_>,
     vector: InterruptVector,
 ) {
+    if in_interrupt() {
+        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+    }
     INTERRUPT_VECTORS[key.core.as_usize()].as_array_of_cells()[number as usize].set(key, vector)
 }
 

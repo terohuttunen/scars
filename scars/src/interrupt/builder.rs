@@ -66,7 +66,9 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     /// Attach a closure to this interrupt handler: write it into the
     /// storage the handler's context points at, then set the interrupt's
     /// priority and vector. The interrupt stays disabled until
-    /// [`InterruptHandlerHandle::enable`].
+    /// [`InterruptHandlerHandle::enable`]. Thread context and `init`
+    /// only: raises `InterruptHandlerViolation` from an interrupt or event
+    /// handler.
     pub fn attach(self, closure: F) -> InterruptHandlerHandle<PRIO, CORE> {
         self.closure.write(closure);
         // SAFETY: `closure_wrapper` is the wrapper for `F`, and the

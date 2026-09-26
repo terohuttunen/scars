@@ -1,8 +1,8 @@
 //! Hardware interrupt entry point and interrupt-threshold control.
 
-use super::{MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_interrupt_vector, interrupt_context};
+use super::{MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, interrupt_context};
 use crate::kernel::exception::{RuntimeError, handle_runtime_error};
-use crate::kernel::hal::{CoreId, claim_interrupt, complete_interrupt, set_interrupt_threshold};
+use crate::kernel::hal::{claim_interrupt, complete_interrupt, set_interrupt_threshold};
 use crate::priority::PriorityOpt;
 use scars_khal::GetInterruptNumber;
 
@@ -32,10 +32,9 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
         panic!("unexpected interrupt (IRQn={})", interrupt_number);
     }
 
-    let cs =
-        unsafe { crate::sync::lock::interrupt_lock::CoreInterruptLockKey::new(CoreId::current()) };
-
-    let vector = get_interrupt_vector(interrupt_number as u16, cs);
+    // SAFETY: this is the dispatch of `interrupt_number`, on the calling
+    // core.
+    let vector = unsafe { get_dispatched_vector(interrupt_number as u16) };
     if vector.handler_ptr.is_null() {
         // The exception context is not yet the kernel's interrupt
         // context, so the fault path runs directly.
