@@ -11,14 +11,14 @@
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::{CorePreemptLock, Notify};
+use scars::sync::{Notify, PreemptLock};
 use scars::thread::{Thread, ThreadFn};
 use scars_test::stack;
 
 const CORE: scars::CoreId = scars::CoreId::DEFAULT;
 const BLOCKER_PRIORITY: Priority = Priority::thread(3);
 
-static NOTIFY: Notify<CorePreemptLock<CORE>> = Notify::new();
+static NOTIFY: Notify<PreemptLock<CORE>> = Notify::new();
 
 type BlockerF = impl ThreadFn;
 static BLOCKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
@@ -32,7 +32,7 @@ fn init() {
     BLOCKER
         .init(BLOCKER_STACK.init())
         .attach(move || {
-            CorePreemptLock::<CORE>::with(|_| {
+            PreemptLock::<CORE>::with(|_| {
                 // Nothing can wake this, and the block cannot commit:
                 // must fault instead of returning.
                 NOTIFY.wait();

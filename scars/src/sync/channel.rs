@@ -3,7 +3,7 @@ use crate::kernel::hal::CoreId;
 use crate::sync::atomic::{AtomicBool, Ordering};
 pub use crate::sync::fifo::FIFO;
 use crate::sync::{
-    BarrierResult, CoreCeilingLock, CorePreemptLock, NestingLock, Notify, Protected, TimedOut,
+    BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected, TimedOut,
 };
 use crate::time::Instant;
 
@@ -36,26 +36,26 @@ pub type CeilingChannel<
     const CAPACITY: usize,
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
-> = LockedChannel<T, CAPACITY, CoreCeilingLock<CEILING, CORE>>;
+> = LockedChannel<T, CAPACITY, CeilingLock<CEILING, CORE>>;
 pub type CeilingSender<
     T,
     const CAPACITY: usize,
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
-> = LockedSender<T, CAPACITY, CoreCeilingLock<CEILING, CORE>>;
+> = LockedSender<T, CAPACITY, CeilingLock<CEILING, CORE>>;
 pub type CeilingReceiver<
     T,
     const CAPACITY: usize,
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
-> = LockedReceiver<T, CAPACITY, CoreCeilingLock<CEILING, CORE>>;
+> = LockedReceiver<T, CAPACITY, CeilingLock<CEILING, CORE>>;
 
 pub type Channel<T, const CAPACITY: usize, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedChannel<T, CAPACITY, CorePreemptLock<CORE>>;
+    LockedChannel<T, CAPACITY, PreemptLock<CORE>>;
 pub type Sender<T, const CAPACITY: usize, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedSender<T, CAPACITY, CorePreemptLock<CORE>>;
+    LockedSender<T, CAPACITY, PreemptLock<CORE>>;
 pub type Receiver<T, const CAPACITY: usize, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedReceiver<T, CAPACITY, CorePreemptLock<CORE>>;
+    LockedReceiver<T, CAPACITY, PreemptLock<CORE>>;
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum TryRecvError {

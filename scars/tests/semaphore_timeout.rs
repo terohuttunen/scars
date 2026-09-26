@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{CoreCeilingLock, Semaphore, TimedOut};
+use scars::sync::{CeilingLock, Semaphore, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test::stack;
@@ -26,7 +26,7 @@ static RELEASER: Thread<RELEASER_PRIORITY, ReleaserF> = Thread::new("releaser");
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-static SEM: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);
+static SEM: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 
 /// Exercises `Semaphore::acquire_until` on both paths:
 /// 1. Deadline elapses with no releaser → `Err(TimedOut)`.

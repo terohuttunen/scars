@@ -9,7 +9,7 @@
 
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicU32, Ordering};
-use scars::sync::{BarrierResult, CoreInterruptLock, Notify, Protected};
+use scars::sync::{BarrierResult, InterruptLock, Notify, Protected};
 use scars::task::{Either, EventHandlerExecutor, Sleep, select, task_pool::TaskPool};
 use scars::time::Duration;
 
@@ -18,10 +18,10 @@ const WAKE: scars::events::Events = 1 << 0;
 
 static EXECUTOR: EventHandlerExecutor<EXECUTOR_PRIORITY> = EventHandlerExecutor::new();
 
-static FIRST: Protected<u32, CoreInterruptLock> = Protected::new(0);
-static FIRST_NOTIFY: Notify<CoreInterruptLock> = Notify::new();
-static SECOND: Protected<u32, CoreInterruptLock> = Protected::new(0);
-static SECOND_NOTIFY: Notify<CoreInterruptLock> = Notify::new();
+static FIRST: Protected<u32, InterruptLock> = Protected::new(0);
+static FIRST_NOTIFY: Notify<InterruptLock> = Notify::new();
+static SECOND: Protected<u32, InterruptLock> = Protected::new(0);
+static SECOND_NOTIFY: Notify<InterruptLock> = Notify::new();
 static STAGE: AtomicU32 = AtomicU32::new(0);
 
 type SelectorF = impl core::future::Future<Output = ()>;
@@ -32,8 +32,8 @@ static WAITER_POOL: TaskPool<WaiterF, 1> = TaskPool::new();
 static NOTIFIER_POOL: TaskPool<NotifierF, 1> = TaskPool::new();
 
 async fn take(
-    data: &'static Protected<u32, CoreInterruptLock>,
-    notify: &'static Notify<CoreInterruptLock>,
+    data: &'static Protected<u32, InterruptLock>,
+    notify: &'static Notify<InterruptLock>,
 ) -> u32 {
     data.async_with_barrier(|_, d| {
         if *d > 0 {

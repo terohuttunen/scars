@@ -32,7 +32,8 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
         panic!("unexpected interrupt (IRQn={})", interrupt_number);
     }
 
-    let cs = unsafe { crate::sync::lock::interrupt_lock::InterruptLockKey::new(CoreId::current()) };
+    let cs =
+        unsafe { crate::sync::lock::interrupt_lock::CoreInterruptLockKey::new(CoreId::current()) };
 
     let vector = get_interrupt_vector(interrupt_number as u16, cs);
     if vector.handler_ptr.is_null() {

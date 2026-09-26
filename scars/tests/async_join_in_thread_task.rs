@@ -9,7 +9,7 @@
 use scars::Stack;
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicBool, Ordering};
-use scars::sync::{BarrierResult, CorePreemptLock, Notify, Protected};
+use scars::sync::{BarrierResult, Notify, PreemptLock, Protected};
 use scars::task::{EventHandlerExecutor, JoinHandle, Sleep, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -23,8 +23,8 @@ const SIGNALLER_PRIORITY: Priority = Priority::thread(2);
 static OTHER_EXECUTOR: EventHandlerExecutor<OTHER_EXECUTOR_PRIORITY> = EventHandlerExecutor::new();
 static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
-static SIGNALLED: Protected<bool, CorePreemptLock> = Protected::new(false);
-static SIGNAL: Notify<CorePreemptLock> = Notify::new();
+static SIGNALLED: Protected<bool, PreemptLock> = Protected::new(false);
+static SIGNAL: Notify<PreemptLock> = Notify::new();
 static DONE: AtomicBool = AtomicBool::new(false);
 
 type SleeperF = impl core::future::Future<Output = ()>;

@@ -31,12 +31,12 @@
 //!
 //! ```ignore
 //! use scars::prelude::*;
-//! use scars::sync::{CoreCeilingLock, Notify, Protected, BarrierResult};
+//! use scars::sync::{CeilingLock, Notify, Protected, BarrierResult};
 //!
 //! const CEILING: Priority = Priority::thread(5);
 //!
-//! static DATA: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);
-//! static READY: Notify<CoreCeilingLock<CEILING>> = Notify::new();
+//! static DATA: Protected<u32, CeilingLock<CEILING>> = Protected::new(0);
+//! static READY: Notify<CeilingLock<CEILING>> = Notify::new();
 //!
 //! // Waiter: block until DATA > 0, then consume one.
 //! DATA.with_barrier(|key, d| {
@@ -59,9 +59,9 @@ use crate::Priority;
 use crate::kernel::scheduler::{ExecutionContext, RESCHEDULE_KIND_BLOCK_CURRENT, Scheduler};
 use crate::kernel::waiter::{WaitList, WaitQueueEntry, WaitQueueHandle, WaitQueueVTable};
 use crate::runtime_error;
-use crate::sync::lock::preempt_lock::PreemptLockKey;
+use crate::sync::lock::preempt_lock::CorePreemptLockKey;
 use crate::sync::protected::WaitMarker;
-use crate::sync::{NestingLock, PreemptLock, Protected, TimedOut};
+use crate::sync::{CorePreemptLock, NestingLock, Protected, TimedOut};
 #[cfg(feature = "async")]
 use crate::task::raw_task::RawTask;
 use crate::time::Instant;
@@ -108,7 +108,7 @@ impl<L: NestingLock> Notify<L> {
     ) {
         let wait_list = self.project_ref().wait_list;
         wait_list.with_pin_key(key, |_, list: Pin<&mut WaitList>| {
-            PreemptLock::with(|pkey| {
+            CorePreemptLock::with(|pkey| {
                 let entry = thread.get_wait_entry();
                 list.push_priority(thread.waiting_priority(pkey), entry);
                 let handle = unsafe {
@@ -258,7 +258,7 @@ impl<L: NestingLock> Notify<L> {
 
     unsafe fn vt_try_remove(
         queue: *const (),
-        _pkey: PreemptLockKey<'_>,
+        _pkey: CorePreemptLockKey<'_>,
         entry: *const WaitQueueEntry,
     ) -> Result<bool, ()> {
         let entry = unsafe { Pin::new_unchecked(&*entry) };

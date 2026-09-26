@@ -20,7 +20,7 @@
 use scars::CoreId;
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::CoreInterruptLock;
+use scars::sync::InterruptLock;
 use scars::sync::rendezvous::{CeilingRendezvous, LockedRendezvous};
 use scars::task::{EventHandlerExecutor, Sleep, combinators::timeout, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
@@ -43,7 +43,7 @@ static POOL: TaskPool<TaskF, 1> = TaskPool::new();
 /// Thread calls, task accepts.
 static mut TO_TASK: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
 /// Task calls, thread accepts.
-static mut TO_THREAD: LockedRendezvous<u32, u32, CoreInterruptLock<{ CoreId::DEFAULT }>> =
+static mut TO_THREAD: LockedRendezvous<u32, u32, InterruptLock<{ CoreId::DEFAULT }>> =
     LockedRendezvous::new();
 
 #[scars::init]

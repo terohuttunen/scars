@@ -13,7 +13,7 @@ use core::pin::Pin;
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -30,7 +30,7 @@ static HOLDER: Thread<HOLDER_PRIORITY, HolderF> = Thread::new("holder");
 static RELEASER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static RELEASER: Thread<RELEASER_PRIORITY, ReleaserF> = Thread::new("releaser");
 
-static LOCK: CoreCeilingLock<CEILING> = CoreCeilingLock::new();
+static LOCK: CeilingLock<CEILING> = CeilingLock::new();
 
 #[scars::init]
 #[define_opaque(HolderF, ReleaserF)]

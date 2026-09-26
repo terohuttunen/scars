@@ -10,7 +10,7 @@ use scars::Stack;
 use scars::WaitEvents;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreInterruptLock;
+use scars::sync::InterruptLock;
 use scars::thread::{Thread, ThreadFn};
 use scars_test::stack;
 
@@ -29,7 +29,7 @@ fn init() {
     WAITER
         .init(WAITER_STACK.init())
         .attach(|| {
-            CoreInterruptLock::<CORE>::with(|_| {
+            InterruptLock::<CORE>::with(|_| {
                 let _ = WaitEvents::with_events(1).try_wait();
             });
             scars_test::test_fail()

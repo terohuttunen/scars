@@ -8,7 +8,7 @@
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars_test::stack;
 
@@ -27,7 +27,7 @@ fn init() {
     YIELDER
         .init(YIELDER_STACK.init())
         .attach(|| {
-            CoreCeilingLock::<CEILING>::with(|_| scars::thread_yield());
+            CeilingLock::<CEILING>::with(|_| scars::thread_yield());
             scars_test::test_fail()
         })
         .start();

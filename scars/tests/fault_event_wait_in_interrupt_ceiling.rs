@@ -11,7 +11,7 @@ use scars::Stack;
 use scars::WaitEvents;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test::stack;
@@ -33,7 +33,7 @@ fn init() {
         .init(WAITER_STACK.init())
         .attach(|| {
             let deadline = Instant::now() + TIMEOUT;
-            CoreCeilingLock::<CEILING>::with(|_| {
+            CeilingLock::<CEILING>::with(|_| {
                 let _ = WaitEvents::with_events(1).wait_until(deadline);
             });
             scars_test::test_fail()

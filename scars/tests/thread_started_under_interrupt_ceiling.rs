@@ -9,7 +9,7 @@
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -34,7 +34,7 @@ fn init() {
     STARTER
         .init(STARTER_STACK.init())
         .attach(|| {
-            CoreCeilingLock::<CEILING>::with(|_| {
+            CeilingLock::<CEILING>::with(|_| {
                 STARTED
                     .init(STARTED_STACK.init())
                     .attach(|| {

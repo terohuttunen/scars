@@ -9,7 +9,7 @@
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::{CoreCeilingLock, CorePreemptLock, Notify};
+use scars::sync::{CeilingLock, Notify, PreemptLock};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test::stack;
@@ -19,7 +19,7 @@ const WAITER_PRIORITY: Priority = Priority::thread(3);
 const CEILING: Priority = Priority::interrupt(1);
 const TIMEOUT: Duration = Duration::from_millis(2);
 
-static NOTIFY: Notify<CorePreemptLock<CORE>> = Notify::new();
+static NOTIFY: Notify<PreemptLock<CORE>> = Notify::new();
 
 type WaiterF = impl ThreadFn;
 static WAITER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
@@ -34,7 +34,7 @@ fn init() {
         .init(WAITER_STACK.init())
         .attach(|| {
             let deadline = Instant::now() + TIMEOUT;
-            CoreCeilingLock::<CEILING>::with(|_| {
+            CeilingLock::<CEILING>::with(|_| {
                 let _ = NOTIFY.wait_until(deadline);
             });
             scars_test::test_fail()

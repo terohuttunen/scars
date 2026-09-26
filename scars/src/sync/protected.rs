@@ -8,11 +8,11 @@
 //!
 //! ```ignore
 //! use scars::prelude::*;
-//! use scars::sync::{CoreCeilingLock, Protected};
+//! use scars::sync::{CeilingLock, Protected};
 //!
 //! const CEILING: Priority = Priority::thread(5);
 //!
-//! static COUNTER: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);
+//! static COUNTER: Protected<u32, CeilingLock<CEILING>> = Protected::new(0);
 //!
 //! COUNTER.with(|_, c| *c += 1);
 //! let v = COUNTER.with(|_, c| *c);

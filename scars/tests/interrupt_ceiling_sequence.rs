@@ -12,7 +12,7 @@ use scars::kernel::exception::set_fault_hook;
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -40,10 +40,10 @@ fn init() {
     IRQ_HANDLER
         .init(Interrupt::IRQ0 as u16)
         .attach(|| {
-            CoreCeilingLock::<HIGH_CEILING>::with(|_| {
+            CeilingLock::<HIGH_CEILING>::with(|_| {
                 SECTIONS.fetch_add(1, Ordering::SeqCst);
             });
-            CoreCeilingLock::<LOW_CEILING>::with(|_| {
+            CeilingLock::<LOW_CEILING>::with(|_| {
                 SECTIONS.fetch_add(1, Ordering::SeqCst);
             });
         })

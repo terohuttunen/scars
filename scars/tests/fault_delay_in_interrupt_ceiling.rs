@@ -15,7 +15,7 @@ use scars::Stack;
 use scars::events::{EventHandler, EventHandlerFn};
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -54,7 +54,7 @@ fn init() {
     THREAD
         .init(STACK.init())
         .attach(move || {
-            CoreCeilingLock::<CEILING>::with(|_| {
+            CeilingLock::<CEILING>::with(|_| {
                 INSIDE.store(true, Ordering::SeqCst);
                 sender.send_events(TRIGGER_EVENT);
                 scars::delay(Duration::from_millis(2));

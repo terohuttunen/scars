@@ -8,6 +8,7 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::CoreId;
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::khal::pac;
@@ -49,7 +50,7 @@ fn unit_ticks() -> u64 {
 /// Stop the comparator, clear its alarm, load `target` and run it again.
 fn load(target: u64) {
     let st = systimer();
-    InterruptLock::with(|_| {
+    InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
         st.conf().modify(|_, w| w.target1_work_en().clear_bit());
         st.int_clr().write(|w| w.target1().clear_bit_by_one());
         st.trgt(COMPARATOR)
@@ -92,7 +93,7 @@ fn init() {
             let st = systimer();
             st.target_conf(COMPARATOR)
                 .write(|w| w.timer_unit_sel().set_bit().period_mode().clear_bit());
-            InterruptLock::with(|_| {
+            InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
                 st.conf().modify(|_, w| w.timer_unit1_work_en().set_bit());
             });
 
@@ -109,7 +110,7 @@ fn init() {
                 assert!(seen.is_some());
             }
 
-            InterruptLock::with(|_| {
+            InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
                 st.conf().modify(|_, w| w.target1_work_en().clear_bit());
             });
             scars_test::test_succeed()

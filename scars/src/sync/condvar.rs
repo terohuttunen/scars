@@ -4,16 +4,15 @@ use crate::priority::Priority;
 use crate::sync::Notify;
 use crate::sync::guarded::guard_raw;
 use crate::sync::{
-    CoreCeilingLock, CoreInterruptLock, CorePreemptLock, LockOps, MutexGuard, NestingLock,
-    TimedOut, Unlock,
+    CeilingLock, InterruptLock, LockOps, MutexGuard, NestingLock, PreemptLock, TimedOut, Unlock,
 };
 use crate::time::Instant;
 
-pub type Condvar<const CORE: CoreId = { CoreId::DEFAULT }> = LockedCondvar<CorePreemptLock<CORE>>;
+pub type Condvar<const CORE: CoreId = { CoreId::DEFAULT }> = LockedCondvar<PreemptLock<CORE>>;
 pub type CeilingCondvar<const CEILING: Priority, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedCondvar<CoreCeilingLock<CEILING, CORE>>;
+    LockedCondvar<CeilingLock<CEILING, CORE>>;
 pub type InterruptCondvar<const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedCondvar<CoreInterruptLock<CORE>>;
+    LockedCondvar<InterruptLock<CORE>>;
 
 pub struct LockedCondvar<L: NestingLock> {
     notifier: Notify<L>,

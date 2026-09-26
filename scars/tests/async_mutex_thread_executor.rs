@@ -10,7 +10,7 @@
 use scars::Stack;
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicBool, Ordering};
-use scars::sync::{AsyncMutex, BarrierResult, CorePreemptLock, Notify, Protected};
+use scars::sync::{AsyncMutex, BarrierResult, Notify, PreemptLock, Protected};
 use scars::task::{ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -21,8 +21,8 @@ const RUNNER_PRIORITY: Priority = Priority::thread(3);
 const SIGNALLER_PRIORITY: Priority = Priority::thread(2);
 
 static COUNTER: AsyncMutex<u32> = AsyncMutex::new(0);
-static SIGNALLED: Protected<bool, CorePreemptLock> = Protected::new(false);
-static SIGNAL: Notify<CorePreemptLock> = Notify::new();
+static SIGNALLED: Protected<bool, PreemptLock> = Protected::new(false);
+static SIGNAL: Notify<PreemptLock> = Notify::new();
 static DONE: AtomicBool = AtomicBool::new(false);
 
 type HolderF = impl core::future::Future<Output = ()>;

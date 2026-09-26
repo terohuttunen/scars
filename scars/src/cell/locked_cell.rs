@@ -510,7 +510,7 @@ impl<T, L: NestingLock> From<T> for LockedPinRefCell<T, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::PreemptLock;
+    use crate::sync::CorePreemptLock;
     use crate::sync::atomic::{AtomicU32, Ordering};
 
     static DROPS: AtomicU32 = AtomicU32::new(0);
@@ -523,13 +523,13 @@ mod tests {
         }
     }
 
-    fn set<T>(cell: &LockedOnceCell<T, PreemptLock>, value: T) {
-        assert!(PreemptLock::with(|key| cell.set(key, value)).is_ok());
+    fn set<T>(cell: &LockedOnceCell<T, CorePreemptLock>, value: T) {
+        assert!(CorePreemptLock::with(|key| cell.set(key, value)).is_ok());
     }
 
     #[test_case]
     fn take_leaves_the_cell_uninitialized() {
-        let mut cell: LockedOnceCell<u32, PreemptLock> = LockedOnceCell::new();
+        let mut cell: LockedOnceCell<u32, CorePreemptLock> = LockedOnceCell::new();
         assert_eq!(cell.take(), None);
         set(&cell, 7);
         assert_eq!(cell.take(), Some(7));
@@ -542,11 +542,11 @@ mod tests {
     #[test_case]
     fn drop_runs_the_value_destructor_once() {
         let before = DROPS.load(Ordering::Relaxed);
-        let cell: LockedOnceCell<Counted, PreemptLock> = LockedOnceCell::new();
+        let cell: LockedOnceCell<Counted, CorePreemptLock> = LockedOnceCell::new();
         drop(cell);
         assert_eq!(DROPS.load(Ordering::Relaxed), before);
 
-        let cell: LockedOnceCell<Counted, PreemptLock> = LockedOnceCell::new();
+        let cell: LockedOnceCell<Counted, CorePreemptLock> = LockedOnceCell::new();
         set(&cell, Counted(1));
         drop(cell);
         assert_eq!(DROPS.load(Ordering::Relaxed), before + 1);
@@ -555,7 +555,7 @@ mod tests {
     #[test_case]
     fn into_inner_moves_the_value_out() {
         let before = DROPS.load(Ordering::Relaxed);
-        let cell: LockedOnceCell<Counted, PreemptLock> = LockedOnceCell::new();
+        let cell: LockedOnceCell<Counted, CorePreemptLock> = LockedOnceCell::new();
         set(&cell, Counted(3));
         let value = cell.into_inner().expect("initialized");
         assert_eq!(DROPS.load(Ordering::Relaxed), before);

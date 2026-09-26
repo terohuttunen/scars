@@ -1,8 +1,8 @@
 use crate::kernel::hal;
 use crate::priority::{AnyPriority, Priority};
-use crate::sync::CoreInterruptLock;
+use crate::sync::InterruptLock;
 use crate::sync::atomic::Ordering;
-use crate::sync::lock::interrupt_lock::CoreInterruptLockKey;
+use crate::sync::lock::interrupt_lock::InterruptLockKey;
 use crate::time::{Duration, Instant};
 use crate::{
     interrupt::{

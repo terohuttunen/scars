@@ -11,7 +11,7 @@ use scars::Stack;
 use scars::WaitEvents;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreInterruptLock;
+use scars::sync::InterruptLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test::stack;
@@ -33,7 +33,7 @@ fn init() {
         .init(WAITER_STACK.init())
         .attach(|| {
             let deadline = Instant::now() + TIMEOUT;
-            CoreInterruptLock::<CORE>::with(|_| {
+            InterruptLock::<CORE>::with(|_| {
                 let _ = WaitEvents::with_events(1).wait_until(deadline);
             });
             scars_test::test_fail()

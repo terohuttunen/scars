@@ -11,7 +11,7 @@ use core::pin::Pin;
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars_test::stack;
 
@@ -21,7 +21,7 @@ const INNER: Priority = Priority::interrupt(2);
 
 type RunnerF = impl ThreadFn;
 
-static INNER_LOCK: CoreCeilingLock<INNER> = CoreCeilingLock::new();
+static INNER_LOCK: CeilingLock<INNER> = CeilingLock::new();
 static RUNNER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static RUNNER: Thread<THREAD_PRIORITY, RunnerF> = Thread::new("runner");
 
@@ -33,7 +33,7 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(|| {
-            CoreCeilingLock::<OUTER>::with(|_| {
+            CeilingLock::<OUTER>::with(|_| {
                 // Below the active priority: must raise
                 // CeilingPriorityViolation.
                 let _guard = Pin::static_ref(&INNER_LOCK).lock();

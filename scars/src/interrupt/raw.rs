@@ -13,7 +13,7 @@ use crate::local::LocalStorage;
 use crate::priority::{AtomicPriority, AtomicPriorityOpt, Priority, PriorityOpt};
 #[cfg(feature = "raii-locks")]
 use crate::sync::lock::ceiling_lock::RawCeilingLock;
-use crate::sync::lock::interrupt_lock::CoreInterruptLockKey;
+use crate::sync::lock::interrupt_lock::InterruptLockKey;
 #[cfg(feature = "raii-locks")]
 use crate::thread::LockListTag;
 
@@ -194,14 +194,20 @@ impl RawInterruptHandler {
     /// the caller holds the interrupt lock; it must be this handler's
     /// core's, since the controller's enable register is the local
     /// core's. Raises `WrongCore` otherwise.
-    pub fn enable_interrupt(&self, key: crate::sync::lock::interrupt_lock::InterruptLockKey<'_>) {
+    pub fn enable_interrupt(
+        &self,
+        key: crate::sync::lock::interrupt_lock::CoreInterruptLockKey<'_>,
+    ) {
         key.check_core(self.core);
         crate::kernel::hal::enable_interrupt(self.intnum);
     }
 
     /// Disable this interrupt at the hardware level. Same `key`-core
     /// constraint as [`enable_interrupt`].
-    pub fn disable_interrupt(&self, key: crate::sync::lock::interrupt_lock::InterruptLockKey<'_>) {
+    pub fn disable_interrupt(
+        &self,
+        key: crate::sync::lock::interrupt_lock::CoreInterruptLockKey<'_>,
+    ) {
         key.check_core(self.core);
         crate::kernel::hal::disable_interrupt(self.intnum);
     }
@@ -308,7 +314,7 @@ impl RawInterruptHandler {
     pub unsafe fn attach<const CORE: CoreId>(
         &self,
         handler_ptr: *const (),
-        key: CoreInterruptLockKey<'_, CORE>,
+        key: InterruptLockKey<'_, CORE>,
     ) {
         use super::set_interrupt_vector;
         use crate::kernel::hal::set_interrupt_priority;
@@ -324,7 +330,7 @@ impl RawInterruptHandler {
 
     pub fn is_attached(
         &self,
-        key: crate::sync::lock::interrupt_lock::InterruptLockKey<'_>,
+        key: crate::sync::lock::interrupt_lock::CoreInterruptLockKey<'_>,
     ) -> bool {
         key.check_core(self.core);
         !super::get_interrupt_vector(self.intnum, key)

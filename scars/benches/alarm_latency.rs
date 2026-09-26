@@ -17,6 +17,7 @@
 #![feature(type_alias_impl_trait)]
 
 use core::sync::atomic::{AtomicU32, Ordering};
+use scars::CoreId;
 use scars::Stack;
 use scars::events::{Events, WaitEvents};
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
@@ -130,7 +131,7 @@ fn setup() {
     let st = systimer();
     st.target_conf(COMPARATOR)
         .modify(|_, w| w.timer_unit_sel().set_bit().period_mode().clear_bit());
-    InterruptLock::with(|_| {
+    InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
         st.conf().modify(|_, w| w.timer_unit1_work_en().set_bit());
         st.int_ena().modify(|_, w| w.target1().set_bit());
     });

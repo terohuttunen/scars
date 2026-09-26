@@ -7,8 +7,8 @@ use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, Node, impl_
 use crate::kernel::scheduler::{ExecStateTag, ExecutionContext, Scheduler};
 use crate::priority::AtomicPriority;
 use crate::sync::atomic::{AtomicU32, Ordering};
-use crate::sync::lock::preempt_lock::CorePreemptLockKey;
-use crate::sync::{CeilingLock, CorePreemptLock, NestingLock, PreemptLock, PreemptLockKey};
+use crate::sync::lock::preempt_lock::PreemptLockKey;
+use crate::sync::{CoreCeilingLock, CorePreemptLock, CorePreemptLockKey, NestingLock, PreemptLock};
 use crate::task::raw_task::RawTask;
 use crate::thread::RawThread;
 use crate::time::Instant;
@@ -101,7 +101,7 @@ impl WaitQueueHandle {
     /// queue's lock could not be taken from this context.
     pub unsafe fn try_remove(
         &self,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         entry: Pin<&WaitQueueEntry>,
     ) -> Result<bool, ()> {
         unsafe { (self.vtable.try_remove)(self.queue, pkey, entry.get_ref()) }
@@ -130,7 +130,7 @@ impl WaitQueueHandle {
 #[allow(dead_code)]
 pub(crate) struct WaitQueueVTable {
     pub(crate) try_remove:
-        unsafe fn(*const (), PreemptLockKey<'_>, *const WaitQueueEntry) -> Result<bool, ()>,
+        unsafe fn(*const (), CorePreemptLockKey<'_>, *const WaitQueueEntry) -> Result<bool, ()>,
     pub(crate) try_reinsert:
         unsafe fn(*const (), Priority, *const WaitQueueEntry) -> Result<(), ()>,
 }

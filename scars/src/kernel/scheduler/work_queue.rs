@@ -20,7 +20,7 @@
 use crate::kernel::atomic_queue::{AtomicNode, AtomicQueue, impl_atomic_linked};
 use crate::kernel::scheduler::ExecStateTag;
 use crate::kernel::scheduler::RawScheduler;
-use crate::sync::PreemptLockKey;
+use crate::sync::CorePreemptLockKey;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use core::marker::PhantomData;
 use core::pin::Pin;
@@ -34,7 +34,7 @@ pub type WorkQueueNode = AtomicNode<RawPendingWorkEntry, ExecStateTag>;
 /// [`RawPendingWorkEntry::set_receiver`]; the last is the operation
 /// bits to complete. `true` when every bit is complete.
 pub type RawPendingWorkCallback =
-    fn(*const (), PreemptLockKey<'_>, Pin<&mut RawScheduler>, u32) -> bool;
+    fn(*const (), CorePreemptLockKey<'_>, Pin<&mut RawScheduler>, u32) -> bool;
 
 /// Type-erased deferred-work entry, embedded in its owner.
 pub struct RawPendingWorkEntry {
@@ -74,7 +74,7 @@ impl RawPendingWorkEntry {
     /// complete, or when no receiver is published.
     pub fn complete(
         &self,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         scheduler: Pin<&mut RawScheduler>,
         ops: u32,
     ) -> bool {
@@ -110,7 +110,7 @@ impl_atomic_linked!(node, RawPendingWorkEntry, ExecStateTag);
 pub trait PendingWorkHandler: Sized + 'static {
     fn complete(
         this: Pin<&'static Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         sched: Pin<&mut RawScheduler>,
         ops: u32,
     ) -> bool;
@@ -128,7 +128,7 @@ pub struct PendingWorkEntry<H: PendingWorkHandler> {
 /// [`PendingWorkHandler::complete`].
 fn pending_work_trampoline<H: PendingWorkHandler>(
     receiver: *const (),
-    pkey: PreemptLockKey<'_>,
+    pkey: CorePreemptLockKey<'_>,
     sched: Pin<&mut RawScheduler>,
     ops: u32,
 ) -> bool {
@@ -161,7 +161,7 @@ impl<H: PendingWorkHandler> PendingWorkEntry<H> {
     #[allow(dead_code)]
     pub fn complete(
         &self,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         scheduler: Pin<&mut RawScheduler>,
         ops: u32,
     ) -> bool {
@@ -221,7 +221,7 @@ impl AtomicWorkQueue {
     /// post made from outside.
     pub fn complete_work(
         &'static self,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         mut raw_scheduler: Pin<&mut RawScheduler>,
     ) {
         let mut any_deferred = false;

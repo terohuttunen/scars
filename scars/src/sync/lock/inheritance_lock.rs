@@ -1,4 +1,4 @@
-use super::{LockOps, PreemptLock, ScopedLock, TryLockError, TryLockResult, Unlock};
+use super::{CorePreemptLock, LockOps, ScopedLock, TryLockError, TryLockResult, Unlock};
 use crate::kernel::hal::{self, CoreId, CoreToken};
 use crate::kernel::{
     list::{Node, impl_linked},
@@ -12,26 +12,16 @@ use core::marker::PhantomData;
 use core::pin::Pin;
 use pin_project::pin_project;
 
-/// Lock primitive with single-hop priority inheritance (Basic Priority
-/// Inheritance Protocol).
-///
-/// When a thread blocks on a contended lock, the lock owner's priority is
-/// raised to the blocker's priority for the duration of the hold. The boost
-/// is dropped when the lock is released. Only the immediate owner is boosted;
-/// chains of waiting threads are not walked transitively.
-///
-/// Deadlock prevention is the caller's responsibility. Unlike
-/// [`CeilingLock`](super::CeilingLock), which prevents deadlock by design
-/// through static ceiling assignment, `InheritanceLock` permits arbitrary
-/// acquisition order and therefore arbitrary deadlock.
+/// CORE-erased priority-inheritance lock: the core affinity is stored
+/// at runtime. See [`InheritanceLock`] for the protocol.
 #[pin_project]
-pub struct InheritanceLock {
+pub(crate) struct CoreInheritanceLock {
     // The current owner of the lock
     owner: AtomicOwner,
 
     // Threads waiting for the lock
     #[pin]
-    wait_list: Notify<PreemptLock>,
+    wait_list: Notify<CorePreemptLock>,
 
     pub core: CoreId,
 
@@ -41,9 +31,9 @@ pub struct InheritanceLock {
     lock_list_node: Node<Self, InheritanceLockListTag>,
 }
 
-impl_linked!(lock_list_node, InheritanceLock, InheritanceLockListTag);
+impl_linked!(lock_list_node, CoreInheritanceLock, InheritanceLockListTag);
 
-impl InheritanceLock {
+impl CoreInheritanceLock {
     pub const fn new(core: CoreId) -> Self {
         Self {
             owner: AtomicOwner::new(),
@@ -60,7 +50,7 @@ impl InheritanceLock {
         };
 
         loop {
-            let acquired = PreemptLock::with(|pkey| {
+            let acquired = CorePreemptLock::with(|pkey| {
                 match self.owner.take_ownership(current_thread) {
                     Ok(_) => {
                         unsafe {
@@ -104,7 +94,7 @@ impl InheritanceLock {
 
         // Ownership and the owner's lock list move together, as in
         // `acquire_lock_unchecked`.
-        PreemptLock::with(|pkey| match self.owner.take_ownership(current_thread) {
+        CorePreemptLock::with(|pkey| match self.owner.take_ownership(current_thread) {
             Ok(_) => {
                 unsafe {
                     current_thread.inheritance_lock_acquired(pkey, self);
@@ -121,7 +111,7 @@ impl InheritanceLock {
             crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
         };
 
-        PreemptLock::with(|pkey| {
+        CorePreemptLock::with(|pkey| {
             // Validate ownership before touching the lock list.
             if !self.owner.owned_by_current(current_thread) {
                 return;
@@ -138,12 +128,12 @@ impl InheritanceLock {
         });
     }
 
-    pub fn lock(self: Pin<&Self>) -> InheritanceLockGuard<'_> {
+    pub fn lock(self: Pin<&Self>) -> CoreInheritanceLockGuard<'_> {
         hal::check_core(self.core);
         unsafe { self.lock_unchecked() }
     }
 
-    pub fn try_lock(self: Pin<&Self>) -> TryLockResult<InheritanceLockGuard<'_>> {
+    pub fn try_lock(self: Pin<&Self>) -> TryLockResult<CoreInheritanceLockGuard<'_>> {
         hal::check_core(self.core);
         unsafe { self.try_lock_unchecked() }
     }
@@ -153,12 +143,12 @@ impl InheritanceLock {
     /// # Safety
     ///
     /// Caller must ensure `CoreId::current() == self.core`. Use a
-    /// CORE-typed wrapper ([`CoreInheritanceLock<CORE>`]) that vends
+    /// CORE-typed wrapper ([`InheritanceLock<CORE>`]) that vends
     /// a [`CoreToken<CORE>`] for a safe entry point.
     #[inline(always)]
-    pub unsafe fn lock_unchecked(self: Pin<&Self>) -> InheritanceLockGuard<'_> {
+    pub unsafe fn lock_unchecked(self: Pin<&Self>) -> CoreInheritanceLockGuard<'_> {
         unsafe { self.acquire_lock_unchecked() };
-        InheritanceLockGuard {
+        CoreInheritanceLockGuard {
             lock: self,
             held: true,
             _phantom: PhantomData,
@@ -171,9 +161,11 @@ impl InheritanceLock {
     ///
     /// Caller must ensure `CoreId::current() == self.core`.
     #[inline(always)]
-    pub unsafe fn try_lock_unchecked(self: Pin<&Self>) -> TryLockResult<InheritanceLockGuard<'_>> {
+    pub unsafe fn try_lock_unchecked(
+        self: Pin<&Self>,
+    ) -> TryLockResult<CoreInheritanceLockGuard<'_>> {
         unsafe { self.try_acquire_lock_unchecked() }?;
-        Ok(InheritanceLockGuard {
+        Ok(CoreInheritanceLockGuard {
             lock: self,
             held: true,
             _phantom: PhantomData,
@@ -181,11 +173,11 @@ impl InheritanceLock {
     }
 }
 
-unsafe impl Send for InheritanceLock {}
-unsafe impl Sync for InheritanceLock {}
+unsafe impl Send for CoreInheritanceLock {}
+unsafe impl Sync for CoreInheritanceLock {}
 
-impl LockOps for InheritanceLock {
-    type Guard<'lock> = InheritanceLockGuard<'lock>;
+impl LockOps for CoreInheritanceLock {
+    type Guard<'lock> = CoreInheritanceLockGuard<'lock>;
 
     fn lock(&self) -> Self::Guard<'_> {
         // SAFETY: the returned guard carries this borrow for as long
@@ -194,24 +186,24 @@ impl LockOps for InheritanceLock {
         // call, and only when another thread already owns the lock —
         // which a non-`'static` lock cannot arrange, because thread
         // closures are `'static` and so cannot reach it.
-        // SAFETY: as in `LockOps for InheritanceLock`.
+        // SAFETY: as in `LockOps for CoreInheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }
 
     fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
-        // SAFETY: as in `LockOps for InheritanceLock`.
+        // SAFETY: as in `LockOps for CoreInheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.try_lock()
     }
 }
 
-impl ScopedLock for InheritanceLock {
+impl ScopedLock for CoreInheritanceLock {
     const DEFAULT: Self = Self::new(CoreId::DEFAULT);
 }
 
-pub struct InheritanceLockGuard<'lock> {
-    lock: Pin<&'lock InheritanceLock>,
+pub(crate) struct CoreInheritanceLockGuard<'lock> {
+    lock: Pin<&'lock CoreInheritanceLock>,
     /// Whether this guard holds the lock. `Unlock::unlock` clears it, so
     /// a later `Drop` releases nothing; another thread may hold the
     /// lock by then.
@@ -219,7 +211,7 @@ pub struct InheritanceLockGuard<'lock> {
     _phantom: PhantomData<*const ()>,
 }
 
-impl<'lock> Drop for InheritanceLockGuard<'lock> {
+impl<'lock> Drop for CoreInheritanceLockGuard<'lock> {
     fn drop(&mut self) {
         if self.held {
             self.lock.release_lock();
@@ -227,7 +219,7 @@ impl<'lock> Drop for InheritanceLockGuard<'lock> {
     }
 }
 
-impl<'lock> Unlock for InheritanceLockGuard<'lock> {
+impl<'lock> Unlock for CoreInheritanceLockGuard<'lock> {
     unsafe fn unlock(&mut self) {
         if self.held {
             self.held = false;
@@ -245,27 +237,40 @@ impl<'lock> Unlock for InheritanceLockGuard<'lock> {
     }
 }
 
-/// CORE-typed wrapper over [`InheritanceLock`]. `CoreInheritanceLock::<CORE>::new()`
-/// constructs an `InheritanceLock::new(CORE)`; all lock operations
-/// delegate to the inner. The wrapper adds the static
-/// [`CoreToken<CORE>`] wrong-core check at the API entry.
+/// Lock of core `CORE` with single-hop priority inheritance (Basic
+/// Priority Inheritance Protocol).
+///
+/// When a thread blocks on a contended lock, the lock owner's priority is
+/// raised to the blocker's priority for the duration of the hold. The boost
+/// is dropped when the lock is released. Only the immediate owner is boosted;
+/// chains of waiting threads are not walked transitively.
+///
+/// Deadlock prevention is the caller's responsibility. Unlike
+/// [`CeilingLock`](super::CeilingLock), which prevents deadlock by design
+/// through static ceiling assignment, `InheritanceLock` permits arbitrary
+/// acquisition order and therefore arbitrary deadlock.
+///
+/// [`lock`](Self::lock) / [`try_lock`](Self::try_lock) check the calling
+/// core against `CORE` through a [`CoreToken<CORE>`] and raise
+/// `WrongCore` on another core; [`lock_core`](Self::lock_core) and
+/// [`try_lock_core`](Self::try_lock_core) take that token.
 #[repr(transparent)]
-pub struct CoreInheritanceLock<const CORE: CoreId = { CoreId::DEFAULT }> {
-    inner: InheritanceLock,
+pub struct InheritanceLock<const CORE: CoreId = { CoreId::DEFAULT }> {
+    inner: CoreInheritanceLock,
 }
 
-impl<const CORE: CoreId> CoreInheritanceLock<CORE> {
+impl<const CORE: CoreId> InheritanceLock<CORE> {
     pub const fn new() -> Self {
         Self {
-            inner: InheritanceLock::new(CORE),
+            inner: CoreInheritanceLock::new(CORE),
         }
     }
 
-    pub fn lock(self: Pin<&Self>) -> CoreInheritanceLockGuard<'_, CORE> {
+    pub fn lock(self: Pin<&Self>) -> InheritanceLockGuard<'_, CORE> {
         self.lock_core(CoreToken::<CORE>::current())
     }
 
-    pub fn try_lock(self: Pin<&Self>) -> TryLockResult<CoreInheritanceLockGuard<'_, CORE>> {
+    pub fn try_lock(self: Pin<&Self>) -> TryLockResult<InheritanceLockGuard<'_, CORE>> {
         self.try_lock_core(CoreToken::<CORE>::current())
     }
 
@@ -275,13 +280,13 @@ impl<const CORE: CoreId> CoreInheritanceLock<CORE> {
     pub fn lock_core(
         self: Pin<&Self>,
         _core: CoreToken<'_, CORE>,
-    ) -> CoreInheritanceLockGuard<'_, CORE> {
+    ) -> InheritanceLockGuard<'_, CORE> {
         // SAFETY: `CoreToken::<CORE>` proves we're on CORE; the inner
         // lock's `core` is CORE by construction (`Self::new()` reflects
         // CORE into the inner).
         let inner = unsafe { self.map_unchecked(|s| &s.inner) };
         unsafe { inner.acquire_lock_unchecked() };
-        CoreInheritanceLockGuard {
+        InheritanceLockGuard {
             lock: inner,
             held: true,
             _phantom: PhantomData,
@@ -293,10 +298,10 @@ impl<const CORE: CoreId> CoreInheritanceLock<CORE> {
     pub fn try_lock_core(
         self: Pin<&Self>,
         _core: CoreToken<'_, CORE>,
-    ) -> TryLockResult<CoreInheritanceLockGuard<'_, CORE>> {
+    ) -> TryLockResult<InheritanceLockGuard<'_, CORE>> {
         let inner = unsafe { self.map_unchecked(|s| &s.inner) };
         unsafe { inner.try_acquire_lock_unchecked() }?;
-        Ok(CoreInheritanceLockGuard {
+        Ok(InheritanceLockGuard {
             lock: inner,
             held: true,
             _phantom: PhantomData,
@@ -304,40 +309,40 @@ impl<const CORE: CoreId> CoreInheritanceLock<CORE> {
     }
 }
 
-unsafe impl<const CORE: CoreId> Send for CoreInheritanceLock<CORE> {}
-unsafe impl<const CORE: CoreId> Sync for CoreInheritanceLock<CORE> {}
+unsafe impl<const CORE: CoreId> Send for InheritanceLock<CORE> {}
+unsafe impl<const CORE: CoreId> Sync for InheritanceLock<CORE> {}
 
-impl<const CORE: CoreId> LockOps for CoreInheritanceLock<CORE> {
-    type Guard<'lock> = CoreInheritanceLockGuard<'lock, CORE>;
+impl<const CORE: CoreId> LockOps for InheritanceLock<CORE> {
+    type Guard<'lock> = InheritanceLockGuard<'lock, CORE>;
 
     fn lock(&self) -> Self::Guard<'_> {
-        // SAFETY: as in `LockOps for InheritanceLock`.
+        // SAFETY: as in `LockOps for CoreInheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }
 
     fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
-        // SAFETY: as in `LockOps for InheritanceLock`.
+        // SAFETY: as in `LockOps for CoreInheritanceLock`.
         let this = unsafe { Pin::new_unchecked(self) };
         this.try_lock()
     }
 }
 
-impl<const CORE: CoreId> ScopedLock for CoreInheritanceLock<CORE> {
+impl<const CORE: CoreId> ScopedLock for InheritanceLock<CORE> {
     const DEFAULT: Self = Self::new();
 }
 
-pub struct CoreInheritanceLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
-    // Holds the inner `InheritanceLock` directly so Drop delegates to
+pub struct InheritanceLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
+    // Holds the inner `CoreInheritanceLock` directly so Drop delegates to
     // its `release_lock`; the const `CORE` parameter is a type-level
     // witness that the guard came from a CORE-typed entry point.
-    lock: Pin<&'lock InheritanceLock>,
-    /// As in [`InheritanceLockGuard`].
+    lock: Pin<&'lock CoreInheritanceLock>,
+    /// As in [`CoreInheritanceLockGuard`].
     held: bool,
     _phantom: PhantomData<*const ()>,
 }
 
-impl<'lock, const CORE: CoreId> Drop for CoreInheritanceLockGuard<'lock, CORE> {
+impl<'lock, const CORE: CoreId> Drop for InheritanceLockGuard<'lock, CORE> {
     fn drop(&mut self) {
         if self.held {
             self.lock.release_lock();
@@ -345,7 +350,7 @@ impl<'lock, const CORE: CoreId> Drop for CoreInheritanceLockGuard<'lock, CORE> {
     }
 }
 
-impl<'lock, const CORE: CoreId> Unlock for CoreInheritanceLockGuard<'lock, CORE> {
+impl<'lock, const CORE: CoreId> Unlock for InheritanceLockGuard<'lock, CORE> {
     unsafe fn unlock(&mut self) {
         if self.held {
             self.held = false;

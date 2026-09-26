@@ -19,7 +19,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{BarrierResult, CoreCeilingLock, Notify, Protected};
+use scars::sync::{BarrierResult, CeilingLock, Notify, Protected};
 use scars::task::{EventHandlerExecutor, Sleep, combinators::timeout, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -39,8 +39,8 @@ static NOTIFIER: Thread<NOTIFIER_PRIORITY, NotifierF> = Thread::new("notifier");
 static EXECUTOR: EventHandlerExecutor<EXECUTOR_PRIORITY> = EventHandlerExecutor::new();
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
 
-static DATA: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);
-static NOTIFY: Notify<CoreCeilingLock<CEILING>> = Notify::new();
+static DATA: Protected<u32, CeilingLock<CEILING>> = Protected::new(0);
+static NOTIFY: Notify<CeilingLock<CEILING>> = Notify::new();
 
 async fn take() -> u32 {
     DATA.async_with_barrier(|_, d| {

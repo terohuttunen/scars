@@ -51,7 +51,7 @@ use crate::kernel::hal::{self, CoreId};
 use crate::kernel::scheduler::EventTimer;
 use crate::local::{ConstLocalCell, LocalCell, SharedStorageProvider};
 use crate::priority::Priority;
-use crate::sync::InterruptLock;
+use crate::sync::CoreInterruptLock;
 use crate::time::Instant;
 use crate::tuple::for_each_arity;
 use core::cell::UnsafeCell;
@@ -110,7 +110,7 @@ pub struct TimerState {
     /// Written by the [`TimerHandle`] handle from any context on the set's
     /// core, and by the set's handler at expiry and after the closure;
     /// all under the interrupt lock.
-    slot: LockedCell<Slot, InterruptLock>,
+    slot: LockedCell<Slot, CoreInterruptLock>,
 }
 
 impl TimerState {
@@ -188,7 +188,7 @@ fn dispatch_pass(
         // expired timer moves to `Running` in the step that decides
         // to run it, so a later `arm` or `cancel` is told apart from
         // the closure's result.
-        let fired = InterruptLock::with(|ikey| match state.slot.get(ikey) {
+        let fired = CoreInterruptLock::with(|ikey| match state.slot.get(ikey) {
             Slot::Armed(deadline) if deadline <= now => {
                 state.slot.set(ikey, Slot::Running);
                 Some(deadline)
@@ -206,7 +206,7 @@ fn dispatch_pass(
 
         let next = run(index, deadline);
 
-        InterruptLock::with(|ikey| {
+        CoreInterruptLock::with(|ikey| {
             if let Slot::Running = state.slot.get(ikey) {
                 state.slot.set(ikey, next.map_or(Slot::Idle, Slot::Armed));
             }
@@ -367,7 +367,7 @@ impl TimerHandle {
     /// The next expiry; `None` when disarmed or while the closure runs.
     pub fn deadline(self) -> Option<Instant> {
         hal::check_core(self.handler.core);
-        match InterruptLock::with(|ikey| self.state.slot.get(ikey)) {
+        match CoreInterruptLock::with(|ikey| self.state.slot.get(ikey)) {
             Slot::Armed(deadline) => Some(deadline),
             Slot::Idle | Slot::Running => None,
         }
@@ -378,7 +378,7 @@ impl TimerHandle {
     #[inline(never)]
     fn set(self, slot: Slot) {
         hal::check_core(self.handler.core);
-        InterruptLock::with(|ikey| self.state.slot.set(ikey, slot));
+        CoreInterruptLock::with(|ikey| self.state.slot.set(ikey, slot));
         self.handler.send_events(RECONFIGURED);
     }
 }
@@ -554,7 +554,7 @@ mod tests {
     #[test_case]
     #[define_opaque(RacedF)]
     fn an_arm_during_the_closure_stands_over_the_returned_deadline() {
-        static TIMER: OnceLock<TimerHandle, InterruptLock> = OnceLock::new();
+        static TIMER: OnceLock<TimerHandle, CoreInterruptLock> = OnceLock::new();
         static SET: TimerSet<PRIO, RacedF> = TimerSet::new();
 
         let (timer,) = SET.init().attach((|deadline| {

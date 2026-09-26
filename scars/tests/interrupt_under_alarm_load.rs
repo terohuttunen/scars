@@ -9,6 +9,7 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::CoreId;
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::kernel::exception::set_fault_hook;
@@ -58,7 +59,7 @@ fn start_comparator() {
             .bits(PERIOD.as_ticks() as u32)
     });
     Esp32C6::map_source(pac::Interrupt::SYSTIMER_TARGET1 as u16, LINE);
-    InterruptLock::with(|_| {
+    InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
         st.conf().modify(|_, w| w.timer_unit1_work_en().set_bit());
         st.int_ena().modify(|_, w| w.target1().set_bit());
         st.comp_load(COMPARATOR).write(|w| w.load().set_bit());

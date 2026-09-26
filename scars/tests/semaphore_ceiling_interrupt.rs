@@ -17,7 +17,7 @@ use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicU32, Ordering};
-use scars::sync::{CoreCeilingLock, OnceLock, Semaphore};
+use scars::sync::{CeilingLock, OnceLock, Semaphore};
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::{Duration, Instant};
 use scars_test::stack;
@@ -33,7 +33,7 @@ const RELEASE: Events = 1 << 0;
 const UNITS: u32 = 400;
 const WAIT: Duration = Duration::from_micros(300);
 
-static SEM: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);
+static SEM: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 static ACQUIRED: AtomicU32 = AtomicU32::new(0);
 /// Units pended and not yet released: pends before the releaser runs
 /// coalesce into one run.

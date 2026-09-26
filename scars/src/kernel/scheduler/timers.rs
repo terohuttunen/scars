@@ -41,7 +41,7 @@ use crate::kernel::scheduler::work_queue::{
 use crate::kernel::scheduler::{ExecStateTag, Scheduler};
 use crate::priority::Priority;
 use crate::sync::atomic::{AtomicPtr, Ordering};
-use crate::sync::{InterruptLock, PreemptLock, PreemptLockKey};
+use crate::sync::{CoreInterruptLock, CorePreemptLock, CorePreemptLockKey};
 use crate::time::Instant;
 use core::cell::Cell;
 use core::marker::PhantomData;
@@ -58,7 +58,8 @@ pub type TimerQueue = LinkedList<RawKernelTimer, TimerQueueTag>;
 /// Type-erased expiration callback signature stored in [`RawKernelTimer`].
 /// The first argument is the receiver pointer published via
 /// [`RawKernelTimer::set_receiver`].
-pub type RawKernelTimerExpireCallback = fn(*const (), Pin<&mut RawScheduler>, PreemptLockKey<'_>);
+pub type RawKernelTimerExpireCallback =
+    fn(*const (), Pin<&mut RawScheduler>, CorePreemptLockKey<'_>);
 
 /// Kernel-internal timer node.
 ///
@@ -72,7 +73,7 @@ pub struct RawKernelTimer {
     /// Core whose scheduler queues the node. Every erased key the node
     /// takes is checked against it.
     core: CoreId,
-    deadline: LockedCell<Option<Instant>, PreemptLock>,
+    deadline: LockedCell<Option<Instant>, CorePreemptLock>,
     on_expire: RawKernelTimerExpireCallback,
     receiver: AtomicPtr<()>,
     node: Node<Self, TimerQueueTag>,
@@ -96,7 +97,7 @@ impl RawKernelTimer {
         self.core
     }
 
-    pub fn get_deadline(&self, pkey: PreemptLockKey<'_>) -> Option<Instant> {
+    pub fn get_deadline(&self, pkey: CorePreemptLockKey<'_>) -> Option<Instant> {
         self.deadline.get(pkey)
     }
 
@@ -116,7 +117,7 @@ impl RawKernelTimer {
     /// `core`'s.
     pub fn set_deadline(
         self: Pin<&Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         mut scheduler: Pin<&mut RawScheduler>,
         deadline: Option<Instant>,
     ) {
@@ -133,7 +134,7 @@ impl RawKernelTimer {
     ///
     /// The most recently published receiver must point to a live,
     /// pinned instance of the receiver type expected by `on_expire`.
-    pub unsafe fn expire(&self, scheduler: Pin<&mut RawScheduler>, pkey: PreemptLockKey<'_>) {
+    pub unsafe fn expire(&self, scheduler: Pin<&mut RawScheduler>, pkey: CorePreemptLockKey<'_>) {
         let receiver = self.receiver.load(Ordering::Acquire);
         if !receiver.is_null() {
             (self.on_expire)(receiver as *const (), scheduler, pkey);
@@ -150,7 +151,11 @@ impl_linked!(node, RawKernelTimer, TimerQueueTag);
 /// nodes that the scheduler may dispatch arbitrarily later than `arm`
 /// returns, so the receiver must outlive any arm.
 pub trait KernelTimerHandler: Sized + 'static {
-    fn on_expire(this: Pin<&'static Self>, sched: Pin<&mut RawScheduler>, pkey: PreemptLockKey<'_>);
+    fn on_expire(
+        this: Pin<&'static Self>,
+        sched: Pin<&mut RawScheduler>,
+        pkey: CorePreemptLockKey<'_>,
+    );
 }
 
 /// Typed wrapper over [`RawKernelTimer`] parameterized by a
@@ -176,7 +181,7 @@ pub trait KernelTimerHandler: Sized + 'static {
 ///     fn on_expire(
 ///         this: Pin<&'static Self>,
 ///         sched: Pin<&mut RawScheduler>,
-///         pkey: PreemptLockKey<'_>,
+///         pkey: CorePreemptLockKey<'_>,
 ///     ) {
 ///         toggle_led();
 ///         let next = Instant::now() + this.period;
@@ -198,7 +203,7 @@ pub struct KernelTimer<H: KernelTimerHandler> {
 fn timer_trampoline<H: KernelTimerHandler>(
     receiver: *const (),
     sched: Pin<&mut RawScheduler>,
-    pkey: PreemptLockKey<'_>,
+    pkey: CorePreemptLockKey<'_>,
 ) {
     // SAFETY: `receiver` was published by `KernelTimer::<H>::arm`, which
     // only accepts `Pin<&'static H>`.
@@ -221,7 +226,7 @@ impl<H: KernelTimerHandler> KernelTimer<H> {
     }
 
     #[allow(dead_code)]
-    pub fn get_deadline(&self, pkey: PreemptLockKey<'_>) -> Option<Instant> {
+    pub fn get_deadline(&self, pkey: CorePreemptLockKey<'_>) -> Option<Instant> {
         self.raw.get_deadline(pkey)
     }
 
@@ -233,7 +238,7 @@ impl<H: KernelTimerHandler> KernelTimer<H> {
     /// disarms. The receiver pointer is rewritten on every call.
     pub fn arm(
         self: Pin<&Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         sched: Pin<&mut RawScheduler>,
         receiver: Pin<&'static H>,
         deadline: Option<Instant>,
@@ -276,9 +281,9 @@ pub struct EventTimer {
     /// Live config read by [`KernelTimerHandler::on_expire`]. Updated
     /// under the preempt lock in lockstep with the kernel timer's
     /// deadline.
-    current: LockedCell<Option<EventTimerConfig>, PreemptLock>,
+    current: LockedCell<Option<EventTimerConfig>, CorePreemptLock>,
     /// Staged config awaiting application under the preempt lock.
-    pending: LockedCell<Option<EventTimerConfig>, InterruptLock>,
+    pending: LockedCell<Option<EventTimerConfig>, CoreInterruptLock>,
     /// Work entry that requests deferred application when the preempt
     /// lock cannot be acquired inline.
     pending_work: PendingWorkEntry<Self>,
@@ -317,7 +322,7 @@ impl EventTimer {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn get_deadline(&self, pkey: PreemptLockKey<'_>) -> Option<Instant> {
+    pub(crate) fn get_deadline(&self, pkey: CorePreemptLockKey<'_>) -> Option<Instant> {
         self.timer.get_deadline(pkey)
     }
 
@@ -347,7 +352,7 @@ impl EventTimer {
     /// `OP_RECONFIGURE` on the deferred-work queue. Runs on the timer's
     /// core, so the calling core's scheduler is the timer's.
     fn set_pending(self: Pin<&'static Self>, config: Option<EventTimerConfig>) {
-        InterruptLock::with(|ikey| self.pending.set(ikey, config));
+        CoreInterruptLock::with(|ikey| self.pending.set(ikey, config));
         if Scheduler::pin_instance()
             .raw_pin()
             .try_with_pin(|pkey, raw| self.reconfigure(pkey, raw))
@@ -369,10 +374,10 @@ impl EventTimer {
     /// staged `None`.
     fn reconfigure(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         scheduler: Pin<&mut RawScheduler>,
     ) {
-        let config = InterruptLock::with(|ikey| self.pending.get(ikey));
+        let config = CoreInterruptLock::with(|ikey| self.pending.get(ikey));
         self.current.set(pkey, config);
         let deadline = config.map(|c| c.deadline);
         // Queue membership, not the deadline cell, says what the node
@@ -389,7 +394,7 @@ impl EventTimer {
 impl PendingWorkHandler for EventTimer {
     fn complete(
         this: Pin<&'static Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         scheduler: Pin<&mut RawScheduler>,
         work: u32,
     ) -> bool {
@@ -404,7 +409,7 @@ impl KernelTimerHandler for EventTimer {
     fn on_expire(
         this: Pin<&'static Self>,
         _sched: Pin<&mut RawScheduler>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
     ) {
         if let Some(config) = this.current.get(pkey) {
             config.sender.send_events(config.events);
@@ -424,7 +429,7 @@ impl RawScheduler {
     /// ahead of the deadline.
     pub(crate) fn timer_reconfigured(
         mut self: Pin<&mut Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         timer: Pin<&RawKernelTimer>,
     ) {
         let deadline = timer.get_deadline(pkey);
@@ -445,7 +450,7 @@ impl RawScheduler {
     /// caller. The callback pends any reschedule it needs.
     pub(crate) fn wakeup_timer(
         mut self: Pin<&mut Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         timer: Pin<&RawKernelTimer>,
     ) {
         // SAFETY: a receiver is published by `KernelTimer::arm` from a

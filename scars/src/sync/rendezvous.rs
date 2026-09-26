@@ -30,16 +30,16 @@
 //!
 //! | `L`                                          | thread side | event-handler-executor side |
 //! | -------------------------------------------- | ----------- | --------------------------- |
-//! | [`CorePreemptLock`] ([`Rendezvous`])         | yes         | no                          |
-//! | [`CoreCeilingLock`], thread ceiling          | yes         | no                          |
-//! | [`CoreCeilingLock`], interrupt ceiling       | yes         | ceiling >= executor priority |
-//! | [`CoreInterruptLock`](crate::sync::CoreInterruptLock) | yes | yes                     |
+//! | [`PreemptLock`] ([`Rendezvous`])         | yes         | no                          |
+//! | [`CeilingLock`], thread ceiling          | yes         | no                          |
+//! | [`CeilingLock`], interrupt ceiling       | yes         | ceiling >= executor priority |
+//! | [`InterruptLock`](crate::sync::InterruptLock) | yes | yes                     |
 //!
 //! [`CeilingRendezvous`] names the ceiling-locked form.
 //!
 //! Use [`make_rendezvous!`] to construct a `(LockedEntry,
 //! LockedAccept)` pair. With a ceiling argument the underlying lock
-//! is a [`CoreCeilingLock`]; without one, a [`CorePreemptLock`].
+//! is a [`CeilingLock`]; without one, a [`PreemptLock`].
 //!
 //! ```ignore
 //! use scars::prelude::*;
@@ -61,9 +61,7 @@
 
 use crate::Priority;
 use crate::kernel::hal::CoreId;
-use crate::sync::{
-    BarrierResult, CoreCeilingLock, CorePreemptLock, NestingLock, Notify, Protected,
-};
+use crate::sync::{BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected};
 
 #[macro_export]
 macro_rules! make_rendezvous {
@@ -92,10 +90,10 @@ pub type CeilingRendezvous<
     R,
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
-> = LockedRendezvous<A, R, CoreCeilingLock<CEILING, CORE>>;
+> = LockedRendezvous<A, R, CeilingLock<CEILING, CORE>>;
 
 pub type Rendezvous<A, R, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedRendezvous<A, R, CorePreemptLock<CORE>>;
+    LockedRendezvous<A, R, PreemptLock<CORE>>;
 
 /// The call slot. Under `L`. Transitions: `Empty -> Called` by the
 /// caller's deposit; `Called -> Accepted` by the callee taking the

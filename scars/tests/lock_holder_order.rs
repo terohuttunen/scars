@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -55,7 +55,7 @@ fn init() {
     HOLDER
         .init(HOLDER_STACK.init())
         .attach(move || {
-            CoreCeilingLock::<CEILING>::with(|_ckey| {
+            CeilingLock::<CEILING>::with(|_ckey| {
                 let peer_tx = peer_tx.clone();
                 PEER.init(PEER_STACK.init())
                     .attach(move || {

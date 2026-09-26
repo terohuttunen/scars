@@ -13,7 +13,7 @@ use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -25,7 +25,7 @@ const CHECKER_PRIORITY: Priority = Priority::thread(1);
 
 const TRIGGER: scars::Events = 1;
 
-static LOCK: CoreCeilingLock<EVENT_HANDLER_PRIORITY> = CoreCeilingLock::new();
+static LOCK: CeilingLock<EVENT_HANDLER_PRIORITY> = CeilingLock::new();
 static IRQ_RAN: AtomicBool = AtomicBool::new(false);
 static PREEMPTED: AtomicBool = AtomicBool::new(false);
 static HANDLED: AtomicBool = AtomicBool::new(false);

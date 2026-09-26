@@ -8,6 +8,7 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::CoreId;
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::kernel::exception::set_fault_hook;
@@ -79,7 +80,7 @@ fn init() {
         .init(CHECKER_STACK.init())
         .attach(|| {
             for round in 1..=ROUNDS {
-                InterruptLock::with(|_| {
+                InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
                     from_cpu(1).write(|w| w.cpu_intr().set_bit());
                     from_cpu(0).write(|w| w.cpu_intr().set_bit());
                 });

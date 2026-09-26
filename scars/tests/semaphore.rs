@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{CoreCeilingLock, Semaphore};
+use scars::sync::{CeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -26,7 +26,7 @@ static SIGNALER: Thread<SIGNALER_PRIORITY, SignalerF> = Thread::new("signaler");
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-static SEM: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);
+static SEM: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 
 /// Counting semaphore round-trip: WAITER blocks on `acquire` (initial
 /// count = 0); SIGNALER releases; WAITER unblocks and forwards a done

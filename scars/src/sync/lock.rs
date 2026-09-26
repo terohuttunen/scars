@@ -9,8 +9,8 @@
 //! Two shapes of lock are provided:
 //!
 //! - [`NestingLock`]: locks released in reverse acquisition order on the
-//!   current core. [`CoreInterruptLock`] masks all interrupts;
-//!   [`CorePreemptLock`] prevents thread switching while leaving interrupts
+//!   current core. [`InterruptLock`] masks all interrupts;
+//!   [`PreemptLock`] prevents thread switching while leaving interrupts
 //!   enabled.
 //! - [`ScopedLock`]: per-resource locks whose guards may be dropped in any
 //!   order. [`CeilingLock`] raises the active priority of the current core to
@@ -23,27 +23,20 @@
 //!
 //! # Cores
 //!
-//! Every per-core lock comes in two forms with one rule for the core:
+//! Every per-core lock names its core in its type: [`PreemptLock<CORE>`],
+//! [`InterruptLock<CORE>`] and [`CeilingLock<CEILING, CORE>`] check the
+//! calling core once at entry, through a
+//! [`CoreToken<CORE>`](crate::kernel::hal::CoreToken), and raise
+//! `RuntimeError::WrongCore` on another core. The key carries the core in
+//! its type, so a cell keyed by it is reached from the contexts of `CORE`
+//! alone and needs no check of its own.
 //!
-//! - The `Core`-typed form ([`CorePreemptLock<CORE>`],
-//!   [`CoreInterruptLock<CORE>`], [`CoreCeilingLock<CEILING, CORE>`])
-//!   checks the calling core once at entry, through a
-//!   [`CoreToken<CORE>`](crate::kernel::hal::CoreToken); its key carries
-//!   the core in its type, and a cell keyed by it needs no check of its
-//!   own.
-//! - The erased form ([`PreemptLock`], [`InterruptLock`],
-//!   [`CeilingLock<CEILING>`]) stores the core at runtime. An
-//!   [`InterruptLock`] or [`CeilingLock<CEILING>`] instance (`lock`,
-//!   `try_lock`) checks it against the calling core; `with_core` /
-//!   `try_with_core` check the calling core against their `core`
-//!   argument, without an instance; `with` runs on the calling core and
-//!   excludes contexts on that core alone.
-//!   Its key carries `core` as a field, and an object bound to a core
-//!   checks every erased key it takes with `key.check_core(self.core)`.
-//!   The typed key converts with `erase()`, the erased key with
-//!   `lift::<CORE>()`.
-//!
-//! Each check raises `RuntimeError::WrongCore`.
+//! The kernel's per-core objects hold their core at runtime and key their
+//! cells by the crate-private erased forms `CorePreemptLock` and
+//! `CoreInterruptLock`, whose `with` runs on the calling core and
+//! excludes contexts on that core alone. Their key carries the core as a
+//! field, and each such object checks every erased key it takes against
+//! its own core with `key.check_core(self.core)`.
 
 pub mod ceiling_lock;
 #[cfg(feature = "priority-inheritance")]
@@ -52,11 +45,16 @@ pub mod interrupt_lock;
 pub mod preempt_lock;
 pub mod spinlock;
 
-pub use ceiling_lock::{CeilingLock, CoreCeilingLock, RawCeilingLock};
+pub(crate) use ceiling_lock::CoreCeilingLock;
+pub use ceiling_lock::{CeilingLock, RawCeilingLock};
 #[cfg(feature = "priority-inheritance")]
-pub use inheritance_lock::{CoreInheritanceLock, InheritanceLock};
-pub use interrupt_lock::{CoreInterruptLock, InterruptLock, InterruptLockKey};
-pub use preempt_lock::{CorePreemptLock, PreemptLock, PreemptLockKey};
+pub(crate) use inheritance_lock::CoreInheritanceLock;
+#[cfg(feature = "priority-inheritance")]
+pub use inheritance_lock::InheritanceLock;
+pub(crate) use interrupt_lock::CoreInterruptLock;
+pub use interrupt_lock::{InterruptLock, InterruptLockKey};
+pub(crate) use preempt_lock::{CorePreemptLock, CorePreemptLockKey};
+pub use preempt_lock::{PreemptLock, PreemptLockKey};
 pub use spinlock::SpinLock;
 
 pub type LockResult<Guard> = Result<Guard, ()>;

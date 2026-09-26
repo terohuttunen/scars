@@ -9,7 +9,7 @@ use crate::local::{
     ConstLocalCell, LocalCell, SharedStorage, SharedStorageProvider, StorageGroupMember,
 };
 use crate::priority::Priority;
-use crate::sync::lock::interrupt_lock::CoreInterruptLock;
+use crate::sync::lock::interrupt_lock::InterruptLock;
 
 use core::mem::MaybeUninit;
 
@@ -71,7 +71,7 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         self.closure.write(closure);
         // SAFETY: `closure_wrapper` is the wrapper for `F`, and the
         // handler is `'static`.
-        CoreInterruptLock::<CORE>::with(|key| unsafe {
+        InterruptLock::<CORE>::with(|key| unsafe {
             self.handler.attach(
                 InterruptHandler::<PRIO, F, CORE>::closure_wrapper as *const (),
                 key,
@@ -106,7 +106,7 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
     /// Enable the interrupt at the hardware level.
     pub fn enable(&self) {
         let handler = self.raw();
-        CoreInterruptLock::<CORE>::with(|key| {
+        InterruptLock::<CORE>::with(|key| {
             if !handler.is_attached(key.erase()) {
                 panic!("Attempt to enable interrupt that has not been attached");
             }
@@ -117,7 +117,7 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
     /// Disable the interrupt at the hardware level.
     pub fn disable(&self) {
         let handler = self.raw();
-        CoreInterruptLock::<CORE>::with(|key| {
+        InterruptLock::<CORE>::with(|key| {
             handler.disable_interrupt(key.erase());
         })
     }

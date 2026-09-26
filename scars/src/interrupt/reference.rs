@@ -6,7 +6,7 @@
 use super::{InterruptNumber, RawInterruptHandler};
 use crate::kernel::hal::CoreId;
 use crate::priority::Priority;
-use crate::sync::lock::interrupt_lock::InterruptLock;
+use crate::sync::lock::interrupt_lock::CoreInterruptLock;
 
 use core::ptr::NonNull;
 
@@ -54,7 +54,7 @@ impl InterruptRef {
     /// core than the handler is bound to.
     pub fn is_attached(&self) -> bool {
         let handler = unsafe { self.as_ref() };
-        InterruptLock::with_core(handler.core, |key| handler.is_attached(key))
+        CoreInterruptLock::with_core(handler.core, |key| handler.is_attached(key))
     }
 
     /// Enable this interrupt. Trips `WrongCore` if called from a
@@ -62,7 +62,7 @@ impl InterruptRef {
     /// local-core only.
     pub fn enable(&self) {
         let handler = unsafe { self.as_ref() };
-        InterruptLock::with_core(handler.core, |key| {
+        CoreInterruptLock::with_core(handler.core, |key| {
             if !handler.is_attached(key) {
                 panic!("Attempt to enable interrupt that has not been attached");
             }
@@ -74,7 +74,7 @@ impl InterruptRef {
     /// different core than the handler is bound to.
     pub fn disable(&self) {
         let handler = unsafe { self.as_ref() };
-        InterruptLock::with_core(handler.core, |key| {
+        CoreInterruptLock::with_core(handler.core, |key| {
             handler.disable_interrupt(key);
         });
     }

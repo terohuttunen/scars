@@ -122,7 +122,7 @@ impl ThreadRef {
     #[cfg(feature = "execution-time-monitor")]
     pub fn wcet(&self) -> crate::time::Duration {
         let raw = unsafe { self.as_ref() };
-        crate::sync::PreemptLock::with(|pkey| raw.monitor_wcet(pkey))
+        crate::sync::CorePreemptLock::with(|pkey| raw.monitor_wcet(pkey))
     }
 
     /// Clear [`wcet`](Self::wcet). Thread context on the

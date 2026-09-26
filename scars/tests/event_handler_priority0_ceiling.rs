@@ -12,7 +12,7 @@ use scars::Stack;
 use scars::events::{EventHandler, EventHandlerFn};
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -50,7 +50,7 @@ fn init() {
     CHECKER
         .init(CHECKER_STACK.init())
         .attach(move || {
-            CoreCeilingLock::<CEILING>::with(|_| {
+            CeilingLock::<CEILING>::with(|_| {
                 handler.send_events(TRIGGER);
                 let deadline = Instant::now() + SPIN;
                 while Instant::now() < deadline {

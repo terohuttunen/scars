@@ -7,7 +7,7 @@
 
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicU32, Ordering};
-use scars::sync::{CoreInterruptLock, Notify};
+use scars::sync::{InterruptLock, Notify};
 use scars::task::{EventHandlerExecutor, Sleep, task_pool::TaskPool, timeout};
 use scars::time::Duration;
 
@@ -18,7 +18,7 @@ static EXECUTOR: EventHandlerExecutor<EXECUTOR_PRIORITY> = EventHandlerExecutor:
 
 // Interrupt lock: the executor polls in interrupt context, where a
 // preempt lock cannot be taken.
-static NOTIFY: Notify<CoreInterruptLock> = Notify::new();
+static NOTIFY: Notify<InterruptLock> = Notify::new();
 static STAGE: AtomicU32 = AtomicU32::new(0);
 
 type WaiterF = impl core::future::Future<Output = ()>;

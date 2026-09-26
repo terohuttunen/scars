@@ -1,7 +1,7 @@
 use crate::cell::LockedOnceCell;
-use crate::sync::{CoreInterruptLock, NestingLock};
+use crate::sync::{InterruptLock, NestingLock};
 
-pub struct OnceLock<T, L: NestingLock = CoreInterruptLock> {
+pub struct OnceLock<T, L: NestingLock = InterruptLock> {
     cell: LockedOnceCell<T, L>,
 }
 

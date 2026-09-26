@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{CoreCeilingLock, Semaphore};
+use scars::sync::{CeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -37,7 +37,7 @@ static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
 /// Gate on which the three equal-priority workers block before any of them
 /// has run, so the controller can make them all ready at once.
-static GATE: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);
+static GATE: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 
 /// Equal-priority threads released together must run in first-blocked-first-run
 /// (FIFO) order. W1, W2, W3 block on `GATE` in that order; the controller

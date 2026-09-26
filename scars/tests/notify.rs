@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{BarrierResult, CoreCeilingLock, Notify, Protected};
+use scars::sync::{BarrierResult, CeilingLock, Notify, Protected};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -26,8 +26,8 @@ static NOTIFIER: Thread<NOTIFIER_PRIORITY, NotifierF> = Thread::new("notifier");
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-static DATA: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);
-static NOTIFY: Notify<CoreCeilingLock<CEILING>> = Notify::new();
+static DATA: Protected<u32, CeilingLock<CEILING>> = Protected::new(0);
+static NOTIFY: Notify<CeilingLock<CEILING>> = Notify::new();
 
 /// `Notify<L>` paired with `Protected<u32, L>`: WAITER blocks until
 /// DATA > 0; NOTIFIER sets DATA = 5 and signals; WAITER takes one and

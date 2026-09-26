@@ -15,7 +15,7 @@ use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -138,7 +138,7 @@ fn init() {
     CHECKER
         .init(CHECKER_STACK.init())
         .attach(|| {
-            CoreCeilingLock::<CEILING>::with(|_| {
+            CeilingLock::<CEILING>::with(|_| {
                 INSIDE.store(true, Ordering::SeqCst);
                 irq::raise();
                 let deadline = Instant::now() + SPIN;

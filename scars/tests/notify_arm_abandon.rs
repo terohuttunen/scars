@@ -7,7 +7,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{CoreCeilingLock, Notify};
+use scars::sync::{CeilingLock, Notify};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -16,7 +16,7 @@ const WAITER_PRIORITY: Priority = Priority::thread(3);
 const NOTIFIER_PRIORITY: Priority = Priority::thread(5);
 const CEILING: Priority = NOTIFIER_PRIORITY;
 
-static NOTIFY: Notify<CoreCeilingLock<CEILING>> = Notify::new();
+static NOTIFY: Notify<CeilingLock<CEILING>> = Notify::new();
 
 type WaiterF = impl ThreadFn;
 type NotifierF = impl ThreadFn;
@@ -44,7 +44,7 @@ fn init() {
         .attach(move || {
             // Arm, then drop the marker instead of returning it as
             // `BarrierResult::Wait`. The arm must be undone.
-            CoreCeilingLock::<CEILING>::with(|key| {
+            CeilingLock::<CEILING>::with(|key| {
                 let _ = NOTIFY.arm(key);
             });
 

@@ -5,7 +5,7 @@
 use scars::Stack;
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicBool, Ordering};
-use scars::sync::{CoreCeilingLock, Semaphore};
+use scars::sync::{CeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -33,7 +33,7 @@ static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-static GATE: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);
+static GATE: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 static PREEMPTED: AtomicBool = AtomicBool::new(false);
 
 /// A preempted thread resumes ahead of its equal-priority peers. `a` and

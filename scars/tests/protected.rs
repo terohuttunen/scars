@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::{CoreCeilingLock, Protected, TryLockError};
+use scars::sync::{CeilingLock, Protected, TryLockError};
 use scars::thread::{Thread, ThreadFn};
 use scars_test::stack;
 
@@ -16,12 +16,12 @@ type CheckerF = impl ThreadFn;
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-static P: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(0);
-static A: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(1);
-static B: Protected<u32, CoreCeilingLock<CEILING>> = Protected::new(2);
+static P: Protected<u32, CeilingLock<CEILING>> = Protected::new(0);
+static A: Protected<u32, CeilingLock<CEILING>> = Protected::new(1);
+static B: Protected<u32, CeilingLock<CEILING>> = Protected::new(2);
 
 /// Exercises `Protected::{with, with_key, try_with}` against a real
-/// `CoreCeilingLock<CEILING>` to verify the wrapper integrates with an
+/// `CeilingLock<CEILING>` to verify the wrapper integrates with an
 /// actual nesting-lock primitive (priority raise via `L::with`, key
 /// produced by the lock, re-entrancy gate via the inner `LockedCell`).
 #[scars::init]
@@ -37,7 +37,7 @@ fn init() {
 
             // with_key: use a key already held from outer L::with;
             // skips redundant lock acquire.
-            CoreCeilingLock::<CEILING>::with(|key| {
+            CeilingLock::<CEILING>::with(|key| {
                 assert_eq!(P.with_key(key, |_, t| *t), 7);
                 P.with_key(key, |_, t| *t = 11);
             });

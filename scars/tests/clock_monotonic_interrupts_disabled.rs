@@ -11,6 +11,7 @@
 #![no_std]
 #![no_main]
 
+use scars::CoreId;
 use scars::kernel::exception::set_fault_hook;
 use scars::sync::InterruptLock;
 use scars::time::{Duration, Instant};
@@ -26,7 +27,7 @@ fn init() {
     while Instant::now().as_ticks() % WRAP_TICKS < WRAP_TICKS.saturating_sub(LEAD.as_ticks()) {
         core::hint::spin_loop();
     }
-    let backwards = InterruptLock::with(|_| {
+    let backwards = InterruptLock::<{ CoreId::DEFAULT }>::with(|_| {
         let start = Instant::now();
         let mut previous = start;
         loop {

@@ -16,7 +16,7 @@ use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
 use scars::sync::atomic::{AtomicU32, Ordering};
-use scars::sync::{BarrierResult, CoreInterruptLock, Notify, Protected};
+use scars::sync::{BarrierResult, InterruptLock, Notify, Protected};
 use scars::task::{ThreadExecutor, task_pool::TaskPool, timeout};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -30,8 +30,8 @@ const WATCHDOG_PRIORITY: Priority = Priority::thread(1);
 const DEPOSITS: u32 = 400;
 const WAIT: Duration = Duration::from_micros(300);
 
-static COUNT: Protected<u32, CoreInterruptLock> = Protected::new(0);
-static READY: Notify<CoreInterruptLock> = Notify::new();
+static COUNT: Protected<u32, InterruptLock> = Protected::new(0);
+static READY: Notify<InterruptLock> = Notify::new();
 static TAKEN: AtomicU32 = AtomicU32::new(0);
 /// Units pended and not yet deposited: pends before the handler runs
 /// coalesce into one run.

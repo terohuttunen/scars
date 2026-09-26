@@ -10,7 +10,7 @@
 use scars::Stack;
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreInterruptLock;
+use scars::sync::InterruptLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -30,7 +30,7 @@ fn init() {
     SLEEPER
         .init(SLEEPER_STACK.init())
         .attach(|| {
-            CoreInterruptLock::<CORE>::with(|_| {
+            InterruptLock::<CORE>::with(|_| {
                 scars::delay(Duration::from_millis(2));
             });
             scars_test::test_fail()

@@ -7,7 +7,7 @@
 
 use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 
 const CEILING: Priority = Priority::thread(1);
 
@@ -15,5 +15,5 @@ const CEILING: Priority = Priority::thread(1);
 fn init() {
     set_fault_hook(|_| scars_test::test_succeed());
 
-    CoreCeilingLock::<CEILING>::with(|_| scars_test::test_fail())
+    CeilingLock::<CEILING>::with(|_| scars_test::test_fail())
 }

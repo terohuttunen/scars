@@ -4,7 +4,7 @@
 //!
 //! One [`Scheduler`] per core, installed by `start_on` before the core's
 //! first thread runs and reached through `CoreId::current()`. Its
-//! [`RawScheduler`] is a [`Protected`] under the core's [`PreemptLock`]:
+//! [`RawScheduler`] is a [`Protected`] under the core's [`CorePreemptLock`]:
 //! every queue move, thread state change and timer reposition happens
 //! inside one borrow of it, on the owning core, with the core's key.
 //!
@@ -59,9 +59,9 @@ use crate::priority::{AnyPriority, PriorityOpt};
 use crate::sync::atomic::Ordering;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize};
 use crate::sync::lock::preempt_lock::is_preempt_allowed;
-use crate::sync::lock::{interrupt_lock::CoreInterruptLockKey, preempt_lock::CorePreemptLockKey};
+use crate::sync::lock::{interrupt_lock::InterruptLockKey, preempt_lock::PreemptLockKey};
 use crate::sync::{
-    CoreInterruptLock, CorePreemptLock, PreemptLock, PreemptLockKey, Protected, RawCeilingLock,
+    CorePreemptLock, CorePreemptLockKey, InterruptLock, PreemptLock, Protected, RawCeilingLock,
 };
 use crate::thread::{
     IDLE_THREAD_ID, INVALID_THREAD_ID, RawThread, Thread, ThreadExecutionState, ThreadInfo,
@@ -218,7 +218,7 @@ impl RawScheduler {
     /// Program the hardware alarm for the earliest pending deadline: the
     /// timer queue's head and, with `execution-time-monitor`, the running
     /// thread's budget. Disables the alarm when there is none.
-    pub(crate) fn reprogram_alarm(self: Pin<&Self>, pkey: PreemptLockKey<'_>) {
+    pub(crate) fn reprogram_alarm(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) {
         let wall = self
             .timer_queue()
             .head()
@@ -236,7 +236,7 @@ impl RawScheduler {
     /// without a monitor, an open unfired window, or a crossing within the
     /// clock's range.
     #[cfg(feature = "execution-time-monitor")]
-    fn current_monitor_deadline(self: Pin<&Self>, pkey: PreemptLockKey<'_>) -> Option<u64> {
+    fn current_monitor_deadline(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) -> Option<u64> {
         let config = self.current_thread.monitor?;
         let window = self.current_thread.monitor_state.get(pkey).window?;
         if window.fired {
@@ -253,7 +253,7 @@ impl RawScheduler {
     /// Send the running thread's budget event and mark its window fired when
     /// the window's CPU has reached the budget.
     #[cfg(feature = "execution-time-monitor")]
-    fn check_monitor(self: Pin<&Self>, pkey: PreemptLockKey<'_>) {
+    fn check_monitor(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) {
         let current = self.current_thread;
         let Some(config) = current.monitor else {
             return;
@@ -277,7 +277,7 @@ impl RawScheduler {
     /// deadline has passed, program the alarm for the next one, and,
     /// with `multithreading`, apply `kind` through `reschedule_threads`.
     /// Runs in the service call. Bounded by the number of expired timers.
-    fn reschedule<'key>(mut self: Pin<&mut Self>, pkey: PreemptLockKey<'key>, kind: usize) {
+    fn reschedule<'key>(mut self: Pin<&mut Self>, pkey: CorePreemptLockKey<'key>, kind: usize) {
         // Checks the thread the interrupt preempted, ahead of any switch.
         #[cfg(feature = "execution-time-monitor")]
         self.as_ref().check_monitor(pkey);
@@ -336,7 +336,7 @@ impl RawScheduler {
     /// A [`ThreadInfo`] snapshot of every thread of the core.
     pub fn thread_info<'a, 'key: 'a>(
         self: Pin<&'a Self>,
-        pkey: PreemptLockKey<'key>,
+        pkey: CorePreemptLockKey<'key>,
     ) -> impl Iterator<Item = ThreadInfo> {
         self.threads().map(move |thread| thread.get_info(pkey))
     }
@@ -378,7 +378,7 @@ pub struct Scheduler {
     pending_reschedule_kind: AtomicUsize,
 
     /// The queues, under the core's preempt lock.
-    raw: Protected<RawScheduler, PreemptLock>,
+    raw: Protected<RawScheduler, CorePreemptLock>,
 }
 
 impl Scheduler {
@@ -443,7 +443,7 @@ impl Scheduler {
         unsafe { (&*SCHEDULERS[core.as_usize()].get()).assume_init_ref() }
     }
 
-    fn raw_pin(self: Pin<&'static Self>) -> Pin<&'static Protected<RawScheduler, PreemptLock>> {
+    fn raw_pin(self: Pin<&'static Self>) -> Pin<&'static Protected<RawScheduler, CorePreemptLock>> {
         // SAFETY: structural pin projection; `raw` never moves out of the
         // pinned scheduler.
         unsafe { self.map_unchecked(|s| &s.raw) }
@@ -474,7 +474,7 @@ impl Scheduler {
 
     /// `reprogram_alarm` from thread context, holding the preempt lock.
     #[cfg(feature = "execution-time-monitor")]
-    pub(crate) fn reprogram_alarm_local(pkey: PreemptLockKey<'_>) {
+    pub(crate) fn reprogram_alarm_local(pkey: CorePreemptLockKey<'_>) {
         // SAFETY: `timer_queue` is written only under the preempt lock,
         // which `pkey` holds, and no `&mut RawScheduler` is live in
         // thread context.
@@ -520,7 +520,7 @@ impl Scheduler {
     /// `RecursiveLock` from inside a scheduler borrow.
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn thread_priority_changed<'key>(
-        pkey: PreemptLockKey<'key>,
+        pkey: CorePreemptLockKey<'key>,
         thread: Pin<&'static RawThread>,
     ) {
         Self::pin_instance()
@@ -552,7 +552,7 @@ impl Scheduler {
     /// that releases a kernel-acquired ceiling lock from there makes its
     /// own preemption check.
     #[cfg(feature = "multithreading")]
-    pub(crate) fn cond_reschedule<'key>(pkey: PreemptLockKey<'key>) {
+    pub(crate) fn cond_reschedule<'key>(pkey: CorePreemptLockKey<'key>) {
         let _ = Self::pin_instance()
             .raw_pin()
             .try_with_pin_key(pkey, |pkey, scheduler| {
@@ -568,7 +568,7 @@ impl Scheduler {
 
     /// Without `multithreading` there is no ready queue to yield to.
     #[cfg(not(feature = "multithreading"))]
-    pub(crate) fn cond_reschedule(_pkey: PreemptLockKey<'_>) {}
+    pub(crate) fn cond_reschedule(_pkey: CorePreemptLockKey<'_>) {}
 
     /// Request a reschedule of `kind` on the calling core. Any context.
     /// Pends the service call when the preempt lock is free; a held
@@ -754,7 +754,7 @@ impl Scheduler {
     /// block; `block_current` takes it. Thread context; raises
     /// `InterruptHandlerViolation` from an interrupt handler.
     pub(crate) fn set_current_pending_block_deadline(deadline: Option<Instant>) {
-        PreemptLock::with(|pkey| match Scheduler::current_execution_context() {
+        CorePreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t.set_pending_block_deadline(pkey, deadline),
             ExecutionContext::Interrupt(_) => {
                 crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
@@ -767,7 +767,7 @@ impl Scheduler {
     /// context; an interrupt handler or an unarmed thread returns. The
     /// wake paths disarm the arms they consume.
     pub(crate) fn disarm_current_wait() {
-        PreemptLock::with(|pkey| {
+        CorePreemptLock::with(|pkey| {
             let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
                 return;
             };
@@ -788,7 +788,7 @@ impl Scheduler {
     /// the timer ended its last block. Any context; an interrupt handler
     /// reads `Ok`.
     pub(crate) fn take_last_wait_timed_out() -> Result<(), TimedOut> {
-        PreemptLock::with(|pkey| match Scheduler::current_execution_context() {
+        CorePreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => {
                 if t.take_wait_timed_out(pkey) {
                     Err(TimedOut)

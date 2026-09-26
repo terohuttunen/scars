@@ -9,7 +9,7 @@
 use scars::kernel::exception::set_fault_hook;
 use scars::sync::InterruptLock;
 
-static LOCK: InterruptLock = InterruptLock::new(scars::CoreId::DEFAULT);
+static LOCK: InterruptLock = InterruptLock::new();
 
 #[scars::init]
 fn init() {

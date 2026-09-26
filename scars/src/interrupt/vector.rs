@@ -1,11 +1,13 @@
 use super::{InterruptNumber, MAX_INTERRUPT_NUMBER, RawInterruptHandler};
 use crate::cell::LockedCell;
 use crate::kernel::hal::NUM_CORES;
-use crate::sync::lock::interrupt_lock::{InterruptLock, InterruptLockKey};
+use crate::sync::lock::interrupt_lock::{CoreInterruptLock, CoreInterruptLockKey};
 
 /// One vector table per core.
-static INTERRUPT_VECTORS: [LockedCell<[InterruptVector; MAX_INTERRUPT_NUMBER + 1], InterruptLock>;
-    NUM_CORES] = [const {
+static INTERRUPT_VECTORS: [LockedCell<
+    [InterruptVector; MAX_INTERRUPT_NUMBER + 1],
+    CoreInterruptLock,
+>; NUM_CORES] = [const {
     LockedCell::new(
         [InterruptVector {
             handler_ptr: core::ptr::null(),
@@ -17,7 +19,7 @@ static INTERRUPT_VECTORS: [LockedCell<[InterruptVector; MAX_INTERRUPT_NUMBER + 1
 /// Get the interrupt vector for `number` on the core named by `key`.
 pub(crate) fn get_interrupt_vector(
     number: InterruptNumber,
-    key: InterruptLockKey<'_>,
+    key: CoreInterruptLockKey<'_>,
 ) -> InterruptVector {
     INTERRUPT_VECTORS[key.core.as_usize()].as_array_of_cells()[number as usize].get(key)
 }
@@ -25,7 +27,7 @@ pub(crate) fn get_interrupt_vector(
 /// Set the interrupt vector for `number` on the core named by `key`.
 pub(crate) fn set_interrupt_vector(
     number: InterruptNumber,
-    key: InterruptLockKey<'_>,
+    key: CoreInterruptLockKey<'_>,
     vector: InterruptVector,
 ) {
     INTERRUPT_VECTORS[key.core.as_usize()].as_array_of_cells()[number as usize].set(key, vector)

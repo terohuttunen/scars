@@ -20,13 +20,13 @@ use crate::kernel::{
 use crate::local::LocalStorage;
 use crate::priority::PriorityOpt;
 #[cfg(feature = "priority-inheritance")]
-use crate::sync::InheritanceLock;
+use crate::sync::CoreInheritanceLock;
 #[cfg(any(feature = "raii-locks", feature = "priority-inheritance"))]
 use crate::sync::Protected;
 #[cfg(feature = "raii-locks")]
 use crate::sync::RawCeilingLock;
 use crate::sync::atomic::Ordering;
-use crate::sync::{PreemptLock, PreemptLockKey};
+use crate::sync::{CorePreemptLock, CorePreemptLockKey};
 #[cfg(feature = "execution-time")]
 use crate::time::Duration;
 use core::mem::MaybeUninit;
@@ -150,33 +150,33 @@ pub(crate) struct RawThread {
     pub core: crate::kernel::hal::CoreId,
 
     // Nesting ceiling lock priority
-    pub nesting_lock_priority: LockedCell<PriorityOpt, PreemptLock>,
+    pub nesting_lock_priority: LockedCell<PriorityOpt, CorePreemptLock>,
 
     #[cfg(feature = "priority-inheritance")]
-    pub inherited_priority: LockedCell<PriorityOpt, PreemptLock>,
+    pub inherited_priority: LockedCell<PriorityOpt, CorePreemptLock>,
 
     // Effective priority of the thread. This is the maximum of the base priority and the
     // priority of any lock held by the thread.
-    pub priority: LockedCell<Priority, PreemptLock>,
+    pub priority: LockedCell<Priority, CorePreemptLock>,
 
     // List of scoped ceiling locks which this thread is the current owner of. Ordered in descending
     // ceiling priority order so that list head is always one of the highest priority
     // locks.
     #[cfg(feature = "raii-locks")]
-    pub ceiling_locks: Protected<LinkedList<RawCeilingLock, LockListTag>, PreemptLock>,
+    pub ceiling_locks: Protected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>,
 
     // List of inheritance locks which this thread is the current owner of. Ordered in no particular
     // order.
     #[cfg(feature = "priority-inheritance")]
     pub inheritance_locks:
-        Protected<LinkedList<InheritanceLock, InheritanceLockListTag>, PreemptLock>,
+        Protected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>,
 
     // Thread state that tells in which queue the thread currently is
     //  Stopped: Not in any queue
     //  Ready: In ready queue
     //  Running: Currently running, not in any queue
     //  Blocked: In blocked queue
-    pub state: LockedCell<ThreadExecutionState, PreemptLock>,
+    pub state: LockedCell<ThreadExecutionState, CorePreemptLock>,
 
     // Intrusive linked list entry for inserting the thread into the ready or blocked queue
     #[cfg(feature = "multithreading")]
@@ -191,20 +191,20 @@ pub(crate) struct RawThread {
 
     // Holds reference to the wait queue that the thread is waiting on, if any.
     #[cfg(feature = "multithreading")]
-    pub wait_queue: LockedCell<Option<WaitQueueHandle>, PreemptLock>,
+    pub wait_queue: LockedCell<Option<WaitQueueHandle>, CorePreemptLock>,
 
     // Set by the timer-fire wake path when a deadlined wait expired
     // without a notifier reaching it. Read and cleared by
     // `Scheduler::take_last_wait_timed_out` after the syscall returns.
     #[cfg(feature = "multithreading")]
-    pub wait_timed_out: LockedCell<bool, PreemptLock>,
+    pub wait_timed_out: LockedCell<bool, CorePreemptLock>,
 
     // Deadline the next drain-driven block will arm. Written by the
     // commit site inside `Protected::with_barrier_until` and consumed
     // (reset to `None`) by `Scheduler::block_current`. `None` means
     // "block without a timer."
     #[cfg(feature = "multithreading")]
-    pub pending_block_deadline: LockedCell<Option<Instant>, PreemptLock>,
+    pub pending_block_deadline: LockedCell<Option<Instant>, CorePreemptLock>,
 
     // Event system fields
     pub pending_events: AtomicEvents,
@@ -222,7 +222,7 @@ pub(crate) struct RawThread {
     pub monitor: Option<ExecutionTimeMonitor>,
     // Monitor state, under the owning core's preempt lock.
     #[cfg(feature = "execution-time-monitor")]
-    pub monitor_state: LockedCell<MonitorState, PreemptLock>,
+    pub monitor_state: LockedCell<MonitorState, CorePreemptLock>,
 
     pub local_storage: LocalStorage,
 
@@ -344,7 +344,7 @@ impl RawThread {
 
     /// Observed worst-case execution time across completed windows. Raises
     /// `WrongCore` unless `pkey` is this thread's core's.
-    pub(crate) fn monitor_wcet(&self, pkey: PreemptLockKey<'_>) -> Duration {
+    pub(crate) fn monitor_wcet(&self, pkey: CorePreemptLockKey<'_>) -> Duration {
         pkey.check_core(self.core);
         self.monitor_state.get(pkey).wcet
     }
@@ -354,7 +354,8 @@ impl RawThread {
     /// `InterruptHandlerViolation` from an interrupt handler.
     #[inline(never)]
     fn run_monitor_op(self: Pin<&'static Self>, op: MonitorOp) {
-        PreemptLock::with_core(self.core, |pkey| {
+        hal::check_core(self.core);
+        CorePreemptLock::with(|pkey| {
             let now = self.effective_execution_time();
             let mut state = self.monitor_state.get(pkey);
             match op {
@@ -391,7 +392,7 @@ impl RawThread {
     /// [`KernelTimerHandler`] impl.
     pub(crate) fn set_wakeup_deadline(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         scheduler: Pin<&mut RawScheduler>,
         deadline: Option<Instant>,
     ) {
@@ -430,7 +431,7 @@ impl RawThread {
             // Same-core path: the transition under the owning core's
             // preempt lock, as every later one; then make the thread
             // runnable through this core's scheduler.
-            PreemptLock::with(|pkey| thread.mark_started(pkey));
+            CorePreemptLock::with(|pkey| thread.mark_started(pkey));
             crate::printkln!("Starting thread {}", thread.name);
             crate::kernel::tracing::thread_new(thread.as_thread_ref());
             Scheduler::resume_thread(thread);
@@ -446,7 +447,7 @@ impl RawThread {
     /// `Created` to `Started`; panics on any other state. `pkey` is the
     /// owning core's, which orders the write against a resume through a
     /// [`ThreadRef`] taken before the start.
-    fn mark_started(self: Pin<&Self>, pkey: PreemptLockKey<'_>) {
+    fn mark_started(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) {
         pkey.check_core(self.core);
         if self.state.get(pkey) != ThreadExecutionState::Created {
             panic!("Cannot start thread twice");
@@ -464,7 +465,7 @@ unsafe impl Sync for RawThread {}
 
 impl RawThread {
     #[allow(dead_code)]
-    pub fn get_info(&self, pkey: PreemptLockKey<'_>) -> ThreadInfo {
+    pub fn get_info(&self, pkey: CorePreemptLockKey<'_>) -> ThreadInfo {
         pkey.check_core(self.core);
         let stack_addr = unsafe { self.stack.assume_init_ref() }.bottom_ptr() as *const ();
         let stack_size = unsafe { self.stack.assume_init_ref() }.alloc_size();
@@ -487,7 +488,7 @@ impl RawThread {
     #[cfg(feature = "raii-locks")]
     fn ceiling_locks(
         self: Pin<&Self>,
-    ) -> Pin<&Protected<LinkedList<RawCeilingLock, LockListTag>, PreemptLock>> {
+    ) -> Pin<&Protected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>> {
         unsafe { Pin::map_unchecked(self, |s| &s.ceiling_locks) }
     }
 
@@ -495,14 +496,15 @@ impl RawThread {
     #[cfg(feature = "priority-inheritance")]
     fn inheritance_locks(
         self: Pin<&Self>,
-    ) -> Pin<&Protected<LinkedList<InheritanceLock, InheritanceLockListTag>, PreemptLock>> {
+    ) -> Pin<&Protected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>>
+    {
         unsafe { Pin::map_unchecked(self, |s| &s.inheritance_locks) }
     }
 
     #[cfg(feature = "raii-locks")]
     pub(crate) unsafe fn ceiling_lock_acquired<'key>(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'key>,
+        pkey: CorePreemptLockKey<'key>,
         lock: Pin<&RawCeilingLock>,
     ) {
         pkey.check_core(self.core);
@@ -522,7 +524,7 @@ impl RawThread {
     #[cfg(feature = "raii-locks")]
     pub(crate) unsafe fn ceiling_lock_released<'key>(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'key>,
+        pkey: CorePreemptLockKey<'key>,
         lock: Pin<&RawCeilingLock>,
     ) {
         pkey.check_core(self.core);
@@ -540,8 +542,8 @@ impl RawThread {
     #[cfg(feature = "priority-inheritance")]
     pub(crate) unsafe fn inheritance_lock_acquired<'key>(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'key>,
-        lock: Pin<&InheritanceLock>,
+        pkey: CorePreemptLockKey<'key>,
+        lock: Pin<&CoreInheritanceLock>,
     ) {
         pkey.check_core(self.core);
         if self.held_ceiling(pkey).is_some() {
@@ -557,8 +559,8 @@ impl RawThread {
     #[cfg(feature = "priority-inheritance")]
     pub(crate) unsafe fn inheritance_lock_released<'key>(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'key>,
-        lock: Pin<&InheritanceLock>,
+        pkey: CorePreemptLockKey<'key>,
+        lock: Pin<&CoreInheritanceLock>,
     ) {
         pkey.check_core(self.core);
         let became_empty = self.inheritance_locks().with_pin_key(pkey, |_, mut list| {
@@ -581,7 +583,7 @@ impl RawThread {
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn inherit_priority<'key>(
         self: Pin<&'static Self>,
-        pkey: PreemptLockKey<'key>,
+        pkey: CorePreemptLockKey<'key>,
         priority: Priority,
     ) {
         pkey.check_core(self.core);
@@ -601,7 +603,10 @@ impl RawThread {
 
     /// The highest ceiling the thread holds: of its open nesting section
     /// and of every scoped ceiling lock it owns. `None` with neither.
-    pub(crate) fn held_ceiling<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> PriorityOpt {
+    pub(crate) fn held_ceiling<'key>(
+        self: Pin<&Self>,
+        pkey: CorePreemptLockKey<'key>,
+    ) -> PriorityOpt {
         pkey.check_core(self.core);
         let held = self.nesting_lock_priority.get(pkey);
 
@@ -626,7 +631,7 @@ impl RawThread {
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn holds_inheritance_lock<'key>(
         self: Pin<&Self>,
-        pkey: PreemptLockKey<'key>,
+        pkey: CorePreemptLockKey<'key>,
     ) -> bool {
         pkey.check_core(self.core);
         self.inheritance_locks()
@@ -638,7 +643,7 @@ impl RawThread {
     /// A thread can temporary boost its priority by acquiring locks. If a thread
     /// owns any locks, the highest owned lock priority will be returned; otherwise,
     /// returns the thread base priority.
-    pub(crate) fn priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> Priority {
+    pub(crate) fn priority<'key>(self: Pin<&Self>, pkey: CorePreemptLockKey<'key>) -> Priority {
         pkey.check_core(self.core);
         self.priority.get(pkey)
     }
@@ -650,7 +655,10 @@ impl RawThread {
     /// commits, so it must not order the queue (it would make every
     /// new waiter sort ahead of the already-blocked ones).
     #[cfg(feature = "multithreading")]
-    pub(crate) fn waiting_priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> Priority {
+    pub(crate) fn waiting_priority<'key>(
+        self: Pin<&Self>,
+        pkey: CorePreemptLockKey<'key>,
+    ) -> Priority {
         pkey.check_core(self.core);
         #[cfg(feature = "raii-locks")]
         let scoped =
@@ -667,7 +675,7 @@ impl RawThread {
         p
     }
 
-    fn update_priority<'key>(self: Pin<&Self>, pkey: PreemptLockKey<'key>) -> bool {
+    fn update_priority<'key>(self: Pin<&Self>, pkey: CorePreemptLockKey<'key>) -> bool {
         pkey.check_core(self.core);
         let lock_priority = self.held_ceiling(pkey);
 
@@ -683,7 +691,7 @@ impl RawThread {
         self: Pin<&Self>,
         new_priority: Priority,
     ) -> PriorityOpt {
-        PreemptLock::with(|pkey| {
+        CorePreemptLock::with(|pkey| {
             pkey.check_core(self.core);
             let old_priority = self.nesting_lock_priority.get(pkey);
 
@@ -701,7 +709,7 @@ impl RawThread {
     }
 
     pub(crate) fn set_nesting_lock_priority(self: Pin<&Self>, new_priority: PriorityOpt) {
-        PreemptLock::with(|pkey| {
+        CorePreemptLock::with(|pkey| {
             pkey.check_core(self.core);
             self.nesting_lock_priority.set(pkey, new_priority);
             self.update_priority(pkey);
@@ -723,14 +731,14 @@ impl RawThread {
     /// enqueued this thread on the wait list referenced by `handle`;
     /// the commit then fires via
     /// `Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT)`.
-    pub(crate) fn arm_wait(&self, pkey: PreemptLockKey<'_>, handle: WaitQueueHandle) {
+    pub(crate) fn arm_wait(&self, pkey: CorePreemptLockKey<'_>, handle: WaitQueueHandle) {
         pkey.check_core(self.core);
         self.wait_queue.set(pkey, Some(handle));
     }
 
     /// Clear `wait_queue`. Used by the scheduler wake paths after a
     /// successful `try_remove` on the handle returned by `arm_wait`.
-    pub(crate) fn disarm_wait(&self, pkey: PreemptLockKey<'_>) {
+    pub(crate) fn disarm_wait(&self, pkey: CorePreemptLockKey<'_>) {
         pkey.check_core(self.core);
         self.wait_queue.set(pkey, None);
     }
@@ -738,13 +746,13 @@ impl RawThread {
     /// Set the per-thread "wait timed out" flag. Called from the
     /// timer-fire wake path and from `wait_current_thread_until` to
     /// reset before the suspend.
-    pub(crate) fn set_wait_timed_out(&self, pkey: PreemptLockKey<'_>, value: bool) {
+    pub(crate) fn set_wait_timed_out(&self, pkey: CorePreemptLockKey<'_>, value: bool) {
         pkey.check_core(self.core);
         self.wait_timed_out.set(pkey, value);
     }
 
     /// Read and clear the per-thread "wait timed out" flag.
-    pub(crate) fn take_wait_timed_out(&self, pkey: PreemptLockKey<'_>) -> bool {
+    pub(crate) fn take_wait_timed_out(&self, pkey: CorePreemptLockKey<'_>) -> bool {
         pkey.check_core(self.core);
         self.wait_timed_out.replace(pkey, false)
     }
@@ -753,7 +761,7 @@ impl RawThread {
     /// to mean "no timer."
     pub(crate) fn set_pending_block_deadline(
         &self,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         deadline: Option<Instant>,
     ) {
         pkey.check_core(self.core);
@@ -763,7 +771,10 @@ impl RawThread {
     /// Read the pending-block deadline and reset to `None` so the
     /// no-deadline path doesn't have to write the cell between
     /// commits.
-    pub(crate) fn take_pending_block_deadline(&self, pkey: PreemptLockKey<'_>) -> Option<Instant> {
+    pub(crate) fn take_pending_block_deadline(
+        &self,
+        pkey: CorePreemptLockKey<'_>,
+    ) -> Option<Instant> {
         pkey.check_core(self.core);
         self.pending_block_deadline.replace(pkey, None)
     }
@@ -824,7 +835,7 @@ impl KernelTimerHandler for RawThread {
     fn on_expire(
         this: Pin<&'static Self>,
         mut sched: Pin<&mut RawScheduler>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
     ) {
         if sched.as_mut().try_wakeup_thread(pkey, this).is_err() {
             // Wait-list lock unavailable; route through the work queue.
@@ -840,7 +851,7 @@ impl PendingWorkHandler for RawThread {
     #[cfg_attr(not(feature = "multithreading"), allow(unused_mut, unused_variables))]
     fn complete(
         this: Pin<&'static Self>,
-        pkey: PreemptLockKey<'_>,
+        pkey: CorePreemptLockKey<'_>,
         mut sched: Pin<&mut RawScheduler>,
         ops: u32,
     ) -> bool {

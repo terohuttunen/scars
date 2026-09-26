@@ -65,10 +65,12 @@ pub use ::portable_atomic as atomic;
 
 pub use critical_section::{self, CriticalSection};
 
-pub use lock::{
-    CeilingLock, CoreCeilingLock, CoreInterruptLock, CorePreemptLock, InterruptLock,
-    InterruptLockKey, LockOps, LockResult, NestingLock, PreemptLock, PreemptLockKey,
-    RawCeilingLock, ScopedLock, SpinLock, TryLockError, TryLockResult, Unlock,
-};
 #[cfg(feature = "priority-inheritance")]
-pub use lock::{CoreInheritanceLock, InheritanceLock};
+pub(crate) use lock::CoreInheritanceLock;
+#[cfg(feature = "priority-inheritance")]
+pub use lock::InheritanceLock;
+pub use lock::{
+    CeilingLock, InterruptLock, InterruptLockKey, LockOps, LockResult, NestingLock, PreemptLock,
+    PreemptLockKey, RawCeilingLock, ScopedLock, SpinLock, TryLockError, TryLockResult, Unlock,
+};
+pub(crate) use lock::{CoreCeilingLock, CoreInterruptLock, CorePreemptLock, CorePreemptLockKey};

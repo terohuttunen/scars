@@ -2,11 +2,11 @@
 //!
 //! ```ignore
 //! use scars::prelude::*;
-//! use scars::sync::{CoreCeilingLock, Semaphore};
+//! use scars::sync::{CeilingLock, Semaphore};
 //!
 //! const CEILING: Priority = Priority::thread(5);
 //!
-//! static SLOTS: Semaphore<CoreCeilingLock<CEILING>> = Semaphore::new(0);
+//! static SLOTS: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 //!
 //! // Producer
 //! SLOTS.release();

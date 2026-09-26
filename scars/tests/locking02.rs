@@ -4,7 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
-use scars::sync::CoreCeilingLock;
+use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -52,7 +52,7 @@ fn init() {
     LOW_THREAD
         .init(LOW_STACK.init())
         .attach(move || {
-            let lock: CoreCeilingLock<CEILING> = CoreCeilingLock::new();
+            let lock: CeilingLock<CEILING> = CeilingLock::new();
 
             // Low priority thread raises its priority with a ceiling lock
             let pinned = core::pin::pin!(lock);
