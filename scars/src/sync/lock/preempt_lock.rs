@@ -1,4 +1,4 @@
-use super::{LockOps, NestingLock, ScopedLock, TryLockError};
+use super::{NestingLock, TryLockError};
 use crate::kernel::hal::{
     self, CoreId, CoreToken, NUM_CORES, acquire_local_lock, pend_service_call, release_local_lock,
 };
@@ -54,27 +54,14 @@ impl<'lock> PreemptLockKey<'lock> {
     }
 }
 
-/// CORE-erased preempt-lock primitive. Mirrors [`CorePreemptLock<CORE>`]
-/// but stores the core affinity at runtime (`pub core: u8`) instead of
-/// as a const generic.
-///
-/// The actual preempt-lock state lives in the per-core `PREEMPT_LOCK`
-/// static array; the `PreemptLock` instance itself only carries the
-/// runtime `core` so instance-based `.lock()` can perform a wrong-core
-/// check.
-///
-/// Two complementary APIs:
-///
-/// - **Static**: [`PreemptLock::with`] / [`PreemptLock::try_with`]
-///   take no instance; they acquire the *calling core's* preempt lock
-///   and yield a [`PreemptLockKey`] with `core = CoreId::current()`.
-///   This is the nesting-lock-style API used throughout kernel
-///   internals.
-///
-/// - **Instance**: [`PreemptLock::lock`] / [`PreemptLock::try_lock`]
-///   act on an owned `PreemptLock` instance, check
-///   `CoreId::current() == self.core`, and return a
-///   [`PreemptLockGuard`] that releases on drop.
+/// CORE-erased preempt-lock primitive. An instance records its core in
+/// `core`; the preempt-lock state lives in the per-core `PREEMPT_LOCK`
+/// static array. [`PreemptLock::with`] / [`PreemptLock::try_with`]
+/// acquire the calling core's preempt lock and yield a
+/// [`PreemptLockKey`] with `core = CoreId::current()`;
+/// [`with_core`](Self::with_core) / [`try_with_core`](Self::try_with_core)
+/// check the calling core against their `core` argument before
+/// acquiring. Acquisitions nest and release in reverse order.
 pub struct PreemptLock {
     pub core: CoreId,
 }
@@ -82,48 +69,6 @@ pub struct PreemptLock {
 impl PreemptLock {
     pub const fn new(core: CoreId) -> Self {
         Self { core }
-    }
-
-    pub fn lock(&self) -> PreemptLockGuard<'_> {
-        hal::check_core(self.core);
-        unsafe { self.lock_unchecked() }
-    }
-
-    pub fn try_lock(&self) -> Result<PreemptLockGuard<'_>, TryLockError> {
-        hal::check_core(self.core);
-        unsafe { self.try_lock_unchecked() }
-    }
-
-    /// Acquire the preempt lock without the wrong-core check.
-    ///
-    /// # Safety
-    ///
-    /// Caller must ensure `CoreId::current() == self.core`. Use a
-    /// CORE-typed wrapper ([`CorePreemptLock<CORE>`]) that vends a
-    /// [`CoreToken<CORE>`] for a safe entry point.
-    #[inline(always)]
-    pub unsafe fn lock_unchecked(&self) -> PreemptLockGuard<'_> {
-        let restore_state = unsafe { acquire_nesting_lock_inner() };
-        PreemptLockGuard {
-            _lock: PhantomData,
-            restore_state: Some(restore_state),
-        }
-    }
-
-    /// Try-acquire without the wrong-core check.
-    ///
-    /// # Safety
-    ///
-    /// Caller must ensure `CoreId::current() == self.core`.
-    #[inline(always)]
-    pub unsafe fn try_lock_unchecked(&self) -> Result<PreemptLockGuard<'_>, TryLockError> {
-        match unsafe { try_acquire_nesting_lock_inner() } {
-            Ok(restore_state) => Ok(PreemptLockGuard {
-                _lock: PhantomData,
-                restore_state: Some(restore_state),
-            }),
-            Err(err) => Err(err),
-        }
     }
 
     #[inline(always)]
@@ -166,19 +111,6 @@ impl PreemptLock {
                 Ok(result)
             }
             Err(err) => Err(err),
-        }
-    }
-}
-
-pub struct PreemptLockGuard<'lock> {
-    _lock: PhantomData<&'lock PreemptLock>,
-    restore_state: Option<PreemptLockRestoreState>,
-}
-
-impl<'lock> Drop for PreemptLockGuard<'lock> {
-    fn drop(&mut self) {
-        if let Some(state) = self.restore_state.take() {
-            unsafe { release_nesting_lock_inner(state) };
         }
     }
 }
@@ -236,18 +168,6 @@ impl NestingLock for PreemptLock {
     }
 }
 
-impl LockOps for PreemptLock {
-    type Guard<'lock> = PreemptLockGuard<'lock>;
-
-    fn lock(&self) -> Self::Guard<'_> {
-        self.lock()
-    }
-
-    fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError> {
-        self.try_lock()
-    }
-}
-
 pub type PreemptLockRestoreState = sealed::PreemptLockRestoreState;
 
 #[inline]
@@ -295,9 +215,10 @@ impl<'lock, const CORE: CoreId> CorePreemptLockKey<'lock, CORE> {
 }
 
 /// CORE-typed wrapper over [`PreemptLock`]. `CorePreemptLock::<CORE>::new()`
-/// constructs a `PreemptLock::new(CORE)`; lock operations delegate to
-/// the inner. The wrapper adds the static [`CoreToken<CORE>`]
-/// wrong-core check at the API entry.
+/// constructs a `PreemptLock::new(CORE)`. [`with`](Self::with) /
+/// [`try_with`](Self::try_with) check the calling core against `CORE`
+/// through a [`CoreToken<CORE>`] and acquire the calling core's preempt
+/// lock.
 #[repr(transparent)]
 pub struct CorePreemptLock<const CORE: CoreId = { CoreId::DEFAULT }> {
     inner: PreemptLock,
@@ -308,23 +229,6 @@ impl<const CORE: CoreId> CorePreemptLock<CORE> {
         Self {
             inner: PreemptLock::new(CORE),
         }
-    }
-
-    pub fn lock(&self) -> CorePreemptLockGuard<'_, CORE> {
-        let _core = CoreToken::<CORE>::current();
-        // SAFETY: `CoreToken::<CORE>::current()` verified
-        // `CoreId::current() == CORE`, and `self.inner.core == CORE`
-        // by construction (`Self::new()` reflects CORE into the inner).
-        // Hence `CoreId::current() == self.inner.core`.
-        let inner = unsafe { self.inner.lock_unchecked() };
-        CorePreemptLockGuard { _inner: inner }
-    }
-
-    pub fn try_lock(&self) -> Result<CorePreemptLockGuard<'_, CORE>, TryLockError> {
-        let _core = CoreToken::<CORE>::current();
-        // SAFETY: same as `lock`.
-        let inner = unsafe { self.inner.try_lock_unchecked() }?;
-        Ok(CorePreemptLockGuard { _inner: inner })
     }
 
     /// Enter a preempt-locked section, asserting the calling core matches
@@ -379,22 +283,6 @@ impl<const CORE: CoreId> CorePreemptLock<CORE> {
 unsafe impl<const CORE: CoreId> Send for CorePreemptLock<CORE> {}
 unsafe impl<const CORE: CoreId> Sync for CorePreemptLock<CORE> {}
 
-impl<const CORE: CoreId> LockOps for CorePreemptLock<CORE> {
-    type Guard<'lock> = CorePreemptLockGuard<'lock, CORE>;
-
-    fn lock(&self) -> Self::Guard<'_> {
-        self.lock()
-    }
-
-    fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError> {
-        self.try_lock()
-    }
-}
-
-impl<const CORE: CoreId> ScopedLock for CorePreemptLock<CORE> {
-    const DEFAULT: Self = Self::new();
-}
-
 impl<const CORE: CoreId> NestingLock for CorePreemptLock<CORE> {
     type Key<'a> = CorePreemptLockKey<'a, CORE>;
 
@@ -409,16 +297,6 @@ impl<const CORE: CoreId> NestingLock for CorePreemptLock<CORE> {
     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {
         unsafe { CorePreemptLockKey::new() }
     }
-}
-
-pub struct CorePreemptLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
-    // Holds the bare guard directly; Drop runs through it for the
-    // actual `release_nesting_lock_inner` call. The const `CORE`
-    // parameter is a type-level witness that the guard came from a
-    // CORE-typed entry point. Underscored because the release happens
-    // entirely in the inner guard's `Drop`: the field is never read,
-    // but removing it would leave the lock held.
-    _inner: PreemptLockGuard<'lock>,
 }
 
 // Non-generic free functions holding the actual preempt-lock logic.

@@ -32,11 +32,12 @@
 //!   the core in its type, and a cell keyed by it needs no check of its
 //!   own.
 //! - The erased form ([`PreemptLock`], [`InterruptLock`],
-//!   [`CeilingLock<CEILING>`]) stores the core at runtime. An instance
-//!   (`lock`, `try_lock`) checks it against the calling core;
-//!   `with_core` / `try_with_core` do the same without an instance;
-//!   `with` runs on the calling core and excludes contexts on that core
-//!   alone.
+//!   [`CeilingLock<CEILING>`]) stores the core at runtime. An
+//!   [`InterruptLock`] or [`CeilingLock<CEILING>`] instance (`lock`,
+//!   `try_lock`) checks it against the calling core; `with_core` /
+//!   `try_with_core` check the calling core against their `core`
+//!   argument, without an instance; `with` runs on the calling core and
+//!   excludes contexts on that core alone.
 //!   Its key carries `core` as a field, and an object bound to a core
 //!   checks every erased key it takes with `key.check_core(self.core)`.
 //!   The typed key converts with `erase()`, the erased key with
