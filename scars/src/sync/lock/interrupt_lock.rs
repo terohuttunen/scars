@@ -2,68 +2,16 @@ use super::{LockOps, NestingLock, ScopedLock, TryLockError, Unlock};
 use crate::kernel::hal::{self, CoreId, CoreToken, acquire_local_lock, release_local_lock};
 use crate::sync::atomic::{AtomicBool, Ordering};
 use core::marker::PhantomData;
-use core::pin::Pin;
 
-/// CORE-erased interrupt-lock primitive. The core affinity is stored at
-/// runtime, in `core`.
-///
-/// Two complementary APIs:
-///
-/// - **Static**: [`CoreInterruptLock::with`] / [`CoreInterruptLock::try_with`]
-///   take no instance; they acquire the *calling core's* interrupt
-///   lock and yield an [`CoreInterruptLockKey`] with `core =
-///   CoreId::current()`. This is the nesting-lock-style API used by
-///   `LockedCell<_, CoreInterruptLock>` field types (e.g.
-///   `EventTimer.pending`).
-///
-/// - **Instance**: [`CoreInterruptLock::lock`] / [`CoreInterruptLock::try_lock`]
-///   act on an owned `CoreInterruptLock` instance. They check
-///   `CoreId::current() == self.core` before acquiring; the returned
-///   [`CoreInterruptLockGuard`] releases on drop.
-pub(crate) struct CoreInterruptLock {
-    owned: AtomicBool,
-    pub core: CoreId,
-}
+/// CORE-erased interrupt-lock key type, for the cells of the kernel's
+/// per-core objects. [`CoreInterruptLock::with`] /
+/// [`CoreInterruptLock::try_with`] acquire the calling core's interrupt
+/// lock and yield a [`CoreInterruptLockKey`] with
+/// `core = CoreId::current()`; [`with_core`](Self::with_core) checks the
+/// calling core against its `core` argument before acquiring.
+pub(crate) struct CoreInterruptLock;
 
 impl CoreInterruptLock {
-    pub const fn new(core: CoreId) -> Self {
-        Self {
-            owned: AtomicBool::new(false),
-            core,
-        }
-    }
-
-    // SAFETY: caller must pair with `release_scoped_lock`.
-    unsafe fn acquire_scoped_lock(self: Pin<&Self>) {
-        unsafe { acquire_interrupt_lock_inner() };
-        if self.owned.swap(true, Ordering::Relaxed) {
-            crate::runtime_error!(RuntimeError::RecursiveLock);
-        }
-    }
-
-    unsafe fn release_scoped_lock(self: Pin<&Self>) {
-        if self.owned.swap(false, Ordering::Relaxed) {
-            unsafe { release_interrupt_lock_inner() };
-        }
-    }
-
-    pub fn lock(&self) -> CoreInterruptLockGuard<'_> {
-        hal::check_core(self.core);
-        // `CoreInterruptLock` is `Unpin`: it holds no address-sensitive
-        // state, so the pinned receiver its internals take needs no
-        // immovability proof.
-        let this = Pin::new(self);
-        unsafe { this.acquire_scoped_lock() };
-        CoreInterruptLockGuard {
-            lock: this,
-            _phantom: PhantomData,
-        }
-    }
-
-    pub fn try_lock(&self) -> Result<CoreInterruptLockGuard<'_>, TryLockError> {
-        Ok(self.lock())
-    }
-
     pub fn with<R>(f: impl FnOnce(CoreInterruptLockKey<'_>) -> R) -> R {
         unsafe { acquire_interrupt_lock_inner() };
         let key = unsafe { CoreInterruptLockKey::new(CoreId::current()) };
@@ -86,25 +34,6 @@ impl CoreInterruptLock {
     }
 }
 
-unsafe impl Send for CoreInterruptLock {}
-unsafe impl Sync for CoreInterruptLock {}
-
-impl LockOps for CoreInterruptLock {
-    type Guard<'lock> = CoreInterruptLockGuard<'lock>;
-
-    fn lock(&self) -> Self::Guard<'_> {
-        self.lock()
-    }
-
-    fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError> {
-        self.try_lock()
-    }
-}
-
-impl ScopedLock for CoreInterruptLock {
-    const DEFAULT: Self = Self::new(CoreId::DEFAULT);
-}
-
 impl NestingLock for CoreInterruptLock {
     type Key<'a> = CoreInterruptLockKey<'a>;
 
@@ -118,33 +47,6 @@ impl NestingLock for CoreInterruptLock {
 
     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {
         unsafe { CoreInterruptLockKey::new(CoreId::current()) }
-    }
-}
-
-pub(crate) struct CoreInterruptLockGuard<'lock> {
-    lock: Pin<&'lock CoreInterruptLock>,
-    _phantom: PhantomData<*const ()>,
-}
-
-impl<'lock> Drop for CoreInterruptLockGuard<'lock> {
-    fn drop(&mut self) {
-        unsafe {
-            self.lock.release_scoped_lock();
-        }
-    }
-}
-
-impl<'lock> Unlock for CoreInterruptLockGuard<'lock> {
-    unsafe fn unlock(&mut self) {
-        unsafe {
-            self.lock.release_scoped_lock();
-        }
-    }
-
-    fn relock(&mut self) {
-        // Re-acquire in place: `Drop` still performs the release, so
-        // this must not mint a second guard.
-        unsafe { self.lock.acquire_scoped_lock() };
     }
 }
 
@@ -187,15 +89,41 @@ impl<'lock> CoreInterruptLockKey<'lock> {
 /// [`try_with_core`](Self::try_with_core),
 /// [`lock_with_core`](Self::lock_with_core) and
 /// [`try_lock_with_core`](Self::try_lock_with_core) take that token.
-#[repr(transparent)]
 pub struct InterruptLock<const CORE: CoreId = { CoreId::DEFAULT }> {
-    inner: CoreInterruptLock,
+    /// Set while a guard holds the lock. Swapped by `acquire_scoped_lock`
+    /// and `release_scoped_lock` on `CORE` alone, with its interrupts
+    /// masked, so `Relaxed` suffices.
+    owned: AtomicBool,
 }
 
 impl<const CORE: CoreId> InterruptLock<CORE> {
     pub const fn new() -> InterruptLock<CORE> {
         InterruptLock {
-            inner: CoreInterruptLock::new(CORE),
+            owned: AtomicBool::new(false),
+        }
+    }
+
+    /// Mask interrupts and mark the lock held. Raises `RecursiveLock` when
+    /// a guard holds it already.
+    ///
+    /// # Safety
+    /// On `CORE`; paired with one `release_scoped_lock`.
+    unsafe fn acquire_scoped_lock(&self) {
+        // SAFETY: the caller's pairing, through `release_scoped_lock`.
+        unsafe { acquire_interrupt_lock_inner() };
+        if self.owned.swap(true, Ordering::Relaxed) {
+            crate::runtime_error!(RuntimeError::RecursiveLock);
+        }
+    }
+
+    /// Release a held lock; a lock no guard holds is left alone.
+    ///
+    /// # Safety
+    /// On `CORE`, the core of the acquisition.
+    unsafe fn release_scoped_lock(&self) {
+        if self.owned.swap(false, Ordering::Relaxed) {
+            // SAFETY: pairs with the acquisition that set `owned`.
+            unsafe { release_interrupt_lock_inner() };
         }
     }
 
@@ -223,10 +151,11 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
     }
 
     fn lock_internal(&self) -> InterruptLockGuard<'_, CORE> {
-        let inner = unsafe { Pin::new_unchecked(&self.inner) };
-        unsafe { inner.acquire_scoped_lock() };
+        // SAFETY: every caller proved the calling core is `CORE`; the
+        // guard's release pairs with the acquisition.
+        unsafe { self.acquire_scoped_lock() };
         InterruptLockGuard {
-            lock: inner,
+            lock: self,
             _phantom: PhantomData,
         }
     }
@@ -323,17 +252,16 @@ impl<const CORE: CoreId> NestingLock for InterruptLock<CORE> {
     }
 }
 
+/// Holds an [`InterruptLock`]; releases it on drop. `!Send` and
+/// `!Sync`: the release runs on `CORE`.
 pub struct InterruptLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
-    // Holds the inner `CoreInterruptLock` directly so Drop can delegate to
-    // its `release_scoped_lock`; the const `CORE` parameter stays only
-    // as a type-level witness that the guard came from a CORE-typed
-    // entry point.
-    lock: Pin<&'lock CoreInterruptLock>,
+    lock: &'lock InterruptLock<CORE>,
     _phantom: PhantomData<*const ()>,
 }
 
 impl<'lock, const CORE: CoreId> Drop for InterruptLockGuard<'lock, CORE> {
     fn drop(&mut self) {
+        // SAFETY: the guard is `!Send`, so this runs on `CORE`.
         unsafe {
             self.lock.release_scoped_lock();
         }
@@ -342,13 +270,16 @@ impl<'lock, const CORE: CoreId> Drop for InterruptLockGuard<'lock, CORE> {
 
 impl<'lock, const CORE: CoreId> Unlock for InterruptLockGuard<'lock, CORE> {
     unsafe fn unlock(&mut self) {
+        // SAFETY: as in `drop`.
         unsafe {
             self.lock.release_scoped_lock();
         }
     }
 
     fn relock(&mut self) {
-        // Re-acquire in place; see `CoreInterruptLockGuard::relock`.
+        // Re-acquire in place: `Drop` still performs the release, so
+        // this must not mint a second guard.
+        // SAFETY: as in `drop`; the guard's release pairs with it.
         unsafe { self.lock.acquire_scoped_lock() };
     }
 }
@@ -445,7 +376,7 @@ mod tests {
     fn out_of_order_release_restores_at_the_last() {
         crate::khal::set_interrupts_enabled(true);
 
-        let lock = CoreInterruptLock::new(CoreId::current());
+        let lock: InterruptLock = InterruptLock::new();
         let first = lock.lock();
         // SAFETY: paired with the release below.
         unsafe { acquire_local_lock() };

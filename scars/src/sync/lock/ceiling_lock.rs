@@ -115,7 +115,6 @@ use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 #[cfg(feature = "raii-locks")]
 use core::pin::Pin;
-use pin_project::pin_project;
 
 /// Immediate priority ceiling lock, bound to one core.
 ///
@@ -653,214 +652,6 @@ pub struct CeilingLockRestoreState {
     saved_ceiling: PriorityOpt,
 }
 
-/// CORE-erased ceiling lock primitive. `CEILING` is typed (the ceiling
-/// priority is a compile-time constant), but the core affinity is
-/// stored at runtime (`raw.core`).
-///
-/// Two complementary APIs:
-///
-/// - **Static**: [`CoreCeilingLock::with`] / [`CoreCeilingLock::try_with`]
-///   take no instance; they raise the calling core's ceiling without
-///   instance state, and exclude contexts on that core alone. The
-///   acquire-side check enforces the priority ceiling protocol against
-///   the calling thread/interrupt priority.
-///
-/// - **Instance**: [`CoreCeilingLock::lock`] / [`CoreCeilingLock::try_lock`]
-///   act on an owned `CoreCeilingLock` instance; check
-///   `CoreId::current() == self.raw.core` before acquiring; return a
-///   [`CoreCeilingLockGuard`] that releases on drop.
-///
-/// `CEILING` is a thread priority or an interrupt priority up to
-/// `MAX_INTERRUPT_PRIORITY`; both APIs assert it at compile time.
-#[pin_project]
-pub(crate) struct CoreCeilingLock<const CEILING: Priority> {
-    #[pin]
-    raw: RawCeilingLock,
-}
-
-impl<const CEILING: Priority> CoreCeilingLock<CEILING> {
-    /// Fails compilation where evaluated for an unsupported `CEILING`.
-    const CEILING_SUPPORTED: () = assert!(
-        CEILING.is_supported(),
-        "Ceiling priority must be at most MAX_INTERRUPT_PRIORITY"
-    );
-
-    #[cfg(feature = "raii-locks")]
-    pub const fn new(core: CoreId) -> Self {
-        let () = Self::CEILING_SUPPORTED;
-        Self {
-            raw: RawCeilingLock::new(CEILING, core),
-        }
-    }
-
-    /// Acquire and return the guard. Raises `WrongCore` off `raw.core`,
-    /// and the errors of [`RawCeilingLock`]'s acquisition.
-    #[cfg(feature = "raii-locks")]
-    pub fn lock(self: Pin<&Self>) -> CoreCeilingLockGuard<'_, CEILING> {
-        crate::kernel::hal::check_core(self.raw.core);
-        // SAFETY: the core was checked.
-        unsafe { self.lock_unchecked() }
-    }
-
-    /// Acquire without the wrong-core check.
-    ///
-    /// # Safety
-    /// `CoreId::current() == self.raw.core`. [`CeilingLock`] proves
-    /// it through a [`CoreToken<CORE>`].
-    #[cfg(feature = "raii-locks")]
-    #[inline(always)]
-    pub unsafe fn lock_unchecked(self: Pin<&Self>) -> CoreCeilingLockGuard<'_, CEILING> {
-        let this = self.project_ref();
-        // SAFETY: the caller's guarantee.
-        let raw_guard = unsafe { this.raw.lock() };
-        CoreCeilingLockGuard { raw: raw_guard }
-    }
-
-    /// Release without a guard.
-    ///
-    /// # Safety
-    /// `CoreId::current() == self.raw.core`.
-    #[cfg(feature = "raii-locks")]
-    pub unsafe fn unlock(self: Pin<&Self>) {
-        let this = self.project_ref();
-        // SAFETY: the caller's guarantee.
-        unsafe {
-            this.raw.release_scoped_lock();
-        }
-    }
-
-    /// Run `f` with the calling core's ceiling raised to `CEILING`.
-    /// Raises `CeilingPriorityViolation` when the caller's active
-    /// priority is above `CEILING`, `IdleThreadCeilingLock` from the
-    /// idle thread, and `CeilingLockNotAllowed` from a thread holding an
-    /// inheritance lock.
-    #[inline(always)]
-    pub fn with<R>(f: impl FnOnce(CoreCeilingLockKey<'_, CEILING>) -> R) -> R {
-        let () = Self::CEILING_SUPPORTED;
-        let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
-        // SAFETY: the section is the calling core's.
-        let key = unsafe { CoreCeilingLockKey::new() };
-
-        let result = f(key);
-
-        // SAFETY: the state of the section entered above; `f` returned,
-        // so every section it opened is closed.
-        unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
-        result
-    }
-
-    /// [`with`](Self::with), or `WouldBlock` on a ceiling violation.
-    #[inline(always)]
-    pub fn try_with<R>(
-        f: impl FnOnce(CoreCeilingLockKey<'_, CEILING>) -> R,
-    ) -> Result<R, TryLockError> {
-        let () = Self::CEILING_SUPPORTED;
-        let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
-            .map_err(|_| TryLockError::WouldBlock)?;
-        // SAFETY: the section is the calling core's.
-        let key = unsafe { CoreCeilingLockKey::new() };
-        let result = f(key);
-        // SAFETY: as in `with`.
-        unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
-        Ok(result)
-    }
-}
-
-#[cfg(feature = "raii-locks")]
-pub(crate) struct CoreCeilingLockGuard<'lock, const CEILING: Priority> {
-    raw: RawCeilingLockGuard<'lock>,
-}
-
-#[cfg(feature = "raii-locks")]
-impl<'lock, const CEILING: Priority> Unlock for CoreCeilingLockGuard<'lock, CEILING> {
-    unsafe fn unlock(&mut self) {
-        // SAFETY: the raw guard's own contract.
-        unsafe {
-            self.raw.unlock();
-        }
-    }
-
-    fn relock(&mut self) {
-        self.raw.relock();
-    }
-}
-
-#[cfg(feature = "raii-locks")]
-impl<const CEILING: Priority> LockOps for CoreCeilingLock<CEILING> {
-    type Guard<'guard> = CoreCeilingLockGuard<'guard, CEILING>;
-
-    fn lock(&self) -> Self::Guard<'_> {
-        // SAFETY: the lock is linked into the owner's ceiling-lock list
-        // only while held, and the returned guard carries this borrow
-        // for exactly that long, so it cannot move while the list
-        // points at it.
-        let this = unsafe { Pin::new_unchecked(self) };
-        this.lock()
-    }
-
-    fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
-        Ok(self.lock())
-    }
-}
-
-#[cfg(feature = "raii-locks")]
-impl<const CEILING: Priority> ScopedLock for CoreCeilingLock<CEILING> {
-    const DEFAULT: Self = Self::new(CoreId::DEFAULT);
-}
-
-impl<const CEILING: Priority> NestingLock for CoreCeilingLock<CEILING> {
-    type Key<'guard> = CoreCeilingLockKey<'guard, CEILING>;
-
-    fn with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> R {
-        Self::with(f)
-    }
-
-    fn try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
-        Self::try_with(f)
-    }
-
-    fn kernel_try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
-        let restore_state = RawCeilingLock::kernel_try_acquire_nesting_lock(CEILING)
-            .map_err(|_| TryLockError::WouldBlock)?;
-        // SAFETY: the section is the calling core's.
-        let key = unsafe { CoreCeilingLockKey::new() };
-        let result = f(key);
-        // SAFETY: as in `CoreCeilingLock::with`.
-        unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
-        Ok(result)
-    }
-
-    unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {
-        // SAFETY: the trait's contract: a section is open on the calling
-        // core.
-        unsafe { CoreCeilingLockKey::new() }
-    }
-}
-
-unsafe impl<const CEILING: Priority> Send for CoreCeilingLock<CEILING> {}
-unsafe impl<const CEILING: Priority> Sync for CoreCeilingLock<CEILING> {}
-
-/// Proof of a ceiling section at `CEILING` on the calling core. The
-/// section excludes contexts on that core alone.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CoreCeilingLockKey<'lock, const CEILING: Priority> {
-    /// `!Send` and `!Sync`: a key proves a fact about the calling
-    /// context alone.
-    _private: PhantomData<*const &'lock ()>,
-}
-
-impl<'key, const CEILING: Priority> CoreCeilingLockKey<'key, CEILING> {
-    /// # Safety
-    /// The caller must be inside a ceiling section at `CEILING` on the
-    /// calling core.
-    #[inline(always)]
-    pub unsafe fn new() -> Self {
-        CoreCeilingLockKey {
-            _private: PhantomData,
-        }
-    }
-}
-
 /// Ceiling lock at `CEILING` on core `CORE`; see the
 /// [module](self) for the protocol. [`with`](Self::with),
 /// [`try_with`](Self::try_with) and [`lock`](Self::lock) check the
@@ -870,15 +661,31 @@ impl<'key, const CEILING: Priority> CoreCeilingLockKey<'key, CEILING> {
 /// [`try_with_core`](Self::try_with_core) take that token.
 #[repr(transparent)]
 pub struct CeilingLock<const CEILING: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
-    inner: CoreCeilingLock<CEILING>,
+    /// The scoped-guard state; its `core` is `CORE`.
+    raw: RawCeilingLock,
 }
 
 impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
+    /// Fails compilation where evaluated for an unsupported `CEILING`.
+    const CEILING_SUPPORTED: () = assert!(
+        CEILING.is_supported(),
+        "Ceiling priority must be at most MAX_INTERRUPT_PRIORITY"
+    );
+
     #[cfg(feature = "raii-locks")]
     pub const fn new() -> Self {
+        let () = Self::CEILING_SUPPORTED;
         Self {
-            inner: CoreCeilingLock::new(CORE),
+            raw: RawCeilingLock::new(CEILING, CORE),
         }
+    }
+
+    /// `raw`, pinned with `self`.
+    #[cfg(feature = "raii-locks")]
+    fn raw(self: Pin<&Self>) -> Pin<&RawCeilingLock> {
+        // SAFETY: structural pin projection; `raw` never moves out of the
+        // pinned lock.
+        unsafe { self.map_unchecked(|s| &s.raw) }
     }
 
     /// Acquire and return the guard. Raises `WrongCore` off `CORE`, and
@@ -886,12 +693,10 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     #[cfg(feature = "raii-locks")]
     pub fn lock(self: Pin<&Self>) -> CeilingLockGuard<'_, CEILING, CORE> {
         let _core = CoreToken::<CORE>::current();
-        // SAFETY: `inner` is pinned with `self`. The token proved
-        // `CoreId::current() == CORE`, and `inner.raw.core == CORE` by
-        // `new`.
-        let inner = unsafe { self.map_unchecked(|s| &s.inner) };
-        let inner_guard = unsafe { inner.lock_unchecked() };
-        CeilingLockGuard { inner: inner_guard }
+        // SAFETY: the token proved `CoreId::current() == CORE`, and
+        // `raw.core == CORE` by `new`.
+        let raw = unsafe { self.raw().lock() };
+        CeilingLockGuard { raw }
     }
 
     /// Release without a guard.
@@ -900,12 +705,9 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     /// `CoreId::current() == CORE`.
     #[cfg(feature = "raii-locks")]
     pub unsafe fn unlock(self: Pin<&Self>) {
-        // SAFETY: `inner` is pinned with `self`; the core is the
-        // caller's guarantee.
-        let inner = unsafe { self.map_unchecked(|s| &s.inner) };
-        unsafe {
-            inner.unlock();
-        }
+        // SAFETY: `raw.core == CORE` by `new`, and the caller's guarantee
+        // places the release on it.
+        unsafe { self.raw().release_scoped_lock() };
     }
 
     #[inline(always)]
@@ -928,14 +730,15 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> R {
-        let () = CoreCeilingLock::<CEILING>::CEILING_SUPPORTED;
+        let () = Self::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
         // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CeilingLockKey::new() };
 
         let result = f(key);
 
-        // SAFETY: as in `CoreCeilingLock::with`.
+        // SAFETY: the state of the section entered above; `f` returned,
+        // so every section it opened is closed.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         result
     }
@@ -947,13 +750,13 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> Result<R, TryLockError> {
-        let () = CoreCeilingLock::<CEILING>::CEILING_SUPPORTED;
+        let () = Self::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
         // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CeilingLockKey::new() };
         let result = f(key);
-        // SAFETY: as in `CoreCeilingLock::with`.
+        // SAFETY: as in `with_core`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }
@@ -972,10 +775,9 @@ pub struct CeilingLockGuard<
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
 > {
-    // Holds the bare guard directly; Drop runs through it for the
-    // actual release. The const `CORE` parameter is a type-level
-    // witness that the guard came from a CORE-typed entry point.
-    inner: CoreCeilingLockGuard<'lock, CEILING>,
+    /// Releases the lock when dropped, on the acquiring core: the raw
+    /// guard is `!Send`.
+    raw: RawCeilingLockGuard<'lock>,
 }
 
 #[cfg(feature = "raii-locks")]
@@ -983,14 +785,14 @@ impl<'lock, const CEILING: Priority, const CORE: CoreId> Unlock
     for CeilingLockGuard<'lock, CEILING, CORE>
 {
     unsafe fn unlock(&mut self) {
-        // SAFETY: the inner guard's own contract.
+        // SAFETY: the raw guard's own contract.
         unsafe {
-            self.inner.unlock();
+            self.raw.unlock();
         }
     }
 
     fn relock(&mut self) {
-        self.inner.relock();
+        self.raw.relock();
     }
 }
 
@@ -999,7 +801,10 @@ impl<const CEILING: Priority, const CORE: CoreId> LockOps for CeilingLock<CEILIN
     type Guard<'guard> = CeilingLockGuard<'guard, CEILING, CORE>;
 
     fn lock(&self) -> Self::Guard<'_> {
-        // SAFETY: as in `LockOps for CoreCeilingLock`.
+        // SAFETY: the lock is linked into the owner's ceiling-lock list
+        // only while held, and the returned guard carries this borrow
+        // for exactly that long, so it cannot move while the list
+        // points at it.
         let this = unsafe { Pin::new_unchecked(self) };
         this.lock()
     }
@@ -1032,7 +837,7 @@ impl<const CEILING: Priority, const CORE: CoreId> NestingLock for CeilingLock<CE
         // trait's `with` on this type checked is `CORE`.
         let key = unsafe { CeilingLockKey::new() };
         let result = f(key);
-        // SAFETY: as in `CoreCeilingLock::with`.
+        // SAFETY: as in `with_core`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)
     }

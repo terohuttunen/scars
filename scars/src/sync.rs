@@ -73,4 +73,4 @@ pub use lock::{
     CeilingLock, InterruptLock, InterruptLockKey, LockOps, LockResult, NestingLock, PreemptLock,
     PreemptLockKey, RawCeilingLock, ScopedLock, SpinLock, TryLockError, TryLockResult, Unlock,
 };
-pub(crate) use lock::{CoreCeilingLock, CoreInterruptLock, CorePreemptLock, CorePreemptLockKey};
+pub(crate) use lock::{CoreInterruptLock, CorePreemptLock, CorePreemptLockKey};

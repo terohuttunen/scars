@@ -8,7 +8,7 @@ use crate::kernel::scheduler::{ExecStateTag, ExecutionContext, Scheduler};
 use crate::priority::AtomicPriority;
 use crate::sync::atomic::{AtomicU32, Ordering};
 use crate::sync::lock::preempt_lock::PreemptLockKey;
-use crate::sync::{CoreCeilingLock, CorePreemptLock, CorePreemptLockKey, NestingLock, PreemptLock};
+use crate::sync::{CorePreemptLock, CorePreemptLockKey, NestingLock, PreemptLock};
 use crate::task::raw_task::RawTask;
 use crate::thread::RawThread;
 use crate::time::Instant;

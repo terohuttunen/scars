@@ -168,16 +168,11 @@ impl<'lock, const CORE: CoreId> PreemptLockKey<'lock, CORE> {
 /// [`with_core`](Self::with_core) and
 /// [`try_with_core`](Self::try_with_core) take that token. Acquisitions
 /// nest and release in reverse order.
-#[repr(transparent)]
-pub struct PreemptLock<const CORE: CoreId = { CoreId::DEFAULT }> {
-    inner: CorePreemptLock,
-}
+pub struct PreemptLock<const CORE: CoreId = { CoreId::DEFAULT }>;
 
 impl<const CORE: CoreId> PreemptLock<CORE> {
     pub const fn new() -> Self {
-        Self {
-            inner: CorePreemptLock,
-        }
+        Self
     }
 
     /// Enter a preempt-locked section, asserting the calling core matches
@@ -226,9 +221,6 @@ impl<const CORE: CoreId> PreemptLock<CORE> {
         }
     }
 }
-
-unsafe impl<const CORE: CoreId> Send for PreemptLock<CORE> {}
-unsafe impl<const CORE: CoreId> Sync for PreemptLock<CORE> {}
 
 impl<const CORE: CoreId> NestingLock for PreemptLock<CORE> {
     type Key<'a> = PreemptLockKey<'a, CORE>;

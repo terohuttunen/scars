@@ -45,7 +45,6 @@ pub mod interrupt_lock;
 pub mod preempt_lock;
 pub mod spinlock;
 
-pub(crate) use ceiling_lock::CoreCeilingLock;
 pub use ceiling_lock::{CeilingLock, RawCeilingLock};
 #[cfg(feature = "priority-inheritance")]
 pub(crate) use inheritance_lock::CoreInheritanceLock;
