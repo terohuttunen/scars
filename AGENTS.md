@@ -34,6 +34,12 @@ cargo xtask test --board e310x-qemu
 cargo xtask test --board sim some_filter
 cargo xtask test --board stm32f429i-disco --flash   # a `ram` board, from flash
 
+# Turn package features off, with every feature that enables one of them
+# (`check`, `build`, `test`, `bench`); the rest go to cargo explicitly
+# with the package defaults off
+cargo xtask test --board stm32f429i-disco --disable multithreading
+cargo xtask build --board sim --disable multithreading,async
+
 # Run / flash an example
 cargo xtask run   --board stm32f429i-disco --example interrupt
 cargo xtask flash --board stm32f429i-disco --example interrupt
