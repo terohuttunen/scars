@@ -12,4 +12,4 @@ examples_dirs = ["examples/stm32f4"]
 
 [linker]
 script = "khal/scars-khal-stm32f4/default.lds"
-rustflags = ["-Ctarget-cpu=cortex-m4", "-Ctarget-feature=+vfp4"]
+rustflags = ["-Ctarget-cpu=cortex-m4"]
