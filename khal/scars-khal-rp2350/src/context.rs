@@ -89,20 +89,35 @@ impl CoreController for RP2350 {
         scars_arch_cortex_m::start_first_thread(idle_context)
     }
 
+    /// On core 1, exits with code 134 through core 0; see `on_exit`.
     #[inline(always)]
     fn on_abort() -> ! {
+        if sio_cpuid() != 0 {
+            ipi::exit_through_core0(134)
+        }
         scars_arch_cortex_m::on_abort()
     }
 
+    /// The debugger services the semihosting of core 0 alone: core 1
+    /// hands its exit to core 0 and parks.
     #[inline(always)]
     fn on_exit(exit_code: i32) -> ! {
+        if sio_cpuid() != 0 {
+            ipi::exit_through_core0(exit_code)
+        }
         scars_arch_cortex_m::on_exit(exit_code)
     }
 
+    /// On core 1, reports the fault and exits with code 1 through core 0;
+    /// see `on_exit`.
     #[inline(always)]
     fn on_fault(info: &scars_khal::FaultInfo) -> ! {
         let frame =
             CURRENT_THREAD_CONTEXT[sio_cpuid() as usize].load(Ordering::Relaxed) as *const _;
+        if sio_cpuid() != 0 {
+            scars_arch_cortex_m::report_fault(info, frame);
+            ipi::exit_through_core0(1)
+        }
         scars_arch_cortex_m::on_fault(info, frame)
     }
 

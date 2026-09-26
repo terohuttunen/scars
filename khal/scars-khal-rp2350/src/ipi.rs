@@ -14,10 +14,36 @@
 //! waits, from any context, and the rings made before the target's
 //! handler clears the doorbell merge into one dispatch.
 //!
+//! Core 1 also ends the run through core 0's doorbell: the debugger
+//! services the semihosting of core 0 alone, so [`exit_through_core0`]
+//! hands core 0 the exit code, and core 0's handler exits with it.
+//!
 //! The kernel owns every doorbell bit of both cores. The inter-core FIFO
 //! serves the boot-ROM launch handshake in `multicore` alone.
 
 use crate::pac;
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+/// Set by core 1's `exit_through_core0`, read by core 0's doorbell
+/// handler. Its `Release` store and the handler's `Acquire` load pair,
+/// so the handler reads `EXIT_CODE` as stored.
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// The code core 1 exits with, stored before `EXIT_REQUESTED` is set.
+static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+
+/// End the run with `exit_code` from core 1: publish it to core 0, ring
+/// core 0's doorbell, and park with interrupts disabled. Core 0's
+/// doorbell handler exits with the code once its interrupts admit it.
+pub(crate) fn exit_through_core0(exit_code: i32) -> ! {
+    EXIT_CODE.store(exit_code, Ordering::Relaxed);
+    EXIT_REQUESTED.store(true, Ordering::Release);
+    ring();
+    cortex_m::interrupt::disable();
+    loop {
+        cortex_m::asm::wfe();
+    }
+}
 
 /// The doorbell bit a ring sets on the sibling core.
 const SERVICE_CALL_DOORBELL: u8 = 1 << 0;
@@ -50,7 +76,8 @@ pub(crate) fn clear_doorbells() {
 }
 
 /// Rust half of the SIO doorbell IRQ. Clears the incoming doorbells,
-/// then pends the local PendSV. The clear precedes the pend: a ring
+/// then exits with core 1's code when it requested the exit, and pends
+/// the local PendSV otherwise. The clear precedes the pend: a ring
 /// after the clear asserts `SIO_IRQ_BELL` again, and the state of a
 /// ring before it was complete before its doorbell write, so the
 /// PendSV pended here observes it.
@@ -59,6 +86,11 @@ extern "C" fn _scars_rp2350_sio_bell_irq() {
     let sio = unsafe { &*pac::SIO::ptr() };
     sio.doorbell_in_clr()
         .write(|w| unsafe { w.doorbell_in_clr().bits(ALL_DOORBELLS) });
+    // `Acquire` pairs with `exit_through_core0`'s `Release` store. Only
+    // core 1 sets it, and its ring reaches core 0 alone.
+    if EXIT_REQUESTED.load(Ordering::Acquire) {
+        scars_arch_cortex_m::on_exit(EXIT_CODE.load(Ordering::Relaxed));
+    }
     scars_arch_cortex_m::pend_service_call();
 }
 

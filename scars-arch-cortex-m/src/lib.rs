@@ -236,7 +236,17 @@ pub fn on_exit(exit_code: i32) -> ! {
     }
 }
 
+/// Print `info` with the thread context at `frame` through defmt, then
+/// panic through defmt.
 pub fn on_fault(info: &FaultInfo, frame: *const Context) -> ! {
+    report_fault(info, frame);
+    defmt::panic!()
+}
+
+/// Print `info` with the thread context at `frame` through defmt. The
+/// report half of `on_fault`, for a platform that ends the run its own
+/// way.
+pub fn report_fault(info: &FaultInfo, frame: *const Context) {
     let plat = CortexMContext { frame };
     let plat_node = FaultContextNode {
         frame: &plat,
@@ -252,7 +262,6 @@ pub fn on_fault(info: &FaultInfo, frame: *const Context) -> ! {
     for (i, frame) in info.context_iter().enumerate() {
         defmt::error!("  {}: {}", i + 1, frame);
     }
-    defmt::panic!()
 }
 
 pub fn on_breakpoint() {
