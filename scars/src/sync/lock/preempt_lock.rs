@@ -45,7 +45,13 @@ impl<'lock> CorePreemptLockKey<'lock> {
 /// calling core's preempt lock and yield a [`CorePreemptLockKey`] with
 /// `core = CoreId::current()`. Acquisitions nest and release in reverse
 /// order.
-pub(crate) struct CorePreemptLock;
+///
+/// `!Send` and `!Sync`, and every cell keyed by it is `!Sync`: the
+/// object holding such a cell is shared through its own `unsafe impl`,
+/// which states how a key reaches the cell only on the object's core.
+pub(crate) struct CorePreemptLock {
+    _not_send_sync: PhantomData<*const ()>,
+}
 
 impl CorePreemptLock {
     #[inline(always)]
@@ -70,9 +76,6 @@ impl CorePreemptLock {
         }
     }
 }
-
-unsafe impl Send for CorePreemptLock {}
-unsafe impl Sync for CorePreemptLock {}
 
 static PREEMPT_LOCK: [AtomicPtr<()>; NUM_CORES] =
     [const { AtomicPtr::new(core::ptr::null_mut()) }; NUM_CORES];

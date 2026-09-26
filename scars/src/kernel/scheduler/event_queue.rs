@@ -120,9 +120,8 @@ impl Scheduler {
     /// it runs where it is bound. Any context, any core.
     pub(crate) fn queue_pending_events(event_handler: Pin<&'static RawEventHandler>) {
         let target = event_handler.core;
-        Scheduler::instance_for(target)
-            .pending_events
-            .queue_event_handler(event_handler);
+        let (_, pending_events) = Scheduler::queues_of(target);
+        pending_events.queue_event_handler(event_handler);
         if target != CoreId::current() {
             hal::pend_service_call_on(target);
         } else {

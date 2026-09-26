@@ -173,6 +173,12 @@ impl CoreInheritanceLock {
     }
 }
 
+// SAFETY: every acquisition runs on `core`: `lock` and `try_lock` check
+// it, the `_unchecked` forms take it as their precondition, and a guard
+// is `!Send`, so its release runs there too. `wait_list` is therefore
+// reached under `core`'s preempt lock alone, `owner` is atomic, and
+// `lock_list_node` is linked into the holder's lock list under the
+// holder's preempt lock.
 unsafe impl Send for CoreInheritanceLock {}
 unsafe impl Sync for CoreInheritanceLock {}
 

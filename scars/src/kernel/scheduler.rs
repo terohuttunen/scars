@@ -67,7 +67,7 @@ use crate::thread::{
     IDLE_THREAD_ID, INVALID_THREAD_ID, RawThread, Thread, ThreadExecutionState, ThreadInfo,
 };
 use crate::{Duration, Instant};
-use core::cell::SyncUnsafeCell;
+use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
@@ -344,23 +344,84 @@ impl RawScheduler {
 
 use crate::kernel::hal::NUM_CORES;
 
-/// Per-core flag that the core's slot in `SCHEDULERS` is written. Set by
-/// `start_on` with `Release` after the write; read by `is_initialized`
-/// with `Acquire`, so a reader that observes `true` observes the
-/// instance.
-static SCHEDULER_INITIALIZED: [AtomicBool; NUM_CORES] =
-    [const { AtomicBool::new(false) }; NUM_CORES];
+/// One [`Scheduler`] per core. `install` writes a core's slot once and
+/// publishes it. `current` hands the calling core its own scheduler;
+/// `queues_of` hands another core the cross-core queues of one.
+struct Schedulers {
+    /// Written once, by `install` on the slot's core; read through shared
+    /// references alone afterwards.
+    slots: [UnsafeCell<MaybeUninit<Scheduler>>; NUM_CORES],
+    /// Per-core flag that the core's slot is written. Set by `install`
+    /// with `Release` after the write; read by `is_installed` with
+    /// `Acquire`, so a reader that observes `true` observes the instance.
+    installed: [AtomicBool; NUM_CORES],
+}
 
-/// One [`Scheduler`] per core, written once by that core's `start_on`.
-static SCHEDULERS: [SyncUnsafeCell<MaybeUninit<Scheduler>>; NUM_CORES] =
-    [const { SyncUnsafeCell::new(MaybeUninit::uninit()) }; NUM_CORES];
+// SAFETY: a slot is written once, by `install` on its core before any
+// reader of it runs. Afterwards a core's `Scheduler` is reached as a
+// whole on that core alone, through `current`; another core reaches only
+// its `deferred_work_queue` and `pending_events`, through `queues_of`.
+unsafe impl Sync for Schedulers
+where
+    WorkQueue: Sync,
+    PendingEventsQueue: Sync,
+{
+}
+
+impl Schedulers {
+    const fn new() -> Schedulers {
+        Schedulers {
+            slots: [const { UnsafeCell::new(MaybeUninit::uninit()) }; NUM_CORES],
+            installed: [const { AtomicBool::new(false) }; NUM_CORES],
+        }
+    }
+
+    /// Write `core`'s slot and publish it.
+    ///
+    /// # Safety
+    /// Once per core, on `core`, before any reader of the slot runs.
+    unsafe fn install(&self, core: CoreId, scheduler: Scheduler) {
+        // SAFETY: the caller's guarantee: no reference to the slot exists.
+        let _ = unsafe { (*self.slots[core.as_usize()].get()).write(scheduler) };
+        self.installed[core.as_usize()].store(true, Ordering::Release);
+    }
+
+    /// Whether `core`'s slot is installed.
+    fn is_installed(&self, core: CoreId) -> bool {
+        self.installed[core.as_usize()].load(Ordering::Acquire)
+    }
+
+    /// The calling core's scheduler.
+    ///
+    /// # Safety
+    /// The calling core's `install` has run, and happens before this read.
+    unsafe fn current(&self) -> &Scheduler {
+        // SAFETY: the caller's guarantee; the slot is not written again.
+        unsafe { (*self.slots[CoreId::current().as_usize()].get()).assume_init_ref() }
+    }
+
+    /// `core`'s deferred-work and pending-events queues.
+    ///
+    /// # Safety
+    /// `core`'s `install` has run, and happens before this read.
+    unsafe fn queues_of(&self, core: CoreId) -> (&WorkQueue, &PendingEventsQueue) {
+        let scheduler = self.slots[core.as_usize()].get().cast::<Scheduler>();
+        // SAFETY: the caller's guarantee; the slot is not written again.
+        // The projections borrow the two queues alone.
+        unsafe {
+            (
+                &(*scheduler).deferred_work_queue,
+                &(*scheduler).pending_events,
+            )
+        }
+    }
+}
+
+static SCHEDULERS: Schedulers = Schedulers::new();
 
 /// One core's scheduler: its request queues and its `RawScheduler`.
 /// `instance` selects the calling core's from `SCHEDULERS`.
 pub struct Scheduler {
-    /// The core the instance serves; its index in `SCHEDULERS`.
-    pub core: CoreId,
-
     /// Operations on threads and timers posted from any context or core.
     /// Drained by the service call under the preempt lock; an entry
     /// whose wait list a preempted thread holds is re-queued and
@@ -382,9 +443,8 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    fn new(core: crate::kernel::hal::CoreId, idle_thread: &'static RawThread) -> Scheduler {
+    fn new(idle_thread: &'static RawThread) -> Scheduler {
         Scheduler {
-            core,
             deferred_work_queue: WorkQueue::new(),
             pending_events: PendingEventsQueue::new(),
             pending_reschedule_kind: AtomicUsize::new(RESCHEDULE_KIND_NONE),
@@ -397,14 +457,9 @@ impl Scheduler {
     /// the core runs. Never returns.
     pub(super) fn start_on(core: crate::kernel::hal::CoreId) -> ! {
         let idle_thread = crate::kernel::idle::init_idle_thread(core);
-        // SAFETY: the slot is written once, here, before
-        // `SCHEDULER_INITIALIZED` publishes it and before any reader on
-        // this core runs; no reference to it exists.
-        unsafe {
-            let _ =
-                (&mut *SCHEDULERS[core.as_usize()].get()).write(Scheduler::new(core, idle_thread));
-        }
-        SCHEDULER_INITIALIZED[core.as_usize()].store(true, Ordering::Release);
+        // SAFETY: `start_on` runs once per core, on `core`, before any
+        // thread or interrupt handler of the core reads its scheduler.
+        unsafe { SCHEDULERS.install(core, Scheduler::new(idle_thread)) };
         // The charging origin is seeded before the first thread runs, so
         // the first interrupt charges the idle thread the time it ran.
         #[cfg(feature = "execution-time")]
@@ -418,29 +473,29 @@ impl Scheduler {
     /// for a fault taken before that point, when the slot is
     /// uninitialized.
     pub(crate) fn is_initialized() -> bool {
-        let core = CoreId::current().as_usize();
-        SCHEDULER_INITIALIZED[core].load(Ordering::Acquire)
+        SCHEDULERS.is_installed(CoreId::current())
     }
 
     /// The calling core's scheduler.
     fn instance() -> &'static Scheduler {
-        let core = CoreId::current().as_usize();
         // SAFETY: every caller runs on the calling core after its
-        // `start_on` wrote the slot, in program order; the slot is never
-        // written again.
-        unsafe { (&*SCHEDULERS[core].get()).assume_init_ref() }
+        // `start_on` installed the slot, in program order.
+        unsafe { SCHEDULERS.current() }
     }
 
     fn pin_instance() -> Pin<&'static Scheduler> {
         Pin::static_ref(Scheduler::instance())
     }
 
-    /// The scheduler of `core`, for a cross-core post.
-    fn instance_for(core: crate::kernel::hal::CoreId) -> &'static Scheduler {
+    /// The deferred-work and pending-events queues of `core`, for a
+    /// cross-core post.
+    fn queues_of(
+        core: crate::kernel::hal::CoreId,
+    ) -> (&'static WorkQueue, &'static PendingEventsQueue) {
         // SAFETY: the HAL's initialization launches every core and waits
         // for its `start_on` before the default core runs `init`, so
-        // every slot is written before any caller runs.
-        unsafe { (&*SCHEDULERS[core.as_usize()].get()).assume_init_ref() }
+        // every slot is installed before any caller runs.
+        unsafe { SCHEDULERS.queues_of(core) }
     }
 
     fn raw_pin(self: Pin<&'static Self>) -> Pin<&'static Protected<RawScheduler, CorePreemptLock>> {
@@ -616,9 +671,8 @@ impl Scheduler {
         pending_work: Pin<&RawPendingWorkEntry>,
         ops: u32,
     ) {
-        Scheduler::instance_for(target)
-            .deferred_work_queue
-            .queue_work(pending_work, ops);
+        let (deferred_work_queue, _) = Scheduler::queues_of(target);
+        deferred_work_queue.queue_work(pending_work, ops);
         if target != CoreId::current() {
             hal::pend_service_call_on(target);
         } else if is_preempt_allowed() {

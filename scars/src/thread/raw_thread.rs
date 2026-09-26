@@ -456,10 +456,11 @@ impl RawThread {
     }
 }
 
-// SAFETY: the fields written after `init` are locked cells keyed by the
-// owning core's preempt lock, atomics and protected lists; the rest are
-// written through the builder's claim before any reference exists, and
-// read afterwards.
+// SAFETY: the fields written after `init` are atomics, and locked cells
+// and protected lists keyed by the preempt lock of `core`: the thread's
+// methods check each key against `core`, and the scheduler reaches them
+// for the threads on its own core's queues. The rest are written through
+// the builder's claim before any reference exists, and read afterwards.
 unsafe impl Send for RawThread {}
 unsafe impl Sync for RawThread {}
 

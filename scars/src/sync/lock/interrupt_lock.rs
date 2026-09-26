@@ -9,7 +9,13 @@ use core::marker::PhantomData;
 /// lock and yield a [`CoreInterruptLockKey`] with
 /// `core = CoreId::current()`; [`with_core`](Self::with_core) checks the
 /// calling core against its `core` argument before acquiring.
-pub(crate) struct CoreInterruptLock;
+///
+/// `!Send` and `!Sync`, and every cell keyed by it is `!Sync`: the
+/// object holding such a cell is shared through its own `unsafe impl`,
+/// which states how a key reaches the cell only on the object's core.
+pub(crate) struct CoreInterruptLock {
+    _not_send_sync: PhantomData<*const ()>,
+}
 
 impl CoreInterruptLock {
     pub fn with<R>(f: impl FnOnce(CoreInterruptLockKey<'_>) -> R) -> R {

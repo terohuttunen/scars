@@ -417,9 +417,11 @@ impl KernelTimerHandler for EventTimer {
     }
 }
 
-// SAFETY: `current` is under the preempt lock, `pending` under the
-// interrupt lock, the kernel timer's node under the preempt lock of its
-// core, and the work entry is atomic.
+// SAFETY: `current` and the kernel timer's node are under the preempt
+// lock of the timer's core, and `pending` under its interrupt lock:
+// `arm` and `cancel` check that core before staging, `set_deadline`
+// checks each key against it, and `reconfigure` and `on_expire` run
+// under that core's preempt lock. The work entry is atomic.
 unsafe impl Sync for EventTimer {}
 unsafe impl Send for EventTimer {}
 

@@ -121,6 +121,12 @@ impl TimerState {
     }
 }
 
+// SAFETY: `slot` is reached on the set's core alone: a `TimerHandle`
+// checks that core before it takes the interrupt lock, and the set's
+// handler, the other writer, runs on it.
+unsafe impl Send for TimerState {}
+unsafe impl Sync for TimerState {}
+
 /// The earlier of `earliest` and `deadline`.
 fn earlier(earliest: Option<Instant>, deadline: Instant) -> Option<Instant> {
     Some(earliest.map_or(deadline, |e| e.min(deadline)))
@@ -422,8 +428,8 @@ for_each_arity!(impl_timer_tuple; 0 F, 1 F1, 2 F2, 3 F3, 4 F4, 5 F5, 6 F6, 7 F7,
 mod tests {
     use super::*;
     use crate::khal;
-    use crate::sync::OnceLock;
     use crate::sync::atomic::{AtomicU32, Ordering};
+    use crate::sync::{InterruptLock, OnceLock};
     use crate::time::Duration;
 
     const PRIO: Priority = Priority::interrupt(1);
@@ -554,7 +560,7 @@ mod tests {
     #[test_case]
     #[define_opaque(RacedF)]
     fn an_arm_during_the_closure_stands_over_the_returned_deadline() {
-        static TIMER: OnceLock<TimerHandle, CoreInterruptLock> = OnceLock::new();
+        static TIMER: OnceLock<TimerHandle, InterruptLock> = OnceLock::new();
         static SET: TimerSet<PRIO, RacedF> = TimerSet::new();
 
         let (timer,) = SET.init().attach((|deadline| {

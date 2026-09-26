@@ -36,7 +36,10 @@
 //! `CoreInterruptLock`, whose `with` runs on the calling core and
 //! excludes contexts on that core alone. Their key carries the core as a
 //! field, and each such object checks every erased key it takes against
-//! its own core with `key.check_core(self.core)`.
+//! its own core with `key.check_core(self.core)`. The erased forms are
+//! `!Send` and `!Sync`, and every cell keyed by one is `!Sync`: the object
+//! holding it is shared through its own `unsafe impl`, which states how
+//! the keys reach its cells.
 
 pub mod ceiling_lock;
 #[cfg(feature = "priority-inheritance")]
