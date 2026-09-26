@@ -379,8 +379,8 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
         match self.get() {
             Some(value) => value,
             // `set` lost to a context still inside its `call_once`, so
-            // the value is not readable yet. `L` excludes that on a
-            // single core; `NoLock` does not.
+            // the value is not readable yet. `L` excludes such a context
+            // on the calling core alone.
             None => panic!("OnceLock init raced with a concurrent initializer"),
         }
     }

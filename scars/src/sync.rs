@@ -67,7 +67,7 @@ pub use critical_section::{self, CriticalSection};
 
 pub use lock::{
     CeilingLock, CoreCeilingLock, CoreInterruptLock, CorePreemptLock, InterruptLock,
-    InterruptLockKey, LockOps, LockResult, NestingLock, NoLock, PreemptLock, PreemptLockKey,
+    InterruptLockKey, LockOps, LockResult, NestingLock, PreemptLock, PreemptLockKey,
     RawCeilingLock, ScopedLock, SpinLock, TryLockError, TryLockResult, Unlock,
 };
 #[cfg(feature = "priority-inheritance")]
