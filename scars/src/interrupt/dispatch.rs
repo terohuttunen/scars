@@ -1,6 +1,7 @@
 //! Hardware interrupt entry point and interrupt-threshold control.
 
 use super::{MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_interrupt_vector, interrupt_context};
+use crate::kernel::exception::{RuntimeError, handle_runtime_error};
 use crate::kernel::hal::{CoreId, claim_interrupt, complete_interrupt, set_interrupt_threshold};
 use crate::priority::PriorityOpt;
 use scars_khal::GetInterruptNumber;
@@ -34,8 +35,16 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
     let cs = unsafe { crate::sync::lock::interrupt_lock::InterruptLockKey::new(CoreId::current()) };
 
     let vector = get_interrupt_vector(interrupt_number as u16, cs);
-    // SAFETY: `RawInterruptHandler::attach` stores an
-    // `InterruptHandler::closure_wrapper`, which has this signature.
+    if vector.handler_ptr.is_null() {
+        // The exception context is not yet the kernel's interrupt
+        // context, so the fault path runs directly.
+        handle_runtime_error(&RuntimeError::UnattachedInterrupt {
+            number: interrupt_number as u16,
+        });
+    }
+    // SAFETY: the vector is attached, and `RawInterruptHandler::attach`
+    // stores an `InterruptHandler::closure_wrapper`, which has this
+    // signature.
     let handler_fn = unsafe {
         core::mem::transmute::<*const (), unsafe fn(*const RawInterruptHandler)>(vector.handler_ptr)
     };

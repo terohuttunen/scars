@@ -54,6 +54,12 @@ pub enum RuntimeError {
     /// Forbidden operation in interrupt handler
     InterruptHandlerViolation,
 
+    /// An interrupt taken on a line with no handler attached: the line
+    /// was enabled at the interrupt controller other than through an
+    /// attached handler.
+    #[fault("Interrupt {number} has no handler attached")]
+    UnattachedInterrupt { number: u16 },
+
     /// Attempt to block while holding the preempt lock, or to wait,
     /// delay or yield with interrupts disabled or an interrupt ceiling
     /// held. The preempt lock holds off the service call that commits a

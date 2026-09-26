@@ -320,6 +320,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_unattached_interrupt"
+harness = false
+required-features = ["khal-sim", "multithreading"]
+
+[[test]]
 name = "fault_yield_in_interrupt"
 harness = false
 required-features = ["multithreading"]
