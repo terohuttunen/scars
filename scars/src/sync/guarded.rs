@@ -7,8 +7,11 @@ pub struct Guarded<T: ?Sized, L: LockOps> {
     data: UnsafeCell<T>,
 }
 
-unsafe impl<T: ?Sized + Send, L: LockOps> Send for Guarded<T, L> {}
-unsafe impl<T: ?Sized + Send, L: LockOps> Sync for Guarded<T, L> {}
+unsafe impl<T: ?Sized + Send, L: LockOps + Send> Send for Guarded<T, L> {}
+// SAFETY: a guard of `L` excludes every other context from the value,
+// and `L: Sync` makes that exclusion hold for the contexts sharing the
+// `Guarded`. The guard hands out `&mut T`, hence `T: Send`.
+unsafe impl<T: ?Sized + Send, L: LockOps + Sync> Sync for Guarded<T, L> {}
 
 impl<T, L: ScopedLock> Guarded<T, L> {
     #[inline(always)]

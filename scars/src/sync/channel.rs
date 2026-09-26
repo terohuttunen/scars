@@ -241,9 +241,19 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
     }
 }
 
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock> Send for LockedSender<T, CAPACITY, L> {}
+// SAFETY: the halves reach the channel through `&'static`, from the
+// contexts they move to; `L: Sync` excludes those contexts from one
+// another on the value, and `T: Send` moves items between them.
+unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Send
+    for LockedSender<T, CAPACITY, L>
+{
+}
 
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock> Sync for LockedSender<T, CAPACITY, L> {}
+// SAFETY: as for `Send`.
+unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Sync
+    for LockedSender<T, CAPACITY, L>
+{
+}
 
 impl<T, const CAPACITY: usize, L: NestingLock> Clone for LockedSender<T, CAPACITY, L> {
     fn clone(&self) -> Self {
@@ -291,7 +301,8 @@ impl<T, const CAPACITY: usize, L: NestingLock> Drop for LockedReceiver<T, CAPACI
     }
 }
 
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock> Send
+// SAFETY: as for `LockedSender`.
+unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Send
     for LockedReceiver<T, CAPACITY, L>
 {
 }
