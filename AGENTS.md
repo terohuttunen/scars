@@ -32,6 +32,7 @@ cargo xtask build --board all
 cargo xtask test --board sim
 cargo xtask test --board e310x-qemu
 cargo xtask test --board sim some_filter
+cargo xtask test --board stm32f429i-disco --flash   # a `ram` board, from flash
 
 # Run / flash an example
 cargo xtask run   --board stm32f429i-disco --example interrupt
@@ -65,6 +66,22 @@ it reads the subcode instead, so `e310x-qemu` propagates either way.
 A 3-pin debug connector carries SWCLK, GND and SWDIO only, with no RESET
 line, so `--connect-under-reset` cannot work over one. `fruit-jam` omits
 it; `pico-2` still passes it, untested.
+
+### RAM images
+
+A board with `ram = true` runs its tests from RAM. `xtask test` builds
+them with `SCARS_MEMORY=ram`, under `target/ram` apart from the flash
+build, which selects the khal's layout of an image in SRAM: code at the
+bottom, data, bss and the ISR stack above it. probe-rs loads such an
+image into SRAM and starts it from its vector table there, leaving flash
+untouched. A test whose image does not fit the layout fails to link;
+xtask runs it from flash instead, after the ones that fit. `--flash`
+runs every test from flash.
+
+probe-rs halts every core when it attaches and starts core 0 alone at a
+RAM image, so a khal that starts another core itself cannot run from
+RAM: the RP2350's core 1 stays halted, and core 0 waits for its
+boot-ROM handshake without bound. The RP2350 boards run from flash.
 
 ### Bootloader-loaded boards
 
@@ -119,6 +136,10 @@ channel, so `test` and `bench` skip the board.
    `scars_test::stack`). A board whose flash does not hold the lib unit
    tests sets `lib_tests = false`; `xtask test` then runs its integration
    tests alone.
+6. A khal whose chip has SRAM for a test image ships
+   `memory-<chip>-ram.x`, the layout its `build.rs` selects under
+   `SCARS_MEMORY=ram`: FLASH, the code, at the bottom of SRAM and RAM
+   above it. A board on such a khal sets `ram = true` (see RAM images).
 
 ### Adding an example
 

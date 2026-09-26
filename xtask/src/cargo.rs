@@ -1,5 +1,5 @@
 use crate::manifest::Board;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::path::Path;
 use xshell::{Shell, cmd};
@@ -72,20 +72,15 @@ pub enum CargoTarget<'a> {
     Manifest(&'a Path),
 }
 
-/// Drive a cargo subcommand against `target`, forwarding the
-/// explicit `features` list (caller decides whether to use
-/// `board.features` only or the union with `board.kernel_features`).
-pub fn run_cargo(
-    sh: &Shell,
-    workspace_root: &Path,
+/// The arguments of a cargo subcommand against `target` for `board`.
+fn cargo_args(
     board: &Board,
     sub: &str,
     target: CargoTarget<'_>,
     release: bool,
     extra: &[String],
     features: &[String],
-) -> Result<()> {
-    let env = project_env(board, workspace_root);
+) -> Vec<String> {
     let features = features.join(",");
     let mut args: Vec<String> = vec![sub.into()];
     match target {
@@ -109,6 +104,24 @@ pub fn run_cargo(
         args.push("--release".into());
     }
     args.extend(extra.iter().cloned());
+    args
+}
+
+/// Drive a cargo subcommand against `target`, forwarding the
+/// explicit `features` list (caller decides whether to use
+/// `board.features` only or the union with `board.kernel_features`).
+pub fn run_cargo(
+    sh: &Shell,
+    workspace_root: &Path,
+    board: &Board,
+    sub: &str,
+    target: CargoTarget<'_>,
+    release: bool,
+    extra: &[String],
+    features: &[String],
+) -> Result<()> {
+    let env = project_env(board, workspace_root);
+    let args = cargo_args(board, sub, target, release, extra, features);
 
     let _dir = sh.push_dir(workspace_root);
     let mut command = cmd!(sh, "cargo {args...}");
@@ -119,4 +132,97 @@ pub fn run_cargo(
         .run()
         .with_context(|| format!("cargo {sub} failed for board {}", board.name))?;
     Ok(())
+}
+
+/// Build the release test targets `targets` of `package` for `board` with
+/// `cargo test --no-run`, and return those whose image does not fit the
+/// board's memory: the linker reports a section that will not fit in its
+/// region. Each target is the cargo arguments that select it, `--lib` or
+/// `--test NAME`. Cargo stops at the first target that fails, so one past
+/// it is neither built nor returned. Any other error fails.
+pub fn unfit_test_targets(
+    sh: &Shell,
+    workspace_root: &Path,
+    board: &Board,
+    package: &str,
+    targets: &[Vec<String>],
+    features: &[String],
+) -> Result<Vec<Vec<String>>> {
+    let env = project_env(board, workspace_root);
+    let mut extra: Vec<String> = vec!["--no-run".into(), "--message-format=json".into()];
+    extra.extend(targets.concat());
+    let args = cargo_args(
+        board,
+        "test",
+        CargoTarget::Package(package),
+        true,
+        &extra,
+        features,
+    );
+
+    let _dir = sh.push_dir(workspace_root);
+    let mut command = cmd!(sh, "cargo {args...}").ignore_status();
+    for (k, v) in &env {
+        command = command.env(k, v);
+    }
+    let output = command
+        .read()
+        .with_context(|| format!("cargo test --no-run failed for board {}", board.name))?;
+
+    // The errors of each failed target, and whether one of them is a
+    // region overflow.
+    let mut failed: Vec<(Vec<String>, bool, Vec<String>)> = Vec::new();
+    let mut success = false;
+    for line in output.lines() {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match message["reason"].as_str() {
+            Some("build-finished") => success = message["success"].as_bool() == Some(true),
+            Some("compiler-message") if message["message"]["level"] == "error" => {
+                let kinds = message["target"]["kind"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let target: Vec<String> = if kinds.iter().any(|k| k == "lib") {
+                    vec!["--lib".into()]
+                } else {
+                    let name = message["target"]["name"].as_str().unwrap_or_default();
+                    vec!["--test".into(), name.into()]
+                };
+                let rendered = message["message"]["rendered"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let overflow = rendered.contains("will not fit in region");
+                match failed.iter_mut().find(|(t, _, _)| *t == target) {
+                    Some((_, unfit, errors)) => {
+                        *unfit |= overflow;
+                        errors.push(rendered);
+                    }
+                    None => failed.push((target, overflow, vec![rendered])),
+                }
+            }
+            _ => {}
+        }
+    }
+    if success {
+        return Ok(Vec::new());
+    }
+    let mut unfit = Vec::new();
+    let mut errors = Vec::new();
+    for (target, overflow, rendered) in failed {
+        if overflow {
+            unfit.push(target);
+        } else {
+            errors.extend(rendered);
+        }
+    }
+    if !errors.is_empty() || unfit.is_empty() {
+        for error in errors {
+            eprint!("{error}");
+        }
+        bail!("cargo test --no-run failed for board {}", board.name);
+    }
+    Ok(unfit)
 }

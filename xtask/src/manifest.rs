@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Board {
     pub name: String,
@@ -45,6 +45,13 @@ pub struct Board {
     /// binary that outlives this.
     #[serde(default = "default_test_timeout")]
     pub test_timeout: u64,
+    /// When true, `xtask test` builds each test with the khal's layout of
+    /// an image a debugger loads into RAM (`SCARS_MEMORY=ram`) and runs it
+    /// from RAM, without flashing; a test whose image does not fit in RAM
+    /// runs from flash. The board's khal ships the layout
+    /// (`memory-<chip>-ram.x`).
+    #[serde(default)]
+    pub ram: bool,
     pub test_runner: TestRunner,
     pub examples_dirs: Vec<PathBuf>,
     #[serde(default)]
@@ -75,7 +82,7 @@ pub enum TestRunner {
     None,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Linker {
     #[serde(default)]
@@ -84,7 +91,7 @@ pub struct Linker {
     pub rustflags: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Runner {
     pub program: String,

@@ -8,12 +8,16 @@ fn main() {
 
     // Pick the per-chip memory layout. The on-disk name is `memory-<chip>.x`
     // but cortex-m-rt's `link.x` includes `memory.x`, so we copy the
-    // selected one under that fixed name into OUT_DIR.
-    let memory_bytes: &[u8] = if cfg!(feature = "stm32f446") {
-        include_bytes!("memory-f446.x")
-    } else {
+    // selected one under that fixed name into OUT_DIR. `SCARS_MEMORY=ram`
+    // selects the chip's layout of an image a debugger loads into RAM,
+    // `memory-<chip>-ram.x`.
+    let ram = env::var("SCARS_MEMORY").is_ok_and(|memory| memory == "ram");
+    let memory_bytes: &[u8] = match (cfg!(feature = "stm32f446"), ram) {
+        (true, false) => include_bytes!("memory-f446.x"),
+        (true, true) => panic!("the stm32f446 has no RAM image layout"),
         // Default and the existing stm32f429 path.
-        include_bytes!("memory-f429.x")
+        (false, false) => include_bytes!("memory-f429.x"),
+        (false, true) => include_bytes!("memory-f429-ram.x"),
     };
 
     File::create(out.join("memory.x"))
@@ -24,6 +28,8 @@ fn main() {
 
     println!("cargo:rerun-if-changed=memory-f429.x");
     println!("cargo:rerun-if-changed=memory-f446.x");
+    println!("cargo:rerun-if-changed=memory-f429-ram.x");
+    println!("cargo:rerun-if-env-changed=SCARS_MEMORY");
     println!("cargo:rerun-if-changed=default.lds");
     println!("cargo:rerun-if-changed=build.rs");
 }

@@ -59,6 +59,9 @@ enum Cmd {
         /// Include hardware (probe-rs) boards in `--board all`.
         #[arg(long)]
         include_hw: bool,
+        /// Run every test of a `ram` board from flash.
+        #[arg(long)]
+        flash: bool,
     },
     /// `cargo bench` for one or all boards. probe-rs boards skipped unless --include-hw.
     Bench {
@@ -370,6 +373,7 @@ fn cmd_test(
     sel: BoardSel,
     filter: Option<String>,
     include_hw: bool,
+    flash: bool,
 ) -> Result<()> {
     let mut boards = boards_for(&sel, root)?;
     if matches!(sel, BoardSel::All) && !include_hw {
@@ -420,6 +424,10 @@ fn cmd_test(
             program: xtask.to_owned(),
             args,
         });
+        if b.ram && !flash && !b.lib_only {
+            test_from_ram(sh, root, &b, filter.as_deref(), &features)?;
+            continue;
+        }
         cargo::run_cargo(
             sh,
             root,
@@ -429,6 +437,89 @@ fn cmd_test(
             true,
             &extra,
             &features,
+        )?;
+    }
+    Ok(())
+}
+
+/// Run `b`'s tests from RAM: each target builds with the khal's layout of
+/// an image loaded into RAM (`SCARS_MEMORY=ram`, under `target/ram`, apart
+/// from the flash build), and the runner loads it there. A target whose
+/// image does not fit in RAM runs from flash, as on a board without
+/// `ram`. The targets are `filter`'s test, or the lib unit tests unless
+/// the board sets `lib_tests = false` and every test target it enables.
+fn test_from_ram(
+    sh: &Shell,
+    root: &Path,
+    b: &Board,
+    filter: Option<&str>,
+    features: &[String],
+) -> Result<()> {
+    let mut ram_board = b.clone();
+    ram_board.env.insert("SCARS_MEMORY".into(), "ram".into());
+    let target_dir = root.join("target").join("ram");
+    ram_board
+        .env
+        .insert("CARGO_TARGET_DIR".into(), target_dir.display().to_string());
+
+    let mut ram: Vec<Vec<String>> = match filter {
+        Some(name) => vec![vec!["--test".into(), name.into()]],
+        None => {
+            let mut targets = Vec::new();
+            if b.lib_tests {
+                targets.push(vec!["--lib".into()]);
+            }
+            for name in enabled_test_targets(root, b)? {
+                targets.push(vec!["--test".into(), name]);
+            }
+            targets
+        }
+    };
+    let mut flash: Vec<Vec<String>> = Vec::new();
+    // Cargo stops at the first target that fails to link, so each pass
+    // moves the targets it found too large for RAM to the flash run and
+    // builds the rest again.
+    while !ram.is_empty() {
+        let unfit = cargo::unfit_test_targets(sh, root, &ram_board, &b.package, &ram, features)?;
+        if unfit.is_empty() {
+            break;
+        }
+        for target in unfit {
+            let Some(position) = ram.iter().position(|t| *t == target) else {
+                bail!("cargo reported {} unselected", target.join(" "));
+            };
+            eprintln!(
+                "==> {} does not fit in RAM on {}; runs from flash",
+                target.join(" "),
+                b.name
+            );
+            flash.push(ram.remove(position));
+        }
+    }
+    if !ram.is_empty() {
+        eprintln!("==> test {} from RAM", b.name);
+        cargo::run_cargo(
+            sh,
+            root,
+            &ram_board,
+            "test",
+            CargoTarget::Package(&b.package),
+            true,
+            &ram.concat(),
+            features,
+        )?;
+    }
+    if !flash.is_empty() {
+        eprintln!("==> test {} from flash", b.name);
+        cargo::run_cargo(
+            sh,
+            root,
+            b,
+            "test",
+            CargoTarget::Package(&b.package),
+            true,
+            &flash.concat(),
+            features,
         )?;
     }
     Ok(())
@@ -610,7 +701,8 @@ fn main() -> Result<()> {
             board,
             filter,
             include_hw,
-        } => cmd_test(&sh, &root, board, filter, include_hw),
+            flash,
+        } => cmd_test(&sh, &root, board, filter, include_hw, flash),
         Cmd::Bench {
             board,
             filter,
