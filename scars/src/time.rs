@@ -30,6 +30,12 @@ const fn units_from_ticks(ticks: u64, per_second: u64, tick_hz: u64) -> u64 {
 /// conversion from seconds, milliseconds, microseconds or nanoseconds
 /// rounds up to whole ticks and saturates at [`Duration::MAX`]; a
 /// conversion to them rounds down.
+///
+/// The arithmetic operators raise
+/// [`RuntimeError::TimeOverflow`](crate::kernel::RuntimeError::TimeOverflow)
+/// for a result outside `Duration`, a difference below zero included,
+/// and for a division by zero. The `checked_*` and `saturating_*`
+/// methods leave that case to the caller.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Hash, Debug)]
 pub struct Duration {
     ticks: u64,
@@ -136,72 +142,83 @@ impl Duration {
     }
 }
 
+/// `Some(ticks)` as a `Duration`; `None` raises `TimeOverflow`.
+fn duration_or_overflow(ticks: Option<u64>) -> Duration {
+    match ticks {
+        Some(ticks) => Duration { ticks },
+        None => crate::runtime_error!(RuntimeError::TimeOverflow),
+    }
+}
+
+/// `Some(tick)` as an `Instant`; `None` raises `TimeOverflow`.
+fn instant_or_overflow(tick: Option<u64>) -> Instant {
+    match tick {
+        Some(tick) => Instant { tick },
+        None => crate::runtime_error!(RuntimeError::TimeOverflow),
+    }
+}
+
 impl Mul<u32> for Duration {
     type Output = Duration;
     fn mul(self, rhs: u32) -> Duration {
-        Duration {
-            ticks: self.ticks * rhs as u64,
-        }
+        duration_or_overflow(self.ticks.checked_mul(rhs as u64))
     }
 }
 
 impl Mul<u64> for Duration {
     type Output = Duration;
     fn mul(self, rhs: u64) -> Duration {
-        Duration {
-            ticks: self.ticks * rhs,
-        }
+        duration_or_overflow(self.ticks.checked_mul(rhs))
     }
 }
 
 impl Div<u32> for Duration {
     type Output = Duration;
     fn div(self, rhs: u32) -> Duration {
-        Duration {
-            ticks: self.ticks / rhs as u64,
-        }
+        duration_or_overflow(self.ticks.checked_div(rhs as u64))
     }
 }
 
 impl Div<u64> for Duration {
     type Output = Duration;
     fn div(self, rhs: u64) -> Duration {
-        Duration {
-            ticks: self.ticks / rhs,
-        }
+        duration_or_overflow(self.ticks.checked_div(rhs))
     }
 }
 
 impl Add<Duration> for Duration {
     type Output = Duration;
     fn add(self, rhs: Duration) -> Duration {
-        Duration {
-            ticks: self.ticks + rhs.ticks,
-        }
+        duration_or_overflow(self.ticks.checked_add(rhs.ticks))
     }
 }
 
 impl Sub<Duration> for Duration {
     type Output = Duration;
     fn sub(self, rhs: Duration) -> Duration {
-        Duration {
-            ticks: self.ticks - rhs.ticks,
-        }
+        duration_or_overflow(self.ticks.checked_sub(rhs.ticks))
     }
 }
 
 impl AddAssign<Duration> for Duration {
     fn add_assign(&mut self, rhs: Duration) {
-        self.ticks += rhs.ticks;
+        *self = *self + rhs;
     }
 }
 
 impl SubAssign<Duration> for Duration {
     fn sub_assign(&mut self, rhs: Duration) {
-        self.ticks -= rhs.ticks;
+        *self = *self - rhs;
     }
 }
 
+/// A point in time in ticks of the kernel clock since its epoch.
+///
+/// Adding or subtracting a `Duration` raises
+/// [`RuntimeError::TimeOverflow`](crate::kernel::RuntimeError::TimeOverflow)
+/// for a result outside the clock's range; `checked_add` and
+/// `checked_sub` leave that case to the caller. The difference of two
+/// instants saturates at zero when the subtrahend is the later.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Hash, Debug)]
 pub struct Instant {
     pub(crate) tick: u64,
@@ -250,16 +267,26 @@ impl Instant {
             None => None,
         }
     }
+
+    pub const fn checked_sub(&self, duration: Duration) -> Option<Instant> {
+        match self.tick.checked_sub(duration.ticks) {
+            Some(tick) => Some(Instant { tick }),
+            None => None,
+        }
+    }
 }
 
-/// Saturates at the last representable instant, so a deadline computed
-/// from a duration past the clock's range is never before now.
 impl Add<Duration> for Instant {
     type Output = Instant;
     fn add(self, rhs: Duration) -> Instant {
-        Instant {
-            tick: self.tick.saturating_add(rhs.ticks),
-        }
+        instant_or_overflow(self.tick.checked_add(rhs.ticks))
+    }
+}
+
+impl Sub<Duration> for Instant {
+    type Output = Instant;
+    fn sub(self, rhs: Duration) -> Instant {
+        instant_or_overflow(self.tick.checked_sub(rhs.ticks))
     }
 }
 
@@ -274,7 +301,13 @@ impl Sub<Instant> for Instant {
 
 impl AddAssign<Duration> for Instant {
     fn add_assign(&mut self, rhs: Duration) {
-        self.tick = self.tick.saturating_add(rhs.ticks);
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign<Duration> for Instant {
+    fn sub_assign(&mut self, rhs: Duration) {
+        *self = *self - rhs;
     }
 }
 

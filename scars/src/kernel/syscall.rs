@@ -87,10 +87,12 @@ pub(crate) fn thread_wait_event_until(wait_events: *mut crate::WaitEvents, deadl
     );
 }
 
-/// Block the calling thread for `duration`; see `delay_until`.
+/// Block the calling thread for `duration`; see `delay_until`. A
+/// duration past the clock's range blocks until its last instant.
 #[cfg(feature = "multithreading")]
 pub fn delay(duration: Duration) {
-    delay_until(Instant::now() + duration)
+    let deadline = Instant::now().checked_add(duration);
+    delay_until(deadline.unwrap_or(Instant::from_ticks(u64::MAX)))
 }
 
 /// Block the calling thread until `time`. Thread only, with interrupts

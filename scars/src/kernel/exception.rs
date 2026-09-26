@@ -104,6 +104,11 @@ pub enum RuntimeError {
     /// Attempt to join a task on the thread executor the calling thread
     /// drives itself: the task cannot run while the thread waits for it.
     JoinOwnExecutor,
+
+    /// A `Duration` or `Instant` operator whose result falls outside its
+    /// type: a difference below zero, a sum or product past the type's
+    /// range, or a `Duration` divided by zero.
+    TimeOverflow,
 }
 
 #[track_caller]

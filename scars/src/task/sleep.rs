@@ -20,10 +20,12 @@ pub struct Sleep {
 }
 
 impl Sleep {
-    /// Sleep for `duration` from now.
+    /// Sleep for `duration` from now. A duration past the clock's range
+    /// sleeps until its last instant.
     pub fn sleep(duration: Duration) -> Sleep {
+        let deadline = Instant::now().checked_add(duration);
         Sleep {
-            deadline: Instant::now() + duration,
+            deadline: deadline.unwrap_or(Instant::from_ticks(u64::MAX)),
         }
     }
 
