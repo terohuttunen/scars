@@ -48,8 +48,7 @@ pub struct Board {
     /// When true, `xtask test` builds each test with the khal's layout of
     /// an image a debugger loads into RAM (`SCARS_MEMORY=ram`) and runs it
     /// from RAM, without flashing; a test whose image does not fit in RAM
-    /// runs from flash. The board's khal ships the layout
-    /// (`memory-<chip>-ram.x`).
+    /// runs from flash. The board's khal provides the layout.
     #[serde(default)]
     pub ram: bool,
     pub test_runner: TestRunner,

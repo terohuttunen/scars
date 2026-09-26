@@ -136,10 +136,11 @@ channel, so `test` and `bench` skip the board.
    `scars_test::stack`). A board whose flash does not hold the lib unit
    tests sets `lib_tests = false`; `xtask test` then runs its integration
    tests alone.
-6. A khal whose chip has SRAM for a test image ships
-   `memory-<chip>-ram.x`, the layout its `build.rs` selects under
-   `SCARS_MEMORY=ram`: FLASH, the code, at the bottom of SRAM and RAM
-   above it. A board on such a khal sets `ram = true` (see RAM images).
+6. A khal whose chip has SRAM for a test image gives its `build.rs` a
+   layout of that image, selected under `SCARS_MEMORY=ram`: FLASH, the
+   code, at the bottom of SRAM and RAM above it. The STM32F4 khal ships
+   it as `memory-<chip>-ram.x`; the STM32H7 khal generates it. A board on
+   such a khal sets `ram = true` (see RAM images).
 
 ### Adding an example
 

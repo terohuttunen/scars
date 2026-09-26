@@ -4,6 +4,7 @@ package = "scars"
 features = ["chip-stm32h753v"]
 kernel_features = ["bench-large"]
 test_runner = "probe-rs"
+ram = true
 examples_dirs = ["examples/stm32h7", "examples/shared"]
 
 [linker]
