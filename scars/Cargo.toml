@@ -388,6 +388,10 @@ name = "fault_instant_overflow"
 harness = false
 
 [[test]]
+name = "fault_negative_float_seconds"
+harness = false
+
+[[test]]
 name = "fault_try_wait_in_interrupt_ceiling"
 harness = false
 required-features = ["multithreading"]

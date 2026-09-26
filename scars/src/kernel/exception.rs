@@ -105,9 +105,10 @@ pub enum RuntimeError {
     /// drives itself: the task cannot run while the thread waits for it.
     JoinOwnExecutor,
 
-    /// A `Duration` or `Instant` operator whose result falls outside its
-    /// type: a difference below zero, a sum or product past the type's
-    /// range, or a `Duration` divided by zero.
+    /// A `Duration` or `Instant` operation whose result falls outside its
+    /// type: a difference below zero, a sum, product or quotient past the
+    /// type's range, a `Duration` divided by zero, or a float number of
+    /// seconds or scale that is negative or NaN.
     TimeOverflow,
 }
 
