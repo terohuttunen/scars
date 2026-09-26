@@ -168,31 +168,36 @@ fn kernel_feature_union(b: &Board) -> Vec<String> {
     v
 }
 
-/// The integration test targets of `b`'s package that the board's
-/// features enable: its `[[test]]` entries whose `required-features`
-/// the board enables, and the `tests/*.rs` files no entry names, which
-/// cargo discovers with none required. The board's features expand
-/// through the package's `[features]` table; a `dep:` or `crate/feature`
-/// entry enables no feature of the package. The package's directory is
-/// named after it.
-fn enabled_test_targets(root: &Path, b: &Board) -> Result<Vec<String>> {
+/// The directory of `b`'s package, which is named after it, and its
+/// parsed `Cargo.toml`.
+fn package_manifest(root: &Path, b: &Board) -> Result<(PathBuf, toml::Value)> {
     let dir = root.join(&b.package);
     let cargo_toml = dir.join("Cargo.toml");
     let text = std::fs::read_to_string(&cargo_toml)
         .with_context(|| format!("reading {}", cargo_toml.display()))?;
     let value: toml::Value =
         toml::from_str(&text).with_context(|| format!("parsing {}", cargo_toml.display()))?;
-    let strings = |v: Option<&toml::Value>| -> Vec<String> {
-        v.and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|s| s.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+    Ok((dir, value))
+}
 
-    let table = value.get("features");
+/// The strings of a TOML array, or none.
+fn strings(v: Option<&toml::Value>) -> Vec<String> {
+    v.and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The features of the package `manifest` describes that `b` enables:
+/// the board's features and kernel features, the package's `default`
+/// unless the board opts out, and every feature they enable in turn
+/// through the package's `[features]` table. A `dep:` or
+/// `crate/feature` entry enables no feature of the package.
+fn enabled_features(manifest: &toml::Value, b: &Board) -> BTreeSet<String> {
+    let table = manifest.get("features");
     let mut enabled: BTreeSet<String> = BTreeSet::new();
     let mut pending = kernel_feature_union(b);
     if b.default_features {
@@ -205,6 +210,16 @@ fn enabled_test_targets(root: &Path, b: &Board) -> Result<Vec<String>> {
         }
         pending.extend(strings(table.and_then(|t| t.get(&feature))));
     }
+    enabled
+}
+
+/// The integration test targets of `b`'s package that the board's
+/// features enable (`enabled_features`): its `[[test]]` entries whose
+/// `required-features` the board enables, and the `tests/*.rs` files no
+/// entry names, which cargo discovers with none required.
+fn enabled_test_targets(root: &Path, b: &Board) -> Result<Vec<String>> {
+    let (dir, value) = package_manifest(root, b)?;
+    let enabled = enabled_features(&value, b);
 
     let mut targets = Vec::new();
     let mut named_paths = BTreeSet::new();
@@ -217,7 +232,7 @@ fn enabled_test_targets(root: &Path, b: &Board) -> Result<Vec<String>> {
         let name = test
             .get("name")
             .and_then(|n| n.as_str())
-            .ok_or_else(|| anyhow!("{}: [[test]] without a name", cargo_toml.display()))?;
+            .ok_or_else(|| anyhow!("{}/Cargo.toml: [[test]] without a name", dir.display()))?;
         let path = test
             .get("path")
             .and_then(|p| p.as_str())
@@ -462,11 +477,12 @@ fn cmd_bench(
         // Using `cargo test --bench NAME` per bench also avoids cargo
         // pulling in the lib's unit-test target on every run.
         let features = kernel_feature_union(&b);
+        let enabled = enabled_features(&package_manifest(root, &b)?.1, &b);
         for entry in selected {
             let unmet: Vec<&String> = entry
                 .required_features
                 .iter()
-                .filter(|f| !features.contains(f))
+                .filter(|f| !enabled.contains(*f))
                 .collect();
             if !unmet.is_empty() {
                 eprintln!(
