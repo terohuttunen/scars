@@ -34,10 +34,15 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
     let cs = unsafe { crate::sync::lock::interrupt_lock::InterruptLockKey::new(CoreId::current()) };
 
     let vector = get_interrupt_vector(interrupt_number as u16, cs);
-    let handler_fn: fn(*const RawInterruptHandler) =
-        unsafe { core::mem::transmute(vector.handler_ptr) };
+    // SAFETY: `RawInterruptHandler::attach` stores an
+    // `InterruptHandler::closure_wrapper`, which has this signature.
+    let handler_fn = unsafe {
+        core::mem::transmute::<*const (), unsafe fn(*const RawInterruptHandler)>(vector.handler_ptr)
+    };
     let context_ptr = vector.context_ptr as *mut _;
 
+    // SAFETY: the vector pairs the wrapper with its `'static` handler,
+    // whose context the wrapper runs in.
     unsafe {
         interrupt_context(context_ptr, || {
             handler_fn(context_ptr);

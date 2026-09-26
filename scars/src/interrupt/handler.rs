@@ -51,9 +51,15 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         InterruptBuilder::new(handler, closure)
     }
 
-    /// C-style wrapper function for the interrupt closure
-    pub(crate) unsafe extern "C" fn closure_wrapper(context_ptr: *mut ::core::ffi::c_void) {
-        let context = unsafe { &*(context_ptr as *const RawInterruptHandler) };
+    /// Run the closure of the handler at `context_ptr`. The interrupt
+    /// vector stores it erased; `_kernel_interrupt_handler` calls it
+    /// through this signature.
+    ///
+    /// # Safety
+    /// `context_ptr` points at the `'static` handler whose closure is an
+    /// `F`, running in that handler's interrupt context.
+    pub(crate) unsafe fn closure_wrapper(context_ptr: *const RawInterruptHandler) {
+        let context = unsafe { &*context_ptr };
         let closure = unsafe { &mut *(context.closure_ptr() as *mut F) };
 
         // Call closure
@@ -64,4 +70,34 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
 unsafe impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId> Sync
     for InterruptHandler<PRIO, F, CORE>
 {
+}
+
+#[cfg(all(test, feature = "khal-test"))]
+mod tests {
+    use super::*;
+    use crate::khal;
+    use crate::sync::atomic::{AtomicU32, Ordering};
+
+    const IRQ: InterruptNumber = 5;
+
+    type CountF = impl InterruptHandlerFn;
+
+    /// A pended, enabled interrupt runs the closure attached to it once,
+    /// through the kernel's dispatch.
+    #[test_case]
+    #[define_opaque(CountF)]
+    fn a_pended_interrupt_runs_its_closure() {
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        static HANDLER: InterruptHandler<{ Priority::interrupt(1) }, CountF> =
+            InterruptHandler::new();
+
+        khal::reset();
+        let handler = HANDLER.init(IRQ).attach(|| {
+            RUNS.fetch_add(1, Ordering::SeqCst);
+        });
+        handler.enable();
+        khal::pend_interrupt(IRQ);
+        khal::pump();
+        assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+    }
 }
