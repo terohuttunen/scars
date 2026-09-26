@@ -563,6 +563,16 @@ harness = false
 required-features = ["khal-sim", "multithreading"]
 
 [[test]]
+name = "sim_interrupt_pend_storm"
+harness = false
+required-features = ["khal-sim"]
+
+[[test]]
+name = "sim_interrupt_nesting"
+harness = false
+required-features = ["khal-sim"]
+
+[[test]]
 name = "async_barrier_interrupt"
 harness = false
 required-features = ["khal-sim", "async", "multithreading"]

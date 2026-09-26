@@ -52,10 +52,12 @@ impl VirtualInterruptController {
             // itself — service calls must not re-enter syscalls.
             install_handler(SYSCALL_SIGNAL, &[ALARM_SIGNAL], 0);
 
-            // Virtual-interrupt handler. SA_NODEFER lets a
-            // higher-priority IRQ preempt a handler that has already
-            // raised the threshold — the kernel's claim_interrupt
-            // unblocks signals mid-handler to enable nesting.
+            // Virtual-interrupt handler. The signal is blocked from the
+            // handler's entry, as an interrupt masks interrupts on
+            // exception entry; `claim_interrupt` unblocks it for the
+            // handler body, so a higher-priority IRQ preempts a handler
+            // that has raised the threshold, and `complete_interrupt`
+            // blocks it again.
             //
             // SYSCALL_SIGNAL is also masked: on Cortex-M, PendSV
             // (which SYSCALL_SIGNAL stands in for) is gated by BASEPRI
@@ -67,11 +69,7 @@ impl VirtualInterruptController {
             // letting the inner `trap_signal_handler` tail
             // context-switch out of the IRQ stack while kernel state
             // (held locks, etc.) is still in flux.
-            install_handler(
-                INTERRUPT_SIGNAL,
-                &[ALARM_SIGNAL, SYSCALL_SIGNAL],
-                libc::SA_NODEFER,
-            );
+            install_handler(INTERRUPT_SIGNAL, &[ALARM_SIGNAL, SYSCALL_SIGNAL], 0);
         }
         VirtualInterruptController {
             priority: [INITIAL_PRIORITY; MAX_INTERRUPT + 1],
@@ -249,14 +247,16 @@ impl InterruptController for Simulator {
     }
 
     fn complete_interrupt(claim: InterruptClaim) {
-        // No signal-mask change here. `claim_interrupt` unblocked the
-        // IRQ signals to allow nesting *during* the handler body;
-        // between drain-loop iterations we don't need them blocked —
-        // the pending bitmap is the source of truth for what to
-        // dispatch next, and the outermost `trap_signal_handler`'s
-        // tail (plus the kernel's automatic mask restore on handler
-        // return) re-establishes the pre-trap state. Just drop the
-        // threshold back to the caller's saved level.
+        // `claim_interrupt` unblocked the interrupt signal for the
+        // handler body. Block it again, with interrupts disabled as the
+        // trap handler runs, before the threshold drops: a nested
+        // interrupt then runs inside a handler body alone, bounded by
+        // the priorities above the raised threshold, and the drain
+        // loop's `find_runnable` and the claim that follows it see the
+        // same pending IRQ. The trap handler's return restores the mask
+        // of the interrupted context.
+        block_interrupt_signal();
+        INTERRUPTS_ENABLED.store(false, Ordering::SeqCst);
         Self::instance()
             .interrupt_controller
             .threshold
@@ -336,6 +336,16 @@ fn mask_interrupt_signals() -> bool {
         running_thread_context().alarm_held.set(alarm_held);
     }
     old_state
+}
+
+/// Block `INTERRUPT_SIGNAL` in the calling thread's mask.
+fn block_interrupt_signal() {
+    let mut mask = MaybeUninit::uninit();
+    unsafe {
+        libc::sigemptyset(mask.as_mut_ptr());
+        libc::sigaddset(mask.as_mut_ptr(), INTERRUPT_SIGNAL);
+        libc::pthread_sigmask(libc::SIG_BLOCK, mask.as_ptr(), core::ptr::null_mut());
+    }
 }
 
 /// Unblock `INTERRUPT_SIGNAL`, and `ALARM_SIGNAL` when `alarm` is set,
