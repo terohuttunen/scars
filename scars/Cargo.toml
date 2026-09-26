@@ -671,7 +671,7 @@ required-features = ["bench-large", "multithreading"]
 [[bench]]
 name = "sync"
 harness = false
-required-features = ["multithreading"]
+required-features = ["multithreading", "raii-locks"]
 
 [[bench]]
 name = "irq"
