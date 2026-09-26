@@ -402,6 +402,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "thread_started_under_interrupt_ceiling"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "clock_monotonic_interrupts_disabled"
 harness = false
 

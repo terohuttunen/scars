@@ -2,7 +2,6 @@
 pub mod nvic;
 
 use core::arch::{asm, naked_asm};
-use cortex_m::register::basepri;
 use cortex_m_rt::exception;
 use scars_fault::*;
 use scars_khal::*;
@@ -117,8 +116,9 @@ impl ContextInfo for Context {
             let frame_ptr = stack_ptr.sub(core::mem::size_of::<cortex_m_rt::ExceptionFrame>())
                 as *mut cortex_m_rt::ExceptionFrame;
             (*context).sp = frame_ptr as u32;
-            // TODO: initial priority
-            (*context).basepri = basepri::read() as u32;
+            // A thread starts with BASEPRI 0, masking nothing: it holds
+            // no ceiling, whatever its builder holds.
+            (*context).basepri = 0;
 
             (*frame_ptr).set_r0(argument.unwrap_or(core::ptr::null()) as u32);
             (*frame_ptr).set_r1(0);

@@ -66,11 +66,10 @@ impl ContextInfo for Context {
             let frame_ptr = stack_ptr.sub(core::mem::size_of::<cortex_m_rt::ExceptionFrame>())
                 as *mut cortex_m_rt::ExceptionFrame;
             (*context).sp = frame_ptr as u32;
-            // Capture current PRIMASK so the new thread starts with
-            // the same mask state as its creator (same shape as the
-            // M3+ crate capturing BASEPRI at thread init). 0 = IRQs
-            // enabled, 1 = disabled.
-            (*context).primask = !cortex_m::register::primask::read().is_active() as u32;
+            // A thread starts with interrupts enabled (PRIMASK 0): it
+            // holds no ceiling and no interrupt lock, whatever its
+            // builder holds.
+            (*context).primask = 0;
 
             (*frame_ptr).set_r0(argument.unwrap_or(core::ptr::null()) as u32);
             (*frame_ptr).set_r1(0);
