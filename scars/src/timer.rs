@@ -76,7 +76,7 @@ impl<F: FnMut(Instant) -> Option<Instant> + Send + 'static> TimerFn for F {}
 /// A tuple of closures, `(F0,)` through `(F0, …, F11)`, one timer each.
 pub trait TimerTuple: Send + 'static {
     /// One [`TimerState`] per element, in tuple order.
-    type States: AsRef<[TimerState]> + Send + 'static;
+    type States: AsRef<[TimerState]> + 'static;
 
     /// The states with every timer disarmed.
     const INIT: Self::States;
@@ -121,12 +121,6 @@ impl TimerState {
     }
 }
 
-// SAFETY: `slot` is reached on the set's core alone: a `TimerHandle`
-// checks that core before it takes the interrupt lock, and the set's
-// handler, the other writer, runs on it.
-unsafe impl Send for TimerState {}
-unsafe impl Sync for TimerState {}
-
 /// The earlier of `earliest` and `deadline`.
 fn earlier(earliest: Option<Instant>, deadline: Instant) -> Option<Instant> {
     Some(earliest.map_or(deadline, |e| e.min(deadline)))
@@ -146,6 +140,13 @@ struct RawTimerSet<Fns: TimerTuple> {
     /// raise the handler; read and run by the handler alone from then on.
     fns: UnsafeCell<MaybeUninit<Fns>>,
 }
+
+// SAFETY: the slots in `states` are reached through the set's handles,
+// which check the set's core, and by its handler, which runs there; a
+// context holding the set elsewhere, the builder's, writes `fns` and
+// the handler's storage and reaches no slot. `handler` and
+// `event_timer` are `Send`, and `fns` holds `Fns: Send`.
+unsafe impl<Fns: TimerTuple> Send for RawTimerSet<Fns> {}
 
 impl<Fns: TimerTuple> RawTimerSet<Fns> {
     const fn new(priority: Priority, core: CoreId, handler_fn: fn(*mut ())) -> Self {
@@ -349,6 +350,12 @@ pub struct TimerHandle {
     handler: &'static RawEventHandler,
     state: &'static TimerState,
 }
+
+// SAFETY: `deadline` and `set` alone reach `state`, each after checking
+// the set's core, `handler.core`, before taking that core's interrupt
+// lock; the set's handler, the slot's other writer, runs on that core.
+unsafe impl Send for TimerHandle {}
+unsafe impl Sync for TimerHandle {}
 
 impl TimerHandle {
     /// Arm to run at `deadline`. Replaces the previous arming, and the
