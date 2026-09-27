@@ -15,8 +15,6 @@ use crate::local::{
     ConstLocalCell, LocalCell, SharedStorage, SharedStorageProvider, StorageGroupMember,
 };
 use crate::priority::Priority;
-use crate::task::{ExecutorHandle, JoinHandle, TaskHandle};
-use core::future::Future;
 
 use core::mem::MaybeUninit;
 
@@ -98,31 +96,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerHandle<PRIO, CORE> {
         self.handler
     }
 
-    /// Spawn a task onto the executor published in this handler's
-    /// storage group. Any context; the future moves to the handler's
-    /// context. `Err` when the group holds no executor.
-    ///
-    /// The lookup takes no borrow and is unsynchronized against the
-    /// group's handlers linking or unlinking entries; the group's entries
-    /// are linked in `init`.
-    pub fn spawn<F: Future + Send>(
-        &self,
-        task: TaskHandle<F>,
-    ) -> Result<JoinHandle<F::Output>, ()> {
-        let executor = self
-            .raw()
-            .local_storage()
-            .head()
-            .as_ptr::<ExecutorHandle>()
-            .ok_or(())?;
-        // SAFETY: the pointer is into a 'static cell. The handle is copied
-        // out and no reference outlives the read; the codebase never
-        // writes a published `ExecutorHandle`, so the read aliases no
-        // `&mut`.
-        let executor: ExecutorHandle = unsafe { executor.read() };
-        Ok(executor.spawn(task))
-    }
-
     /// Get the base priority
     pub fn base_priority(&self) -> Priority {
         self.raw().priority()
@@ -162,42 +135,11 @@ mod tests {
     use crate::local::{ConstLocalCell, LocalCell, LocalStorage, StorageGroup};
     use crate::sync::atomic::{AtomicU32, Ordering};
     use crate::task::{EventHandlerExecutor, TaskPool};
-    use core::future::Ready;
+    use core::future::Future;
     use core::pin::Pin;
     use core::task::{Context, Poll, Waker};
 
     const PRIO: Priority = Priority::interrupt(1);
-
-    /// A task spawned through a handler's handle runs on the executor
-    /// its storage group hosts; a group without an executor refuses the
-    /// spawn.
-    #[test_case]
-    fn a_task_spawned_through_the_handle_runs_on_the_groups_executor() {
-        static HANDLER: EventHandler<PRIO, fn()> = EventHandler::new();
-        static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
-        static POOL: TaskPool<Ready<u32>, 2> = TaskPool::new();
-
-        let handler = HANDLER.init().attach(|| {});
-        let task = POOL.alloc().unwrap().attach(|| core::future::ready(1));
-        assert!(handler.spawn(task).is_err());
-
-        // The executor joins the handler's group after the handler is
-        // built; the handle finds it through the group.
-        let _executor = EXECUTOR
-            .init()
-            .share_storage_with(&handler)
-            .publish()
-            .build();
-        let task = POOL.alloc().unwrap().attach(|| core::future::ready(7));
-        let join = handler.spawn(task).ok().unwrap();
-
-        // The spawn raises the executor's handler; its poll runs the task.
-        khal::pump();
-        assert!(join.is_finished());
-        let mut output = Poll::Pending;
-        join.try_read_output(&mut output, Waker::noop());
-        assert_eq!(output, Poll::Ready(7));
-    }
 
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     struct Tag(u32);

@@ -2,7 +2,7 @@
 //! executor publishes its handle before joining the group, so the entry
 //! moves with the merge; one handler joins by the group static, the
 //! other by the first handler's handle. The task is spawned through the
-//! second handler's handle. Each handler forwards an event to the
+//! executor's handle. Each handler forwards an event to the
 //! executor through `LocalExecutor::borrow()`, and the task takes them in
 //! turn. A cell the first handler's builder linked is read by the
 //! second handler and by the task through the running context.
@@ -37,7 +37,7 @@ static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
 #[scars::init]
 #[define_opaque(FirstF, SecondF, TaskF)]
 fn init() {
-    let _executor = EXECUTOR.init().publish().share_storage_with(&IO).build();
+    let executor = EXECUTOR.init().publish().share_storage_with(&IO).build();
 
     let first = FIRST_HANDLER
         .init()
@@ -56,7 +56,7 @@ fn init() {
         WaitForEvents::new(SECOND).await;
         scars_test::test_succeed();
     });
-    let _ = second.spawn(task).ok().unwrap();
+    let _ = executor.spawn(task);
 
     first.send_events(RAISE);
 }
