@@ -32,6 +32,9 @@ use core::pin::Pin;
 use core::task::Poll;
 use static_cell::ConstStaticCell;
 
+/// The state a [`ThreadExecutor`] claims. Built only by
+/// `ThreadExecutor::new`, into its static cell, and reached only through
+/// the claim, after its `init` has bound `raw`.
 pub struct RawThreadExecutor {
     /// The queues. The ready, sleep and finished lists are `thread`'s
     /// alone.
@@ -46,7 +49,7 @@ pub struct RawThreadExecutor {
 
 #[allow(dead_code)]
 impl RawThreadExecutor {
-    pub(crate) const fn new() -> Self {
+    const fn new() -> Self {
         Self {
             raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             thread: ThreadRef::dangling(),
@@ -73,7 +76,9 @@ impl RawThreadExecutor {
 
     /// Erased handle to the executor, whose queues `init` has bound.
     pub(crate) fn handle(&'static self) -> ExecutorHandle {
-        ExecutorHandle::from_raw(&self.raw)
+        // SAFETY: `self` is reached only through the claim, whose `init`
+        // binds `raw`.
+        unsafe { ExecutorHandle::from_raw(&self.raw) }
     }
 
     /// Install this executor on the task and queue it for the next poll

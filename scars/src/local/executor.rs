@@ -152,7 +152,9 @@ mod tests {
 
         /// Erased handle to the executor.
         fn handle(&'static self) -> ExecutorHandle {
-            ExecutorHandle::from_raw(&self.raw)
+            // SAFETY: the test reaches the executor through `claim`, which
+            // binds `raw`.
+            unsafe { ExecutorHandle::from_raw(&self.raw) }
         }
     }
 

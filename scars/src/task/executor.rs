@@ -260,8 +260,9 @@ pub enum BlockOnError {
 /// context, including another core.
 #[derive(Copy, Clone)]
 pub struct ExecutorHandle {
-    /// The executor's queues and dispatch. Its address identifies the
-    /// executor; the executor-confined async primitives bind to it.
+    /// The executor's queues and dispatch. Bound, by `from_raw`'s
+    /// precondition. Its address identifies the executor; the
+    /// executor-confined async primitives bind to it.
     raw: &'static RawExecutor,
 }
 
@@ -275,11 +276,12 @@ unsafe impl Send for ExecutorHandle {}
 unsafe impl Sync for ExecutorHandle {}
 
 impl ExecutorHandle {
-    /// The handle of the executor that embeds `raw`. `raw` is reachable
-    /// through a `&'static` only after the executor's `init`, so its
-    /// dispatch is bound.
+    /// The handle of the executor that embeds `raw`.
+    ///
+    /// # Safety
+    /// `raw` is bound: its executor has run `RawExecutor::init` on it.
     #[inline]
-    pub(crate) fn from_raw(raw: &'static RawExecutor) -> Self {
+    pub(crate) unsafe fn from_raw(raw: &'static RawExecutor) -> Self {
         Self { raw }
     }
 
@@ -476,7 +478,9 @@ mod tests {
 
         /// Erased handle to the executor.
         fn handle(&'static self) -> ExecutorHandle {
-            ExecutorHandle::from_raw(&self.raw)
+            // SAFETY: every test reaches the executor through `claim`,
+            // which binds `raw`.
+            unsafe { ExecutorHandle::from_raw(&self.raw) }
         }
     }
 

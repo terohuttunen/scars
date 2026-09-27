@@ -105,7 +105,9 @@ impl AsyncCondvar {
         // SAFETY: a non-null `executor` is the `&'static RawExecutor` that
         // `admit` stored.
         if let Some(raw) = unsafe { bound.as_ref() } {
-            ExecutorHandle::from_raw(raw).notify();
+            // SAFETY: `admit` took `raw` from a waiter's handle, whose
+            // block is bound.
+            unsafe { ExecutorHandle::from_raw(raw) }.notify();
         }
     }
 

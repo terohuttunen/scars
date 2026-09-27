@@ -22,6 +22,9 @@ use core::future::Future;
 use core::pin::Pin;
 use static_cell::ConstStaticCell;
 
+/// The state an [`EventHandlerExecutor`] claims. Built only by
+/// `EventHandlerExecutor::new`, into its static cell, and reached only
+/// through the claim, after its `init` has bound `raw`.
 pub struct RawEventHandlerExecutor {
     /// The queues. The ready, sleep and finished lists are the handler's
     /// alone.
@@ -38,7 +41,7 @@ pub struct RawEventHandlerExecutor {
 }
 
 impl RawEventHandlerExecutor {
-    pub(crate) const fn new(priority: Priority, core: CoreId) -> Self {
+    const fn new(priority: Priority, core: CoreId) -> Self {
         Self {
             raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             event_handler: RawEventHandler::new(priority, core, Self::executor_poll_handler),
@@ -67,7 +70,9 @@ impl RawEventHandlerExecutor {
 
     /// Erased handle to the executor, whose queues `init` has bound.
     pub(crate) fn handle(&'static self) -> ExecutorHandle {
-        ExecutorHandle::from_raw(&self.raw)
+        // SAFETY: `self` is reached only through the claim, whose `init`
+        // binds `raw`.
+        unsafe { ExecutorHandle::from_raw(&self.raw) }
     }
 
     /// Spawn a task onto this executor. Any context; the future moves to
