@@ -15,8 +15,8 @@ use crate::events::{EXECUTOR_WAKEUP_EVENT, Events, raw::RawEventHandler, sender:
 use crate::kernel::hal::CoreId;
 use crate::kernel::scheduler::EventTimer;
 use crate::local::{
-    ConstLocalCell, LocalCell, LocalStorage, Publish, PublishCtx, PublishError, SharedStorage,
-    SharedStorageProvider, StorageGroupMember,
+    ConstLocalCell, LocalCell, LocalExecutorHandle, LocalStorage, Publish, PublishCtx,
+    PublishError, SharedStorage, SharedStorageProvider, StorageGroupMember,
 };
 use core::future::Future;
 use core::pin::Pin;
@@ -32,9 +32,9 @@ pub struct RawEventHandlerExecutor {
     /// Armed by the handler for the earliest sleep deadline; sends
     /// `EXECUTOR_WAKEUP_EVENT` to `event_handler`.
     event_timer: EventTimer,
-    /// Cell used by [`Publish`] to install this executor's handle into
-    /// the active local-storage namespace.
-    handle_cell: LocalCell<ExecutorHandle>,
+    /// Cell used by [`Publish`] to install this executor's
+    /// [`LocalExecutorHandle`] into its handler's storage group.
+    handle_cell: LocalCell<LocalExecutorHandle>,
 }
 
 impl RawEventHandlerExecutor {
@@ -213,7 +213,12 @@ impl RawEventHandlerExecutor {
 
 impl Publish for RawEventHandlerExecutor {
     fn try_publish_to(&'static self, ctx: &mut PublishCtx<'_>) -> Result<(), PublishError> {
-        ctx.put_init(&self.handle_cell, |_| self.handle())?;
+        // SAFETY: `EventHandlerExecutorBuilder::publish` alone runs this,
+        // into the storage group of the executor's handler, which polls
+        // it.
+        ctx.put_init(&self.handle_cell, |_| unsafe {
+            LocalExecutorHandle::new(self.handle())
+        })?;
         Ok(())
     }
 }

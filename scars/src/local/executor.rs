@@ -4,53 +4,92 @@ use crate::task::executor::BlockOnError;
 use crate::task::{ExecutorHandle, JoinHandle, RawTask, TaskHandle};
 use crate::time::Instant;
 use core::future::Future;
+use core::marker::PhantomData;
+use core::ops::Deref;
 use core::pin::Pin;
 use core::task::Poll;
+
+/// The executor that polls in the context whose local storage holds this
+/// entry, or in the members of its storage group, which run at the
+/// executor's priority on its core and never interleave with it. An
+/// executor's `publish` alone builds one, into its own context's storage.
+/// Not `Clone`, and `!Send` and `!Sync`: safe code neither forges the
+/// entry nor carries it to another context. Derefs to the executor's
+/// [`ExecutorHandle`].
+pub struct LocalExecutorHandle {
+    handle: ExecutorHandle,
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+impl LocalExecutorHandle {
+    /// The entry for `handle`'s executor.
+    ///
+    /// # Safety
+    /// The entry is published only into the storage of the context that
+    /// polls `handle`'s executor, or of its storage group.
+    pub(crate) unsafe fn new(handle: ExecutorHandle) -> Self {
+        LocalExecutorHandle {
+            handle,
+            _not_send_sync: PhantomData,
+        }
+    }
+
+    /// A copy of the executor's handle, for spawns and notifications from
+    /// other contexts.
+    pub fn handle(&self) -> ExecutorHandle {
+        self.handle
+    }
+
+    /// Spawn a task onto this executor. The future need not be `Send`:
+    /// the executor polls in the calling context.
+    pub fn spawn<F: Future>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
+        // SAFETY: this entry is reached from the context that polls its
+        // executor or from a member of that context's storage group, which
+        // runs at the executor's priority on its core and never interleaves
+        // with it: `new`'s callers publish it nowhere else, and the entry is
+        // neither copied nor sent. `spawn_local` also installs the executor
+        // on the task before queueing it.
+        unsafe { self.handle.spawn_local(task_handle) }
+    }
+}
+
+impl Deref for LocalExecutorHandle {
+    type Target = ExecutorHandle;
+
+    fn deref(&self) -> &ExecutorHandle {
+        &self.handle
+    }
+}
 
 pub struct LocalExecutor;
 
 impl LocalExecutor {
+    /// Whether the calling context has an executor published.
     pub fn is_available() -> bool {
-        LocalStorage::contains::<ExecutorHandle>()
+        LocalStorage::contains::<LocalExecutorHandle>()
     }
 
     /// The executor published in the calling context's storage, borrowed
     /// for as long as the returned guard lives: a `set`, `replace`,
-    /// `with_mut` or `remove` of the handle meanwhile panics. Panics when
+    /// `with_mut` or `remove` of the entry meanwhile panics. Panics when
     /// the context has no executor published.
-    pub fn borrow() -> LocalRef<'static, ExecutorHandle> {
-        LocalStorage::borrow::<ExecutorHandle>().expect("no executor published in this context")
+    pub fn borrow() -> LocalRef<'static, LocalExecutorHandle> {
+        LocalStorage::borrow::<LocalExecutorHandle>()
+            .expect("no executor published in this context")
     }
 
     pub fn task_sleep_until(task: Pin<&RawTask>, deadline: Instant) {
-        LocalStorage::with::<ExecutorHandle, _>(|executor| {
-            executor.raw().task_sleep_until(task, deadline);
-        })
-        .expect("no executor published in this context");
+        Self::borrow().raw().task_sleep_until(task, deadline);
     }
 
-    /// Spawn a task onto the current context's executor. Same context by
-    /// construction, so the future need not be `Send`.
+    /// Spawn a task onto the current context's executor; see
+    /// [`LocalExecutorHandle::spawn`].
     pub fn spawn<F: Future>(task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
-        // SAFETY: the handle in a context's storage is the executor that
-        // runs in that context. `LocalStorage::head` is `pub(crate)`, so
-        // user code publishes only into the current context; a
-        // `ThreadExecutorBuilder` is `!Send`, so only its thread publishes
-        // it; an event-handler executor publishes into its own storage or
-        // shares it through `SharedStorageProvider<PRIO, CORE>`, which
-        // admits only handlers at its priority on its core, and those
-        // never run interleaved with it. `spawn_local` also installs the
-        // executor on the task before queueing it, which going through
-        // `RawExecutor` directly would skip.
-        LocalStorage::with::<ExecutorHandle, _>(|executor| unsafe {
-            executor.spawn_local(task_handle)
-        })
-        .expect("no executor published in this context")
+        Self::borrow().spawn(task_handle)
     }
 
     pub fn priority() -> Priority {
-        LocalStorage::with::<ExecutorHandle, _>(|e| e.priority())
-            .expect("no executor published in this context")
+        Self::borrow().priority()
     }
 
     /// Drive `task_handle` to completion on the current context's executor
@@ -157,19 +196,27 @@ mod tests {
     fn borrow_releases_the_handle_on_drop() {
         static FIRST: ConstStaticCell<Unpolled> = ConstStaticCell::new(Unpolled::new());
         static SECOND: ConstStaticCell<Unpolled> = ConstStaticCell::new(Unpolled::new());
-        static HANDLE: LocalCell<ExecutorHandle> = LocalCell::new();
+        static HANDLE: LocalCell<LocalExecutorHandle> = LocalCell::new();
         let first = Unpolled::claim(&FIRST);
         let second = Unpolled::claim(&SECOND);
 
         // The harness's own executor, when the test context has one.
-        let harness = LocalStorage::remove::<ExecutorHandle>();
+        let harness = LocalStorage::remove::<LocalExecutorHandle>();
 
-        LocalStorage::put_init(&HANDLE, first.handle());
+        // SAFETY: the test reads the entries' `raw` alone and spawns
+        // nothing through them.
+        let (first_entry, second_entry) = unsafe {
+            (
+                LocalExecutorHandle::new(first.handle()),
+                LocalExecutorHandle::new(second.handle()),
+            )
+        };
+        LocalStorage::put_init(&HANDLE, first_entry);
         let read_first = core::ptr::eq(LocalExecutor::borrow().raw(), &first.raw);
-        let set = LocalStorage::set(second.handle()).is_ok();
+        let set = LocalStorage::set(second_entry).is_ok();
         let read_second = core::ptr::eq(LocalExecutor::borrow().raw(), &second.raw);
 
-        let _ = LocalStorage::remove::<ExecutorHandle>();
+        let _ = LocalStorage::remove::<LocalExecutorHandle>();
         if let Some(harness) = harness {
             LocalStorage::put(harness);
         }

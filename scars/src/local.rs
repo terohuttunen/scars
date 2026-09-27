@@ -116,7 +116,7 @@ mod storage;
 
 pub use borrow::{LocalRef, LocalRefMut};
 pub use cell::{ConstLocalCell, LocalCell, LocalHandle};
-pub use executor::LocalExecutor;
+pub use executor::{LocalExecutor, LocalExecutorHandle};
 pub use publish::{Publish, PublishCtx, PublishError};
 pub(crate) use storage::StorageGroupMember;
 pub use storage::{LocalStorage, SharedStorage, SharedStorageProvider, StorageGroup};

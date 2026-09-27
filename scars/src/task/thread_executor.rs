@@ -21,7 +21,9 @@ use super::raw_task::{RawTask, RawTaskHandle, TaskHandle};
 use crate::Priority;
 use crate::events::{EXECUTOR_WAKEUP_EVENT, EventOptions, WaitEvents};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
-use crate::local::{LocalCell, LocalStorage, Publish, PublishCtx, PublishError};
+use crate::local::{
+    LocalCell, LocalExecutorHandle, LocalStorage, Publish, PublishCtx, PublishError,
+};
 use crate::thread::ThreadRef;
 use crate::time::Instant;
 use core::future::Future;
@@ -37,9 +39,9 @@ pub struct RawThreadExecutor {
     /// The thread that polls the executor and receives its wakeups; set
     /// by `init`.
     thread: ThreadRef,
-    /// Cell used by [`Publish`] to install this executor's handle into
-    /// a thread's local-storage namespace.
-    handle_cell: LocalCell<ExecutorHandle>,
+    /// Cell used by [`Publish`] to install this executor's
+    /// [`LocalExecutorHandle`] into the owning thread's namespace.
+    handle_cell: LocalCell<LocalExecutorHandle>,
 }
 
 #[allow(dead_code)]
@@ -237,7 +239,12 @@ unsafe impl Sync for RawThreadExecutor {}
 
 impl Publish for RawThreadExecutor {
     fn try_publish_to(&'static self, ctx: &mut PublishCtx<'_>) -> Result<(), PublishError> {
-        ctx.put_init(&self.handle_cell, |_| self.handle())?;
+        // SAFETY: `ThreadExecutorBuilder::publish` alone runs this, on the
+        // owning thread, which polls the executor (the builder is
+        // `!Send`), into that thread's storage.
+        ctx.put_init(&self.handle_cell, |_| unsafe {
+            LocalExecutorHandle::new(self.handle())
+        })?;
         Ok(())
     }
 }

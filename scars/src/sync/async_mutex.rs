@@ -72,7 +72,7 @@ impl<T> AsyncMutex<T> {
     /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
     /// if the mutex is bound to a different executor.
     pub fn try_lock(&self) -> Option<AsyncMutexGuard<'_, T>> {
-        self.try_acquire(*LocalExecutor::borrow())
+        self.try_acquire(LocalExecutor::borrow().handle())
     }
 
     /// One acquisition attempt for `executor`, which binds the mutex while
