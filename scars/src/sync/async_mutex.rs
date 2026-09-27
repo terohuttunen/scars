@@ -10,6 +10,7 @@
 
 use crate::runtime_error;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use crate::task::executor::RawExecutor;
 use crate::task::{ExecutorHandle, LocalExecutor, task_and_executor};
 use core::cell::UnsafeCell;
 use core::future::poll_fn;
@@ -18,9 +19,10 @@ use core::ops::{Deref, DerefMut};
 use core::task::Poll;
 
 pub struct AsyncMutex<T> {
-    /// Null while unbound, else the bound executor's identity. Written
-    /// once, by the compare-exchange of the first acquisition.
-    executor: AtomicPtr<()>,
+    /// Null while unbound, else the bound executor's queues, which
+    /// identify it. Written once, by the compare-exchange of the first
+    /// acquisition.
+    executor: AtomicPtr<RawExecutor>,
     /// `true` while a guard lives. Set by the acquiring `swap` in the
     /// bound executor's context; cleared by the guard's drop in any
     /// context. The drop's `Release` store pairs with the `Acquire` swap
@@ -70,14 +72,14 @@ impl<T> AsyncMutex<T> {
     /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
     /// if the mutex is bound to a different executor.
     pub fn try_lock(&self) -> Option<AsyncMutexGuard<'_, T>> {
-        self.try_acquire(*LocalExecutor::get())
+        self.try_acquire(*LocalExecutor::borrow())
     }
 
     /// One acquisition attempt for `executor`, which binds the mutex while
     /// it is unbound. Raises `WrongExecutor` if the mutex is bound to a
     /// different executor.
     fn try_acquire(&self, executor: ExecutorHandle) -> Option<AsyncMutexGuard<'_, T>> {
-        self.admit(executor);
+        self.admit(executor.raw());
         if self.held.swap(true, Ordering::Acquire) {
             return None;
         }
@@ -88,19 +90,20 @@ impl<T> AsyncMutex<T> {
         })
     }
 
-    /// Bind to `executor` while unbound. Raises `WrongExecutor` if bound
-    /// to a different executor. `Relaxed`: the word identifies an executor
-    /// and orders no other access; `held` orders the value.
-    fn admit(&self, executor: ExecutorHandle) {
-        let id = executor.executor_ptr() as *mut ();
+    /// Bind to the executor that embeds `raw` while unbound. Raises
+    /// `WrongExecutor` if bound to a different executor. `Relaxed`: the
+    /// word identifies an executor and orders no other access; `held`
+    /// orders the value.
+    fn admit(&self, raw: &'static RawExecutor) {
+        let raw = raw as *const RawExecutor as *mut RawExecutor;
         let bound = match self.executor.compare_exchange(
             core::ptr::null_mut(),
-            id,
+            raw,
             Ordering::Relaxed,
             Ordering::Relaxed,
         ) {
             Ok(_) => true,
-            Err(bound) => bound == id,
+            Err(bound) => bound == raw,
         };
         if !bound {
             runtime_error!(RuntimeError::WrongExecutor);

@@ -593,7 +593,7 @@ mod tests {
     type ReachF = impl TimerTuple;
 
     /// A set that joined an executor's group reaches the executor from
-    /// a timer closure through `LocalExecutor::get`, and a cell the
+    /// a timer closure through `LocalExecutor::borrow`, and a cell the
     /// set's builder linked through `LocalStorage`.
     #[test_case]
     #[define_opaque(ReachF)]
@@ -617,7 +617,7 @@ mod tests {
             .share_storage_with(&executor)
             .attach((|_| {
                 SEEN.store(LocalStorage::get::<Tag>().unwrap().0, Ordering::SeqCst);
-                LocalExecutor::get().send_events(RAISED);
+                LocalExecutor::borrow().send_events(RAISED);
                 None
             },));
 

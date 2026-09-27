@@ -8,7 +8,7 @@
 //! not block.
 
 use super::JoinHandle;
-use super::executor::{Executor, ExecutorHandle, RawExecutor};
+use super::executor::{ExecutorHandle, ExecutorVTable, RawExecutor};
 use super::raw_task::{RawTask, TaskHandle};
 use crate::Priority;
 use crate::events::{EXECUTOR_WAKEUP_EVENT, Events, raw::RawEventHandler, sender::EventReceiver};
@@ -38,25 +38,36 @@ pub struct RawEventHandlerExecutor {
 }
 
 impl RawEventHandlerExecutor {
-    pub const fn new(priority: Priority, core: CoreId) -> Self {
+    pub(crate) const fn new(priority: Priority, core: CoreId) -> Self {
         Self {
-            raw: RawExecutor::new(),
+            raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             event_handler: RawEventHandler::new(priority, core, Self::executor_poll_handler),
             event_timer: EventTimer::new(core),
             handle_cell: LocalCell::new(),
         }
     }
 
-    /// Install the executor's own address as its handler's argument.
+    /// Install the executor's own address, `this`, as its handler's
+    /// argument and as its queues' owner.
     ///
     /// # Safety
-    /// The executor must never move afterwards.
-    unsafe fn init(&mut self) {
-        let arg_ptr = self as *mut Self as *mut ();
-        // SAFETY: `executor_poll_handler` casts the pointer back to
-        // `Self`, whose handler-side state is synchronized for any
-        // context.
-        unsafe { self.event_handler.init(arg_ptr) };
+    /// `this` points at the executor, claimed from its static cell, which
+    /// it never leaves; every later access to it derives from `this`, and
+    /// no reference into it exists yet.
+    unsafe fn init(this: *mut Self) {
+        let owner = this as *mut ();
+        // SAFETY: `executor_poll_handler` casts `owner` back to `Self`,
+        // whose handler-side state is synchronized for any context. The
+        // `&mut` to the handler ends with the call.
+        unsafe { (*this).event_handler.init(owner) };
+        // SAFETY: `this` is valid for writes and nothing references the
+        // executor; `raw` is built with this type's vtable.
+        unsafe { RawExecutor::init(&raw mut (*this).raw, owner) };
+    }
+
+    /// Erased handle to the executor, whose queues `init` has bound.
+    pub(crate) fn handle(&'static self) -> ExecutorHandle {
+        ExecutorHandle::from_raw(&self.raw)
     }
 
     /// Spawn a task onto this executor. Any context; the future moves to
@@ -113,36 +124,90 @@ impl RawEventHandlerExecutor {
 unsafe impl Send for RawEventHandlerExecutor {}
 unsafe impl Sync for RawEventHandlerExecutor {}
 
-impl Executor for RawEventHandlerExecutor {
-    const SUPPORTS_EVENTS: bool = true;
+/// [`ExecutorVTable`] for this executor. Every entry takes the `owner`
+/// that `init` bound: the executor's own address.
+impl RawEventHandlerExecutor {
+    const EXECUTOR_VTABLE: ExecutorVTable = ExecutorVTable {
+        notify: Self::vt_notify,
+        priority: Self::vt_priority,
+        is_driven_by_current_thread: Self::vt_is_driven_by_current_thread,
+        resume_task: Self::vt_resume_task,
+        block_on: None,
+        send_events: Some(Self::vt_send_events),
+        peek_events: Some(Self::vt_peek_events),
+        consume_events: Some(Self::vt_consume_events),
+        consume_all_events: Some(Self::vt_consume_all_events),
+    };
 
-    fn raw(&'static self) -> *const RawExecutor {
-        &self.raw
+    /// The executor `owner` points at.
+    ///
+    /// # Safety
+    /// `owner` is the address `init` bound.
+    unsafe fn from_owner(owner: *const ()) -> &'static Self {
+        // SAFETY: `init` bound the executor's own address, and the
+        // executor stays in its static cell.
+        unsafe { &*(owner as *const Self) }
     }
-    fn notify(&'static self) {
-        self.event_handler.send_events(EXECUTOR_WAKEUP_EVENT);
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_notify(owner: *const ()) {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.event_handler.send_events(EXECUTOR_WAKEUP_EVENT);
     }
-    fn priority(&self) -> Priority {
-        self.event_handler.priority()
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_priority(owner: *const ()) -> Priority {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.event_handler.priority()
     }
-    fn is_driven_by_current_thread(&'static self) -> bool {
-        // Polled by the core's service call, never by a thread.
+
+    // Polled by the core's service call, never by a thread.
+    fn vt_is_driven_by_current_thread(_owner: *const ()) -> bool {
         false
     }
-    fn send_events(&'static self, events: Events) {
-        self.event_handler.send_events(events);
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_resume_task(owner: *const (), task: Pin<&RawTask>) {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.raw.resume_task(task);
     }
-    fn peek_events(&'static self) -> Events {
-        self.event_handler.peek_pending_events()
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_send_events(owner: *const (), events: Events) {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.event_handler.send_events(events);
     }
-    fn consume_events(&'static self, mask: Events) -> Events {
-        self.event_handler.consume_events(mask)
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_peek_events(owner: *const ()) -> Events {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.event_handler.peek_pending_events()
     }
-    fn consume_all_events(&'static self, mask: Events) -> bool {
-        self.event_handler.consume_all_events(mask)
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_consume_events(owner: *const (), mask: Events) -> Events {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.event_handler.consume_events(mask)
     }
-    fn resume_task(&'static self, task: Pin<&RawTask>) {
-        self.raw.resume_task(task);
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_consume_all_events(owner: *const (), mask: Events) -> bool {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.event_handler.consume_all_events(mask)
     }
 }
 
@@ -178,10 +243,13 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
     /// Claim the executor and return its builder. Panics on a second
     /// call.
     pub fn init(&'static self) -> EventHandlerExecutorBuilder<PRIO, CORE> {
-        let raw = self.raw.take();
-        // SAFETY: the executor stays in its static cell.
-        unsafe { raw.init() };
-        EventHandlerExecutorBuilder::new(raw)
+        let this: *mut RawEventHandlerExecutor = self.raw.take();
+        // SAFETY: `this` is the executor just claimed from its static
+        // cell, referenced nowhere else.
+        unsafe { RawEventHandlerExecutor::init(this) };
+        // SAFETY: `this` is bound, and every access from here on is
+        // shared.
+        EventHandlerExecutorBuilder::new(unsafe { &*this })
     }
 }
 
@@ -201,7 +269,7 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
 
     /// Publish the executor's handle into its storage group, where the
     /// group's handlers find it through
-    /// [`LocalExecutor::get`](crate::local::LocalExecutor::get).
+    /// [`LocalExecutor::borrow`](crate::local::LocalExecutor::borrow).
     pub fn publish(self) -> Self {
         self.raw.local_storage().head().publish(self.raw);
         self

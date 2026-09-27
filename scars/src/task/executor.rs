@@ -4,9 +4,11 @@
 //! queue, the sleep queue, the finished list, and the pending-ready queue.
 //! The first three are touched only from the executor's own context; the
 //! pending-ready queue is lock-free and takes wakes from any context. Each
-//! [`Executor`] implementation supplies the context that runs the poll
-//! cycle and the notification that wakes it, and is reached from anywhere
-//! through an [`ExecutorHandle`].
+//! executor type supplies the context that runs the poll cycle and the
+//! notification that wakes it, as the entries of its `ExecutorVTable`. The
+//! `RawExecutor` it embeds records the executor and that vtable, so an
+//! [`ExecutorHandle`], a reference to the `RawExecutor`, reaches the
+//! executor from anywhere.
 
 use super::JoinHandle;
 use super::raw_task::{RawTask, RawTaskHandle, TaskHandle, TaskReadyListTag};
@@ -29,8 +31,15 @@ pub struct PollResult {
     pub deadline_opt: Option<Instant>,
 }
 
-/// The queues an executor polls from.
+/// The queues an executor polls from, and the dispatch to the executor
+/// that embeds them.
 pub struct RawExecutor {
+    /// The executor embedding this block, the receiver of `vtable`'s
+    /// trampolines. Null from `new` until `init`, which the executor runs
+    /// before the block is reachable through a `&'static`.
+    owner: *const (),
+    /// Trampolines of the embedding executor's type; fixed by `new`.
+    vtable: &'static ExecutorVTable,
     /// Tasks to poll in the current cycle. The executor's context alone.
     ready_queue: PinRefCell<LinkedList<RawTask, TaskReadyListTag>>,
     /// Tasks with a pending sleep deadline, ordered by `wakeup_time`. The
@@ -49,14 +58,31 @@ pub struct RawExecutor {
 }
 
 impl RawExecutor {
-    pub const fn new() -> RawExecutor {
+    /// A block for an executor of the type `vtable` dispatches to; `init`
+    /// binds it to the executor.
+    pub(crate) const fn new(vtable: &'static ExecutorVTable) -> RawExecutor {
         RawExecutor {
+            owner: core::ptr::null(),
+            vtable,
             ready_queue: PinRefCell::new(LinkedList::new()),
             sleep_queue: PinRefCell::new(LinkedList::new()),
             pending_ready_queue: AtomicQueue::new(),
             finished: PinRefCell::new(LinkedList::new()),
             polling: Cell::new(false),
         }
+    }
+
+    /// Bind the block at `this` to `owner`, the executor embedding it.
+    ///
+    /// # Safety
+    /// `this` is the block embedded in `owner`, the `'static` executor of
+    /// the type the vtable `new` took dispatches to. Both derive from the
+    /// pointer every later access to the executor derives from, and no
+    /// reference into the executor exists yet.
+    pub(crate) unsafe fn init(this: *mut RawExecutor, owner: *const ()) {
+        // SAFETY: `this` is valid for writes, and nothing references the
+        // block.
+        unsafe { (&raw mut (*this).owner).write(owner) };
     }
 
     /// Run one poll cycle: move due sleepers to the ready queue, drain the
@@ -173,7 +199,7 @@ impl RawExecutor {
 
     /// Drain the pending-ready queue into the ready queue. Returns whether
     /// a task became ready. The executor's context alone.
-    pub fn resume_pending_tasks(&'static self) -> bool {
+    pub(crate) fn resume_pending_tasks(&'static self) -> bool {
         let mut task_became_ready: bool = false;
         while let Some(pending_ready_task) = self.pending_ready_queue.pop_front() {
             // An aborted task is polled once more, for the executor to drop
@@ -229,55 +255,51 @@ pub enum BlockOnError {
     NotSupported,
 }
 
-/// `Copy` handle to an executor, with its type erased. Usable from any
+/// `Copy` handle to an executor: a reference to the [`RawExecutor`] it
+/// embeds, which dispatches to it with its type erased. Usable from any
 /// context, including another core.
 #[derive(Copy, Clone)]
 pub struct ExecutorHandle {
-    /// The `&'static E` that `from_executor` erased.
-    executor: *const (),
-    vtable: &'static ExecutorVTable,
+    /// The executor's queues and dispatch. Its address identifies the
+    /// executor; the executor-confined async primitives bind to it.
+    raw: &'static RawExecutor,
 }
 
-// SAFETY: the handle is a pointer to `'static` executor state and a
-// `&'static` vtable. Queue operations go through the lock-free pending-ready
-// queue and notifications are event sends, so every vtable method is
-// callable from any context; `block_on` rejects any caller but the
-// executor's owning thread, and `raw` returns a pointer whose dereference is
-// the caller's `unsafe`.
+// SAFETY: the handle is a reference to `'static` executor state. Queue
+// operations go through the lock-free pending-ready queue and
+// notifications are event sends, so every vtable method is callable from
+// any context; `block_on` rejects any caller but the executor's owning
+// thread. The rest of `RawExecutor` is crate-private, and its callers
+// reach it from the executor's context alone.
 unsafe impl Send for ExecutorHandle {}
 unsafe impl Sync for ExecutorHandle {}
 
 impl ExecutorHandle {
-    /// Construct a handle for `executor`.
+    /// The handle of the executor that embeds `raw`. `raw` is reachable
+    /// through a `&'static` only after the executor's `init`, so its
+    /// dispatch is bound.
     #[inline]
-    pub const fn from_executor<E: Executor>(executor: &'static E) -> Self {
-        Self {
-            executor: executor as *const E as *const (),
-            vtable: &E::EXECUTOR_VTABLE,
-        }
+    pub(crate) fn from_raw(raw: &'static RawExecutor) -> Self {
+        Self { raw }
     }
 
-    /// Pointer to the executor's queues. Through it, the pending-ready
-    /// queue may be pushed from any context; the rest is the executor's
-    /// context alone.
-    pub fn raw(&self) -> *const RawExecutor {
-        (self.vtable.raw)(self.executor)
-    }
-
-    /// Stable per-executor identity; the executor-confined async
-    /// primitives bind to it.
-    pub(crate) fn executor_ptr(&self) -> *const () {
-        self.executor
+    /// The executor's queues. The pending-ready queue may be pushed from
+    /// any context; the rest is the executor's context alone.
+    pub(crate) fn raw(&self) -> &'static RawExecutor {
+        self.raw
     }
 
     /// Wake the executor to run a poll cycle. Any context.
     pub fn notify(&self) {
-        (self.vtable.notify)(self.executor);
+        // SAFETY: `owner` is the executor `init` bound in the block, of the
+        // type its vtable dispatches to.
+        unsafe { (self.raw.vtable.notify)(self.raw.owner) }
     }
 
     /// Priority of the context that polls the executor's tasks.
     pub fn priority(&self) -> Priority {
-        (self.vtable.priority)(self.executor)
+        // SAFETY: as in `notify`.
+        unsafe { (self.raw.vtable.priority)(self.raw.owner) }
     }
 
     /// Drive `task_handle` to completion in the calling context.
@@ -286,7 +308,11 @@ impl ExecutorHandle {
     /// `RuntimeError`s; see
     /// [`ThreadExecutor::block_on`](crate::task::ThreadExecutor::block_on).
     pub(crate) fn block_on(&self, task_handle: &RawTaskHandle) -> Result<(), BlockOnError> {
-        (self.vtable.block_on)(self.executor, task_handle)
+        match self.raw.vtable.block_on {
+            // SAFETY: as in `notify`.
+            Some(block_on) => unsafe { block_on(self.raw.owner, task_handle) },
+            None => Err(BlockOnError::NotSupported),
+        }
     }
 
     /// Spawn a task onto this executor, which polls it from now on.
@@ -321,23 +347,39 @@ impl ExecutorHandle {
     /// without an event source ([`supports_events`](Self::supports_events))
     /// discards them.
     pub fn send_events(&self, events: Events) {
-        (self.vtable.send_events)(self.executor, events);
+        if let Some(send_events) = self.raw.vtable.send_events {
+            // SAFETY: as in `notify`.
+            unsafe { send_events(self.raw.owner, events) }
+        }
     }
 
-    /// The pending events, left pending.
+    /// The pending events, left pending; 0 without an event source.
     pub fn peek_events(&self) -> Events {
-        (self.vtable.peek_events)(self.executor)
+        match self.raw.vtable.peek_events {
+            // SAFETY: as in `notify`.
+            Some(peek_events) => unsafe { peek_events(self.raw.owner) },
+            None => 0,
+        }
     }
 
-    /// Atomically take and return the pending events in `mask`.
+    /// Atomically take and return the pending events in `mask`; 0
+    /// without an event source.
     pub fn consume_events(&self, mask: Events) -> Events {
-        (self.vtable.consume_events)(self.executor, mask)
+        match self.raw.vtable.consume_events {
+            // SAFETY: as in `notify`.
+            Some(consume_events) => unsafe { consume_events(self.raw.owner, mask) },
+            None => 0,
+        }
     }
 
     /// Atomically take `mask` if every event in it is pending, and return
-    /// whether it was.
+    /// whether it was; `false` without an event source.
     pub fn consume_all_events(&self, mask: Events) -> bool {
-        (self.vtable.consume_all_events)(self.executor, mask)
+        match self.raw.vtable.consume_all_events {
+            // SAFETY: as in `notify`.
+            Some(consume_all_events) => unsafe { consume_all_events(self.raw.owner, mask) },
+            None => false,
+        }
     }
 
     /// Queue `task` for the executor's next poll cycle. Sends no
@@ -345,141 +387,54 @@ impl ExecutorHandle {
     /// [`notify`](Self::notify). Any context; idempotent. `task` must
     /// belong to this executor.
     pub fn resume_task(&self, task: Pin<&RawTask>) {
-        (self.vtable.resume_task)(self.executor, task);
+        // SAFETY: as in `notify`.
+        unsafe { (self.raw.vtable.resume_task)(self.raw.owner, task) }
     }
 
     /// Whether the executor has an event source: `send_events` delivers,
     /// and `peek_events` and `consume_events` report pending events.
     pub fn supports_events(&self) -> bool {
-        self.vtable.supports_events
+        self.raw.vtable.send_events.is_some()
     }
-
-    /// Whether the calling thread polls this executor's tasks; see
-    /// [`Executor::is_driven_by_current_thread`].
-    pub fn is_driven_by_current_thread(&self) -> bool {
-        (self.vtable.is_driven_by_current_thread)(self.executor)
-    }
-}
-
-/// Erased entry points of an [`Executor`], one per trait method.
-pub struct ExecutorVTable {
-    raw: fn(*const ()) -> *const RawExecutor,
-    notify: fn(*const ()),
-    priority: fn(*const ()) -> Priority,
-    block_on: fn(*const (), &RawTaskHandle) -> Result<(), BlockOnError>,
-    send_events: fn(*const (), Events),
-    peek_events: fn(*const ()) -> Events,
-    consume_events: fn(*const (), Events) -> Events,
-    consume_all_events: fn(*const (), Events) -> bool,
-    resume_task: fn(*const (), Pin<&RawTask>),
-    is_driven_by_current_thread: fn(*const ()) -> bool,
-    supports_events: bool,
-}
-
-/// An executor: a [`RawExecutor`] polled from one context, with a
-/// notification that wakes that context. [`handle`](Self::handle) erases
-/// the implementor into an [`ExecutorHandle`].
-pub trait Executor: Sized + 'static {
-    /// Pointer to the executor's queues.
-    fn raw(&'static self) -> *const RawExecutor;
-    /// Wake the polling context to run a poll cycle. Any context.
-    fn notify(&'static self);
-    /// Priority of the polling context.
-    fn priority(&self) -> Priority;
 
     /// Whether the calling thread is the one that polls this executor's
     /// tasks, so that the executor makes no progress while that thread
     /// blocks. `false` from an interrupt context, and for an executor that
     /// runs at interrupt priority.
-    fn is_driven_by_current_thread(&'static self) -> bool;
-
-    /// Drive `task` to completion in the calling context. The default
-    /// returns [`BlockOnError::NotSupported`].
-    fn block_on(&'static self, _task: &RawTaskHandle) -> Result<(), BlockOnError> {
-        Err(BlockOnError::NotSupported)
-    }
-
-    /// Send `events` to the executor's tasks. The default discards them.
-    fn send_events(&'static self, _events: Events) {}
-
-    /// The pending events, left pending. The default is 0.
-    fn peek_events(&'static self) -> Events {
-        0
-    }
-
-    /// Atomically take and return the pending events in `mask`. The
-    /// default is 0.
-    fn consume_events(&'static self, _mask: Events) -> Events {
-        0
-    }
-
-    /// Atomically take `mask` if every event in it is pending, and return
-    /// whether it was. The default is `false`.
-    fn consume_all_events(&'static self, _mask: Events) -> bool {
-        false
-    }
-
-    /// `true` when the executor has an event source. Reported by
-    /// [`ExecutorHandle::supports_events`].
-    const SUPPORTS_EVENTS: bool = false;
-
-    /// Queue `task` for the next poll cycle without notifying the
-    /// polling context. Any context; idempotent.
-    fn resume_task(&'static self, task: Pin<&RawTask>);
-
-    #[doc(hidden)]
-    const EXECUTOR_VTABLE: ExecutorVTable = ExecutorVTable {
-        raw: vt_raw::<Self>,
-        notify: vt_notify::<Self>,
-        priority: vt_priority::<Self>,
-        block_on: vt_block_on::<Self>,
-        send_events: vt_send_events::<Self>,
-        peek_events: vt_peek_events::<Self>,
-        consume_events: vt_consume_events::<Self>,
-        consume_all_events: vt_consume_all_events::<Self>,
-        resume_task: vt_resume_task::<Self>,
-        is_driven_by_current_thread: vt_is_driven_by_current_thread::<Self>,
-        supports_events: Self::SUPPORTS_EVENTS,
-    };
-
-    /// Erased handle to this executor.
-    fn handle(&'static self) -> ExecutorHandle {
-        ExecutorHandle::from_executor(self)
+    pub fn is_driven_by_current_thread(&self) -> bool {
+        // SAFETY: as in `notify`.
+        unsafe { (self.raw.vtable.is_driven_by_current_thread)(self.raw.owner) }
     }
 }
 
-// SAFETY, for each `vt_*` trampoline: `target` is the `&'static E` that
-// `from_executor` erased alongside `E::EXECUTOR_VTABLE`, so the cast
-// restores its type.
-fn vt_raw<E: Executor>(target: *const ()) -> *const RawExecutor {
-    E::raw(unsafe { &*(target as *const E) })
-}
-fn vt_notify<E: Executor>(target: *const ()) {
-    E::notify(unsafe { &*(target as *const E) })
-}
-fn vt_priority<E: Executor>(target: *const ()) -> Priority {
-    E::priority(unsafe { &*(target as *const E) })
-}
-fn vt_block_on<E: Executor>(target: *const (), task: &RawTaskHandle) -> Result<(), BlockOnError> {
-    E::block_on(unsafe { &*(target as *const E) }, task)
-}
-fn vt_send_events<E: Executor>(target: *const (), events: Events) {
-    E::send_events(unsafe { &*(target as *const E) }, events)
-}
-fn vt_peek_events<E: Executor>(target: *const ()) -> Events {
-    E::peek_events(unsafe { &*(target as *const E) })
-}
-fn vt_consume_events<E: Executor>(target: *const (), mask: Events) -> Events {
-    E::consume_events(unsafe { &*(target as *const E) }, mask)
-}
-fn vt_consume_all_events<E: Executor>(target: *const (), mask: Events) -> bool {
-    E::consume_all_events(unsafe { &*(target as *const E) }, mask)
-}
-fn vt_resume_task<E: Executor>(target: *const (), task: Pin<&RawTask>) {
-    E::resume_task(unsafe { &*(target as *const E) }, task)
-}
-fn vt_is_driven_by_current_thread<E: Executor>(target: *const ()) -> bool {
-    E::is_driven_by_current_thread(unsafe { &*(target as *const E) })
+/// Entry points of an executor type, built by the type as a `const` and
+/// fixed in its `RawExecutor` by `new`. Every entry takes the `owner` that
+/// `RawExecutor::init` bound, a `&'static` executor of that type, and is
+/// `unsafe` to call with any other pointer.
+pub(crate) struct ExecutorVTable {
+    /// Wake the polling context to run a poll cycle. Any context.
+    pub(crate) notify: unsafe fn(*const ()),
+    /// Priority of the polling context.
+    pub(crate) priority: unsafe fn(*const ()) -> Priority,
+    /// Whether the calling thread polls the executor's tasks.
+    pub(crate) is_driven_by_current_thread: unsafe fn(*const ()) -> bool,
+    /// Queue a task for the next poll cycle without notifying the polling
+    /// context. Any context; idempotent.
+    pub(crate) resume_task: unsafe fn(*const (), Pin<&RawTask>),
+    /// Drive a task to completion in the calling context; `None` for an
+    /// executor that does not, whose `block_on` reports `NotSupported`.
+    pub(crate) block_on: Option<unsafe fn(*const (), &RawTaskHandle) -> Result<(), BlockOnError>>,
+    /// Send events to the executor's tasks. This and the other event
+    /// entries are all `Some` for an executor with an event source and
+    /// all `None` for one without.
+    pub(crate) send_events: Option<unsafe fn(*const (), Events)>,
+    /// The pending events, left pending.
+    pub(crate) peek_events: Option<unsafe fn(*const ()) -> Events>,
+    /// Atomically take and return the pending events in a mask.
+    pub(crate) consume_events: Option<unsafe fn(*const (), Events) -> Events>,
+    /// Atomically take a mask if every event in it is pending, and report
+    /// whether it was.
+    pub(crate) consume_all_events: Option<unsafe fn(*const (), Events) -> bool>,
 }
 
 #[cfg(test)]
@@ -492,6 +447,7 @@ mod tests {
     use crate::time::Duration;
     use core::future::Future;
     use core::task::{Context, Poll, Waker};
+    use static_cell::ConstStaticCell;
 
     /// Drives `RawExecutor` from the test body: `notify` does nothing, and
     /// a poll cycle is one `raw.poll()` call.
@@ -502,35 +458,67 @@ mod tests {
     impl TestExecutor {
         const fn new() -> TestExecutor {
             TestExecutor {
-                raw: RawExecutor::new(),
+                raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             }
+        }
+
+        /// Take the executor out of `cell` and bind its queues to it.
+        fn claim(cell: &'static ConstStaticCell<TestExecutor>) -> &'static TestExecutor {
+            let this: *mut TestExecutor = cell.take();
+            // SAFETY: `this` is the executor just claimed from its static
+            // cell, referenced nowhere else; `raw` is built with its
+            // vtable.
+            unsafe { RawExecutor::init(&raw mut (*this).raw, this as *const ()) };
+            // SAFETY: `this` is bound, and every access from here on is
+            // shared.
+            unsafe { &*this }
+        }
+
+        /// Erased handle to the executor.
+        fn handle(&'static self) -> ExecutorHandle {
+            ExecutorHandle::from_raw(&self.raw)
+        }
+    }
+
+    /// [`ExecutorVTable`] for the test executor: `notify` does nothing,
+    /// and the test body runs the poll cycles.
+    impl TestExecutor {
+        const EXECUTOR_VTABLE: ExecutorVTable = ExecutorVTable {
+            notify: Self::vt_notify,
+            priority: Self::vt_priority,
+            is_driven_by_current_thread: Self::vt_is_driven_by_current_thread,
+            resume_task: Self::vt_resume_task,
+            block_on: None,
+            send_events: None,
+            peek_events: None,
+            consume_events: None,
+            consume_all_events: None,
+        };
+
+        fn vt_notify(_owner: *const ()) {}
+
+        fn vt_priority(_owner: *const ()) -> Priority {
+            Priority::thread(1)
+        }
+
+        // Driven by the test itself.
+        fn vt_is_driven_by_current_thread(_owner: *const ()) -> bool {
+            true
+        }
+
+        /// # Safety
+        /// `owner` is the executor `claim` bound.
+        unsafe fn vt_resume_task(owner: *const (), task: Pin<&RawTask>) {
+            // SAFETY: the caller's guarantee; the executor is `'static`.
+            let executor = unsafe { &*(owner as *const TestExecutor) };
+            executor.raw.resume_task(task);
         }
     }
 
     // SAFETY: the unit tests are single-threaded, and the mock HAL neither
     // dispatches interrupts nor performs context switches.
+    unsafe impl Send for TestExecutor {}
     unsafe impl Sync for TestExecutor {}
-
-    impl Executor for TestExecutor {
-        fn raw(&'static self) -> *const RawExecutor {
-            &self.raw
-        }
-
-        fn notify(&'static self) {}
-
-        fn priority(&self) -> Priority {
-            Priority::thread(1)
-        }
-
-        // Driven by the test itself.
-        fn is_driven_by_current_thread(&'static self) -> bool {
-            true
-        }
-
-        fn resume_task(&'static self, task: Pin<&RawTask>) {
-            self.raw.resume_task(task);
-        }
-    }
 
     #[cfg(feature = "khal-test")]
     const SLEEP: Duration = Duration::from_millis(10);
@@ -562,25 +550,26 @@ mod tests {
     #[cfg(feature = "khal-test")]
     #[test_case]
     fn a_sleeping_task_waits_until_its_deadline() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<Sleep, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| Sleep::sleep(SLEEP)));
 
         // The first poll parks the task on the sleep queue and reports the
         // deadline the executor should wake at.
-        let result = EXECUTOR.raw.poll();
+        let result = executor.raw.poll();
         assert!(!join.is_finished());
         assert!(result.deadline_opt.is_some());
 
         // Polling again before the deadline leaves it parked.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(!join.is_finished());
 
         crate::khal::advance(SLEEP.as_ticks());
-        let result = EXECUTOR.raw.poll();
+        let result = executor.raw.poll();
         assert!(join.is_finished());
         assert!(result.deadline_opt.is_none());
     }
@@ -590,18 +579,19 @@ mod tests {
     #[cfg(feature = "khal-test")]
     #[test_case]
     fn an_aborted_sleeping_task_leaves_the_sleep_queue() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<Sleep, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| Sleep::sleep(SLEEP)));
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         let task: *const RawTask = join.raw_for_test().as_ref().get_ref();
         assert!(unsafe { &*task }.is_sleep_queued());
 
         join.abort();
-        let result = EXECUTOR.raw.poll();
+        let result = executor.raw.poll();
         assert!(!unsafe { &*task }.is_sleep_queued());
         assert!(result.deadline_opt.is_none());
         assert!(POOL.alloc().is_some());
@@ -644,43 +634,45 @@ mod tests {
     /// slots that already hold live tasks the executor has queued.
     #[test_case]
     fn allocating_a_slot_leaves_a_queued_task_reachable() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<ReadyOnSecondPoll, 2> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let first = EXECUTOR.handle().spawn(
+        let first = executor.handle().spawn(
             POOL.alloc()
                 .unwrap()
                 .attach(|| ReadyOnSecondPoll { polls: 0 }),
         );
 
         // Claiming the second slot walks the first, which is queued.
-        let second = EXECUTOR.handle().spawn(
+        let second = executor.handle().spawn(
             POOL.alloc()
                 .unwrap()
                 .attach(|| ReadyOnSecondPoll { polls: 0 }),
         );
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(!first.is_finished());
         assert!(!second.is_finished());
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(first.is_finished());
         assert!(second.is_finished());
     }
 
     #[test_case]
     fn the_executor_frees_a_detached_task_when_it_finishes() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<ReadyOnSecondPoll, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR.handle().spawn(
+        let join = executor.handle().spawn(
             POOL.alloc()
                 .unwrap()
                 .attach(|| ReadyOnSecondPoll { polls: 0 }),
         );
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(!join.is_finished());
 
         // Dropping the handle while the task runs detaches it; the slot
@@ -690,20 +682,21 @@ mod tests {
 
         // The poll that finishes it drops the unread output and reaps the
         // slot.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
     }
 
     #[test_case]
     fn the_executor_frees_a_cancelled_task() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<NeverReady, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| NeverReady));
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(!join.is_finished());
 
         // `abort` cancels and detaches, but leaves the task queued.
@@ -711,21 +704,22 @@ mod tests {
         assert!(POOL.alloc().is_none());
 
         // The next poll drops the future and reaps the slot.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
     }
 
     #[test_case]
     fn poll_runs_a_spawned_task_and_the_handle_frees_its_slot() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<ReadyNow, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| ReadyNow));
         assert!(!join.is_finished());
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(join.is_finished());
 
         // The slot stays the handle's until it gives it up.
@@ -734,7 +728,7 @@ mod tests {
         // Dropping the handle marks the `COMPLETED` slot detached; the next
         // poll drops the unread output and reaps the slot.
         assert!(POOL.alloc().is_none());
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
     }
 
@@ -744,14 +738,15 @@ mod tests {
     /// next poll would treat as a live task.
     #[test_case]
     fn freeing_a_finished_task_drops_its_pending_wakeup_node() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<ReadyNowWithWake, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| ReadyNowWithWake));
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(join.is_finished());
 
         // Dropping the handle marks the `COMPLETED` slot detached. The
@@ -759,7 +754,7 @@ mod tests {
         // when it reclaims the slot.
         drop(join);
         assert!(POOL.alloc().is_none());
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
     }
 
@@ -767,14 +762,15 @@ mod tests {
     /// is handed to the executor to recycle.
     #[test_case]
     fn join_reads_the_output_and_the_slot_is_reclaimed() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<ReadyNow, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let mut join = EXECUTOR
+        let mut join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| ReadyNow));
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(join.is_finished());
 
         let mut cx = Context::from_waker(Waker::noop());
@@ -783,7 +779,7 @@ mod tests {
         // The join moved the value out and marked the slot DRAINED; the next
         // poll reaps it.
         assert!(POOL.alloc().is_none());
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
     }
 
@@ -813,10 +809,11 @@ mod tests {
 
     #[test_case]
     fn a_joiner_woken_by_the_finishing_poll_reads_the_written_output() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<ReadyNow, 1> = TaskPool::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| ReadyNow));
         let handle = &join;
@@ -835,12 +832,12 @@ mod tests {
         handle.try_read_output(&mut output, &waker);
         assert!(output.is_pending());
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert_eq!(JOINER_SAW.load(crate::sync::atomic::Ordering::Relaxed), 7);
 
         // The joiner took the output, so this handle no longer holds the slot.
         drop(join);
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
     }
 
@@ -957,17 +954,18 @@ mod tests {
     /// declines, and the drain that pops the node lets the next succeed.
     #[test_case]
     fn a_finished_task_is_not_reclaimed_while_a_wake_node_is_queued() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<CountedReadyNowWithWake, 1> = TaskPool::new();
         static COUNTS: DropCounts = DropCounts::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR.handle().spawn(
+        let join = executor.handle().spawn(
             POOL.alloc()
                 .unwrap()
                 .attach(|| CountedReadyNowWithWake(&COUNTS)),
         );
         // Finishes with its self-wake node still in the pending-ready queue.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(join.is_finished());
         assert_eq!(COUNTS.get(), (1, 0));
 
@@ -982,25 +980,26 @@ mod tests {
         assert!(POOL.alloc().is_none());
 
         // The drain pops the node; the reclaim that follows succeeds.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert_eq!(COUNTS.get(), (1, 1));
         assert!(POOL.alloc().is_some());
     }
 
     #[test_case]
     fn a_joined_task_drops_each_field_once() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<CountedFuture, 1> = TaskPool::new();
         static COUNTS: DropCounts = DropCounts::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let mut join = EXECUTOR
+        let mut join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| CountedFuture {
                 counts: &COUNTS,
                 polls_before_ready: 0,
             }));
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert_eq!(COUNTS.get(), (1, 0));
 
         let mut cx = Context::from_waker(Waker::noop());
@@ -1014,56 +1013,58 @@ mod tests {
         // The handle gave the slot up with the output; the executor recycles
         // it without dropping anything further.
         drop(join);
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert_eq!(COUNTS.get(), (1, 1));
         assert!(POOL.alloc().is_some());
     }
 
     #[test_case]
     fn a_detached_task_drops_each_field_once() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<CountedFuture, 1> = TaskPool::new();
         static COUNTS: DropCounts = DropCounts::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| CountedFuture {
                 counts: &COUNTS,
                 polls_before_ready: 1,
             }));
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         drop(join);
         assert_eq!(COUNTS.get(), (0, 0));
 
         // The finishing poll drops the future, then the unread output as it
         // reclaims the slot.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert_eq!(COUNTS.get(), (1, 1));
         assert!(POOL.alloc().is_some());
     }
 
     #[test_case]
     fn an_aborted_task_has_its_future_dropped_by_the_executor() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
         static POOL: TaskPool<CountedFuture, 1> = TaskPool::new();
         static COUNTS: DropCounts = DropCounts::new();
+        let executor = TestExecutor::claim(&EXECUTOR);
 
-        let join = EXECUTOR
+        let join = executor
             .handle()
             .spawn(POOL.alloc().unwrap().attach(|| CountedFuture {
                 counts: &COUNTS,
                 polls_before_ready: 4,
             }));
 
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         join.abort();
 
         // `abort` leaves the future to the executor.
         assert_eq!(COUNTS.get(), (0, 0));
 
         // The executor's poll drops it and reclaims the slot.
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(POOL.alloc().is_some());
         assert_eq!(COUNTS.get(), (1, 0));
     }
@@ -1118,11 +1119,12 @@ mod tests {
 
     #[test_case]
     fn a_task_can_allocate_from_its_own_pool_while_being_polled() {
-        static EXECUTOR: TestExecutor = TestExecutor::new();
-        let join = EXECUTOR
+        static EXECUTOR: ConstStaticCell<TestExecutor> = ConstStaticCell::new(TestExecutor::new());
+        let executor = TestExecutor::claim(&EXECUTOR);
+        let join = executor
             .handle()
             .spawn(SIBLING_POOL.alloc().unwrap().attach(|| AllocsFromOwnPool));
-        EXECUTOR.raw.poll();
+        executor.raw.poll();
         assert!(join.is_finished());
     }
 }

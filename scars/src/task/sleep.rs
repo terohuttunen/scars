@@ -58,15 +58,14 @@ impl Future for Sleep {
             // is the polled task's control block, which is `'static`.
             let task = unsafe { &*(cx.waker().data() as *const RawTask) };
             // A polled task has been spawned, so its executor is installed.
-            let raw_executor = task
+            let executor = task
                 .get_executor()
                 .expect("polled task has no executor")
                 .raw();
             // SAFETY: a pool cell never moves.
             let pinned_task = unsafe { Pin::new_unchecked(task) };
-            // SAFETY: the executor is `'static`, and this poll runs in its
-            // context, which alone touches the sleep queue.
-            let executor = unsafe { &*raw_executor };
+            // This poll runs in the executor's context, which alone
+            // touches the sleep queue.
             executor.task_sleep_until(pinned_task, this.deadline);
             Poll::Pending
         }

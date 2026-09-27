@@ -311,9 +311,10 @@ impl RawTask {
         // `RawExecutor::resume_task` pushes without notifying. A
         // notification reaches the scheduler, and is sent by the caller
         // once the lock is released.
-        // SAFETY: `executor` points at `'static` executor state, and a pool
-        // cell never moves.
-        unsafe { &*executor.raw() }.resume_task(unsafe { Pin::new_unchecked(self) });
+        // SAFETY: a pool cell never moves.
+        executor
+            .raw()
+            .resume_task(unsafe { Pin::new_unchecked(self) });
         Some(executor)
     }
 

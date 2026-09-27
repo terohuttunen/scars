@@ -85,7 +85,7 @@ fn init() {
             EXTI.pr().write(|w| w.pr0().clear_bit_by_one());
 
             // Send event to wake up waiting tasks
-            LocalExecutor::get().send_events(BUTTON_PRESSED);
+            LocalExecutor::borrow().send_events(BUTTON_PRESSED);
         });
 
     exti0.enable();

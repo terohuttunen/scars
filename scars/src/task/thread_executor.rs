@@ -16,7 +16,7 @@
 //! ```
 
 use super::JoinHandle;
-use super::executor::{BlockOnError, Executor, ExecutorHandle, RawExecutor};
+use super::executor::{BlockOnError, ExecutorHandle, ExecutorVTable, RawExecutor};
 use super::raw_task::{RawTask, RawTaskHandle, TaskHandle};
 use crate::Priority;
 use crate::events::{EXECUTOR_WAKEUP_EVENT, EventOptions, WaitEvents};
@@ -44,20 +44,34 @@ pub struct RawThreadExecutor {
 
 #[allow(dead_code)]
 impl RawThreadExecutor {
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
-            raw: RawExecutor::new(),
+            raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             thread: ThreadRef::dangling(),
             handle_cell: LocalCell::new(),
         }
     }
 
-    /// Bind the executor to `thread`.
+    /// Bind the executor at `this` to `thread`, and its queues to the
+    /// executor.
     ///
     /// # Safety
-    /// `thread` must be the thread that polls the executor.
-    unsafe fn init(&mut self, thread: ThreadRef) {
-        self.thread = thread;
+    /// `this` points at the executor, claimed from its static cell, which
+    /// it never leaves; every later access to it derives from `this`, and
+    /// no reference into it exists yet. `thread` must be the thread that
+    /// polls the executor.
+    unsafe fn init(this: *mut Self, thread: ThreadRef) {
+        // SAFETY: `this` is valid for writes and nothing references the
+        // executor; `raw` is built with this type's vtable.
+        unsafe {
+            (&raw mut (*this).thread).write(thread);
+            RawExecutor::init(&raw mut (*this).raw, this as *const ());
+        }
+    }
+
+    /// Erased handle to the executor, whose queues `init` has bound.
+    pub(crate) fn handle(&'static self) -> ExecutorHandle {
+        ExecutorHandle::from_raw(&self.raw)
     }
 
     /// Install this executor on the task and queue it for the next poll
@@ -140,33 +154,78 @@ impl RawThreadExecutor {
         self.thread.base_priority()
     }
 
-    pub fn as_raw(&'static self) -> &'static RawExecutor {
+    pub(crate) fn as_raw(&'static self) -> &'static RawExecutor {
         &self.raw
     }
 }
 
-impl Executor for RawThreadExecutor {
-    fn raw(&'static self) -> *const RawExecutor {
-        &self.raw
+/// [`ExecutorVTable`] for this executor. Every entry takes the `owner`
+/// that `init` bound: the executor's own address.
+impl RawThreadExecutor {
+    const EXECUTOR_VTABLE: ExecutorVTable = ExecutorVTable {
+        notify: Self::vt_notify,
+        priority: Self::vt_priority,
+        is_driven_by_current_thread: Self::vt_is_driven_by_current_thread,
+        resume_task: Self::vt_resume_task,
+        block_on: Some(Self::vt_block_on),
+        send_events: None,
+        peek_events: None,
+        consume_events: None,
+        consume_all_events: None,
+    };
+
+    /// The executor `owner` points at.
+    ///
+    /// # Safety
+    /// `owner` is the address `init` bound.
+    unsafe fn from_owner(owner: *const ()) -> &'static Self {
+        // SAFETY: `init` bound the executor's own address, and the
+        // executor stays in its static cell.
+        unsafe { &*(owner as *const Self) }
     }
-    fn notify(&'static self) {
-        self.thread.send_events(EXECUTOR_WAKEUP_EVENT);
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_notify(owner: *const ()) {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.thread.send_events(EXECUTOR_WAKEUP_EVENT);
     }
-    fn priority(&self) -> Priority {
-        self.thread.base_priority()
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_priority(owner: *const ()) -> Priority {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.thread.base_priority()
     }
-    fn is_driven_by_current_thread(&'static self) -> bool {
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_is_driven_by_current_thread(owner: *const ()) -> bool {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
         matches!(
             Scheduler::current_execution_context(),
-            ExecutionContext::Thread(thread) if self.owns(thread)
+            ExecutionContext::Thread(thread) if this.owns(thread)
         )
     }
-    fn block_on(&'static self, task: &RawTaskHandle) -> Result<(), BlockOnError> {
-        Self::block_on(self, task);
-        Ok(())
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_resume_task(owner: *const (), task: Pin<&RawTask>) {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.raw.resume_task(task);
     }
-    fn resume_task(&'static self, task: Pin<&RawTask>) {
-        self.raw.resume_task(task);
+
+    /// # Safety
+    /// As for [`from_owner`](Self::from_owner).
+    unsafe fn vt_block_on(owner: *const (), task: &RawTaskHandle) -> Result<(), BlockOnError> {
+        // SAFETY: the caller's guarantee.
+        let this = unsafe { Self::from_owner(owner) };
+        this.block_on(task);
+        Ok(())
     }
 }
 
@@ -202,12 +261,15 @@ impl ThreadExecutor {
         // SAFETY: `ThreadRef::current` states no contract. It panics
         // outside a thread.
         let thread = unsafe { ThreadRef::current() };
-        let raw = self.raw.take();
-        // SAFETY: the builder and the handle stay on `thread`, which
-        // polls the executor.
-        unsafe { raw.init(thread) };
+        let this: *mut RawThreadExecutor = self.raw.take();
+        // SAFETY: `this` is the executor just claimed from its static
+        // cell, referenced nowhere else; the builder and the handle stay
+        // on `thread`, which polls the executor.
+        unsafe { RawThreadExecutor::init(this, thread) };
         ThreadExecutorBuilder {
-            raw,
+            // SAFETY: `this` is bound, and every access from here on is
+            // shared.
+            raw: unsafe { &*this },
             _phantom: PhantomData,
         }
     }
