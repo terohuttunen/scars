@@ -97,7 +97,10 @@ impl RawKernelTimer {
         self.core
     }
 
+    /// The last deadline written; see the type's docs for when it arms
+    /// the node. Raises `WrongCore` unless `pkey` is `core`'s.
     pub fn get_deadline(&self, pkey: CorePreemptLockKey<'_>) -> Option<Instant> {
+        pkey.check_core(self.core);
         self.deadline.get(pkey)
     }
 
@@ -419,9 +422,10 @@ impl KernelTimerHandler for EventTimer {
 
 // SAFETY: `current` and the kernel timer's node are under the preempt
 // lock of the timer's core, and `pending` under its interrupt lock:
-// `arm` and `cancel` check that core before staging, `set_deadline`
-// checks each key against it, and `reconfigure` and `on_expire` run
-// under that core's preempt lock. The work entry is atomic.
+// `arm` and `cancel` check that core before staging, `get_deadline` and
+// `set_deadline` check each key against it, and `reconfigure` and
+// `on_expire` run under that core's preempt lock. The work entry is
+// atomic.
 unsafe impl Sync for EventTimer {}
 unsafe impl Send for EventTimer {}
 
