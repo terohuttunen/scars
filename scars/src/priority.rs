@@ -417,12 +417,16 @@ impl AtomicPriorityOpt {
         AtomicPriorityOpt(AtomicI16::new(prio as i16 | INTERRUPT_BIT))
     }
 
+    /// Whether the value is an interrupt priority; `false` for `None`.
+    /// `Relaxed`: the check orders no other access.
     pub fn is_interrupt(&self) -> bool {
-        (self.0.load(Ordering::Relaxed) & INTERRUPT_BIT) != 0
+        self.load(Ordering::Relaxed).is_interrupt()
     }
 
+    /// Whether the value is a thread priority; `false` for `None`.
+    /// `Relaxed`: the check orders no other access.
     pub fn is_thread(&self) -> bool {
-        (self.0.load(Ordering::Relaxed) & INTERRUPT_BIT) == 0
+        self.load(Ordering::Relaxed).is_thread()
     }
 
     pub fn load(&self, ordering: Ordering) -> PriorityOpt {
@@ -465,5 +469,25 @@ impl AtomicPriorityOpt {
             })
             .map(|x| PriorityOpt::from_any(x))
             .map_err(|e| PriorityOpt::from_any(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The atomic's predicates agree with the value it holds: `None` is
+    /// neither a thread nor an interrupt priority.
+    #[test_case]
+    fn atomic_priority_opt_predicates_match_the_value() {
+        for value in [
+            PriorityOpt::none(),
+            PriorityOpt::thread(3),
+            PriorityOpt::interrupt(2),
+        ] {
+            let atomic = AtomicPriorityOpt::new(value);
+            assert_eq!(atomic.is_interrupt(), value.is_interrupt());
+            assert_eq!(atomic.is_thread(), value.is_thread());
+        }
     }
 }
