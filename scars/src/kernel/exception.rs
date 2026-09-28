@@ -180,10 +180,11 @@ fn fault_hook() -> Option<FaultHook> {
 /// (thread / interrupt / pre-scheduler), prepend it to `info`, and
 /// hand off to the platform fault entry.
 ///
-/// Reads `LockedCell` thread fields via `as_ptr` because the fault
-/// path must not take any preempt locks — the cells are written under
-/// `CorePreemptLock`, but here we are heading to `-> !` and a torn read is
-/// preferable to a deadlock.
+/// Reads the thread's priority and state through
+/// `RawThread::fault_snapshot`, without the preempt lock, because the
+/// fault path must not take any preempt locks — the cells are written
+/// under `CorePreemptLock`, but here we are heading to `-> !` and a
+/// half-applied update is preferable to a deadlock.
 fn dispatch_fault(info: &FaultInfo) -> ! {
     if let Some(hook) = fault_hook() {
         hook(info)
@@ -200,12 +201,15 @@ fn dispatch_fault(info: &FaultInfo) -> ! {
     } else {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(thread) => {
+                // SAFETY: this is the fault path, in the thread's own
+                // context.
+                let (active_priority, state) = unsafe { thread.fault_snapshot() };
                 let ctx = ThreadContext {
                     thread_id: thread.thread_id,
                     name: thread.name,
                     base_priority: thread.base_priority,
-                    active_priority: unsafe { *thread.priority.as_ptr() },
-                    state: unsafe { *thread.state.as_ptr() },
+                    active_priority,
+                    state,
                 };
                 let node = FaultContextNode {
                     frame: &ctx,

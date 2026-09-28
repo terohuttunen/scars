@@ -150,25 +150,25 @@ pub(crate) struct RawThread {
     pub core: crate::kernel::hal::CoreId,
 
     // Nesting ceiling lock priority
-    pub nesting_lock_priority: LockedCell<PriorityOpt, CorePreemptLock>,
+    nesting_lock_priority: LockedCell<PriorityOpt, CorePreemptLock>,
 
     #[cfg(feature = "priority-inheritance")]
-    pub inherited_priority: LockedCell<PriorityOpt, CorePreemptLock>,
+    inherited_priority: LockedCell<PriorityOpt, CorePreemptLock>,
 
     // Effective priority of the thread. This is the maximum of the base priority and the
     // priority of any lock held by the thread.
-    pub priority: LockedCell<Priority, CorePreemptLock>,
+    priority: LockedCell<Priority, CorePreemptLock>,
 
     // List of scoped ceiling locks which this thread is the current owner of. Ordered in descending
     // ceiling priority order so that list head is always one of the highest priority
     // locks.
     #[cfg(feature = "raii-locks")]
-    pub ceiling_locks: Protected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>,
+    ceiling_locks: Protected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>,
 
     // List of inheritance locks which this thread is the current owner of. Ordered in no particular
     // order.
     #[cfg(feature = "priority-inheritance")]
-    pub inheritance_locks:
+    inheritance_locks:
         Protected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>,
 
     // Thread state that tells in which queue the thread currently is
@@ -176,7 +176,7 @@ pub(crate) struct RawThread {
     //  Ready: In ready queue
     //  Running: Currently running, not in any queue
     //  Blocked: In blocked queue
-    pub state: LockedCell<ThreadExecutionState, CorePreemptLock>,
+    state: LockedCell<ThreadExecutionState, CorePreemptLock>,
 
     // Intrusive linked list entry for inserting the thread into the ready or blocked queue
     #[cfg(feature = "multithreading")]
@@ -191,20 +191,20 @@ pub(crate) struct RawThread {
 
     // Holds reference to the wait queue that the thread is waiting on, if any.
     #[cfg(feature = "multithreading")]
-    pub wait_queue: LockedCell<Option<WaitQueueHandle>, CorePreemptLock>,
+    wait_queue: LockedCell<Option<WaitQueueHandle>, CorePreemptLock>,
 
     // Set by the timer-fire wake path when a deadlined wait expired
     // without a notifier reaching it. Read and cleared by
     // `Scheduler::take_last_wait_timed_out` after the syscall returns.
     #[cfg(feature = "multithreading")]
-    pub wait_timed_out: LockedCell<bool, CorePreemptLock>,
+    wait_timed_out: LockedCell<bool, CorePreemptLock>,
 
     // Deadline the next drain-driven block will arm. Written by the
     // commit site inside `Protected::with_barrier_until` and consumed
     // (reset to `None`) by `Scheduler::block_current`. `None` means
     // "block without a timer."
     #[cfg(feature = "multithreading")]
-    pub pending_block_deadline: LockedCell<Option<Instant>, CorePreemptLock>,
+    pending_block_deadline: LockedCell<Option<Instant>, CorePreemptLock>,
 
     // Event system fields
     pub pending_events: AtomicEvents,
@@ -222,7 +222,7 @@ pub(crate) struct RawThread {
     pub monitor: Option<ExecutionTimeMonitor>,
     // Monitor state, under the owning core's preempt lock.
     #[cfg(feature = "execution-time-monitor")]
-    pub monitor_state: LockedCell<MonitorState, CorePreemptLock>,
+    monitor_state: LockedCell<MonitorState, CorePreemptLock>,
 
     pub local_storage: LocalStorage,
 
@@ -345,8 +345,21 @@ impl RawThread {
     /// Observed worst-case execution time across completed windows. Raises
     /// `WrongCore` unless `pkey` is this thread's core's.
     pub(crate) fn monitor_wcet(&self, pkey: CorePreemptLockKey<'_>) -> Duration {
+        self.monitor_state(pkey).wcet
+    }
+
+    /// The monitor's window and worst case. Raises `WrongCore` unless
+    /// `pkey` is this thread's core's.
+    pub(crate) fn monitor_state(&self, pkey: CorePreemptLockKey<'_>) -> MonitorState {
         pkey.check_core(self.core);
-        self.monitor_state.get(pkey).wcet
+        self.monitor_state.get(pkey)
+    }
+
+    /// Replace the monitor's window and worst case. Raises `WrongCore`
+    /// unless `pkey` is this thread's core's.
+    pub(crate) fn set_monitor_state(&self, pkey: CorePreemptLockKey<'_>, state: MonitorState) {
+        pkey.check_core(self.core);
+        self.monitor_state.set(pkey, state);
     }
 
     /// Apply `op` under the preempt lock and re-aim the alarm. Thread context
@@ -357,7 +370,7 @@ impl RawThread {
         hal::check_core(self.core);
         CorePreemptLock::with(|pkey| {
             let now = self.effective_execution_time();
-            let mut state = self.monitor_state.get(pkey);
+            let mut state = self.monitor_state(pkey);
             match op {
                 MonitorOp::Restart => {
                     if let Some(window) = state.window {
@@ -378,7 +391,7 @@ impl RawThread {
                     state.wcet = Duration::ZERO;
                 }
             }
-            self.monitor_state.set(pkey, state);
+            self.set_monitor_state(pkey, state);
             Scheduler::reprogram_alarm_local(pkey);
         });
     }
@@ -448,19 +461,34 @@ impl RawThread {
     /// owning core's, which orders the write against a resume through a
     /// [`ThreadRef`] taken before the start.
     fn mark_started(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) {
-        pkey.check_core(self.core);
-        if self.state.get(pkey) != ThreadExecutionState::Created {
+        if self.state(pkey) != ThreadExecutionState::Created {
             panic!("Cannot start thread twice");
         }
-        self.state.set(pkey, ThreadExecutionState::Started);
+        self.set_state(pkey, ThreadExecutionState::Started);
+    }
+
+    /// The thread's execution state. Raises `WrongCore` unless `pkey` is
+    /// this thread's core's.
+    pub(crate) fn state(&self, pkey: CorePreemptLockKey<'_>) -> ThreadExecutionState {
+        pkey.check_core(self.core);
+        self.state.get(pkey)
+    }
+
+    /// Move the thread to `state`. Raises `WrongCore` unless `pkey` is
+    /// this thread's core's.
+    pub(crate) fn set_state(&self, pkey: CorePreemptLockKey<'_>, state: ThreadExecutionState) {
+        pkey.check_core(self.core);
+        self.state.set(pkey, state);
     }
 }
 
 // SAFETY: the fields written after `init` are atomics, and locked cells
-// and protected lists keyed by the preempt lock of `core`: the thread's
-// methods check each key against `core`, and the scheduler reaches them
-// for the threads on its own core's queues. The rest are written through
-// the builder's claim before any reference exists, and read afterwards.
+// and protected lists keyed by the preempt lock of `core`. Those cells
+// are private, and every method that reaches one with a key checks the
+// key against `core`; `set_state_exclusive` writes through `&mut self`,
+// and `fault_snapshot` reads on the fault path of `core`. The rest are
+// written through the builder's claim before any reference exists, and
+// read afterwards.
 unsafe impl Send for RawThread {}
 unsafe impl Sync for RawThread {}
 
@@ -644,9 +672,30 @@ impl RawThread {
     /// A thread can temporary boost its priority by acquiring locks. If a thread
     /// owns any locks, the highest owned lock priority will be returned; otherwise,
     /// returns the thread base priority.
-    pub(crate) fn priority<'key>(self: Pin<&Self>, pkey: CorePreemptLockKey<'key>) -> Priority {
+    pub(crate) fn priority(&self, pkey: CorePreemptLockKey<'_>) -> Priority {
         pkey.check_core(self.core);
         self.priority.get(pkey)
+    }
+
+    /// Move the thread to `state` through an exclusive borrow, which
+    /// excludes every other access without the preempt lock.
+    pub(crate) fn set_state_exclusive(&mut self, state: ThreadExecutionState) {
+        *self.state.get_mut() = state;
+    }
+
+    /// The active priority and the state, read without the preempt lock,
+    /// for the fault path, which must not take it.
+    ///
+    /// # Safety
+    /// The caller is the fault path, running in this thread's own context.
+    /// The cells are written only on the thread's core, under its preempt
+    /// lock or in its service call, and neither writer is suspended
+    /// mid-write while this thread runs, so the read races no write. An
+    /// update the thread began under the preempt lock may be half applied:
+    /// the two values need not match each other.
+    pub(crate) unsafe fn fault_snapshot(&self) -> (Priority, ThreadExecutionState) {
+        // SAFETY: the caller's guarantee.
+        unsafe { (*self.priority.as_ptr(), *self.state.as_ptr()) }
     }
 
     /// Effective priority for wait-queue ordering: the priority the
@@ -742,6 +791,13 @@ impl RawThread {
     pub(crate) fn disarm_wait(&self, pkey: CorePreemptLockKey<'_>) {
         pkey.check_core(self.core);
         self.wait_queue.set(pkey, None);
+    }
+
+    /// The wait list the thread is armed on, if any. Raises `WrongCore`
+    /// unless `pkey` is this thread's core's.
+    pub(crate) fn wait_queue(&self, pkey: CorePreemptLockKey<'_>) -> Option<WaitQueueHandle> {
+        pkey.check_core(self.core);
+        self.wait_queue.get(pkey)
     }
 
     /// Set the per-thread "wait timed out" flag. Called from the
@@ -873,7 +929,7 @@ impl PendingWorkHandler for RawThread {
 
             if ops & Self::OP_START != 0 {
                 // A retried op finds the thread `Started` already.
-                if this.state.get(pkey) == ThreadExecutionState::Created {
+                if this.state(pkey) == ThreadExecutionState::Created {
                     this.mark_started(pkey);
                     crate::kernel::tracing::thread_new(this.as_thread_ref());
                 }
@@ -907,7 +963,7 @@ impl PendingWorkHandler for RawThread {
                 }
             }
             if ops & Self::OP_REINSERT_WAIT_QUEUE != 0 {
-                if let Some(handle) = this.wait_queue.get(pkey) {
+                if let Some(handle) = this.wait_queue(pkey) {
                     let entry = this.get_wait_entry();
                     if unsafe { handle.try_reinsert(this.waiting_priority(pkey), entry) }.is_err() {
                         retry |= Self::OP_REINSERT_WAIT_QUEUE;

@@ -68,11 +68,11 @@ impl RawScheduler {
         let thread_priority = thread.priority(pkey);
         if preempted || thread.held_ceiling(pkey).is_some() {
             self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) > thread_priority
+                queue_thread.priority(pkey) > thread_priority
             });
         } else {
             self.ready_queue_mut().insert_after(thread, |queue_thread| {
-                queue_thread.priority.get(pkey) >= thread_priority
+                queue_thread.priority(pkey) >= thread_priority
             });
         }
     }
@@ -86,7 +86,7 @@ impl RawScheduler {
         thread: Pin<&'static RawThread>,
         preempted: bool,
     ) {
-        thread.state.set(pkey, ThreadExecutionState::Ready);
+        thread.set_state(pkey, ThreadExecutionState::Ready);
         if thread.thread_id == self.idle_thread.thread_id {
             return;
         }
@@ -133,7 +133,7 @@ impl RawScheduler {
         pkey: CorePreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
     ) {
-        thread.state.set(pkey, ThreadExecutionState::Blocked);
+        thread.set_state(pkey, ThreadExecutionState::Blocked);
         if thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
@@ -164,7 +164,7 @@ impl RawScheduler {
                 Self::blocked_list_order(pkey, queue_thread, thread_priority)
             });
 
-        if let Some(handle) = thread.wait_queue.get(pkey) {
+        if let Some(handle) = thread.wait_queue(pkey) {
             let entry = thread.get_wait_entry();
             // SAFETY: `handle` was written by the arm of the wait the
             // thread is blocked in, so it refers to a live wait list.
@@ -198,7 +198,7 @@ impl RawScheduler {
         // The timed-out flag is set only when this wake unlinked the
         // entry. An entry a notifier popped ends the wait as notified:
         // the notifier may have transferred a resource to the thread.
-        if let Some(handle) = thread.wait_queue.get(pkey) {
+        if let Some(handle) = thread.wait_queue(pkey) {
             let wait_entry = thread.get_wait_entry();
             // SAFETY: `handle` was written by the arm of the wait the
             // thread is blocked in, so it refers to a live wait list.
@@ -223,7 +223,7 @@ impl RawScheduler {
             wait_events.set_outcome(crate::events::WaitOutcome::TimedOut);
         }
 
-        match thread.state.get(pkey) {
+        match thread.state(pkey) {
             ThreadExecutionState::Blocked => {
                 self.as_mut().blocked_list_mut().remove(thread);
                 self.as_mut().insert_to_ready_queue(pkey, thread, false);
@@ -256,14 +256,14 @@ impl RawScheduler {
         pkey: CorePreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
     ) -> Result<(), ()> {
-        if let Some(handle) = thread.wait_queue.get(pkey) {
+        if let Some(handle) = thread.wait_queue(pkey) {
             let wait_entry = thread.get_wait_entry();
             // SAFETY: as in `try_wakeup_thread`.
             let _removed = unsafe { handle.try_remove(pkey, wait_entry)? };
             thread.disarm_wait(pkey);
         }
 
-        match thread.state.get(pkey) {
+        match thread.state(pkey) {
             ThreadExecutionState::Ready | ThreadExecutionState::Running => {}
             ThreadExecutionState::Blocked => {
                 thread.set_wakeup_deadline(pkey, self.as_mut(), None);
@@ -334,7 +334,7 @@ impl RawScheduler {
         // held ceilings dictate.
         Scheduler::set_ceiling(self.current_thread.held_ceiling(pkey));
 
-        new.state.set(pkey, ThreadExecutionState::Running);
+        new.set_state(pkey, ThreadExecutionState::Running);
 
         let new_thread_ref = new.as_thread_ref();
         if new.thread_id == self.idle_thread.thread_id {
@@ -346,7 +346,7 @@ impl RawScheduler {
 
         tracing::thread_exec_end(old.as_thread_ref());
         tracing::thread_exec_begin(new_thread_ref);
-        old.state.set(pkey, ThreadExecutionState::Ready);
+        old.set_state(pkey, ThreadExecutionState::Ready);
 
         old
     }
@@ -367,7 +367,7 @@ impl RawScheduler {
 
         self.as_mut()
             .ready_queue_mut()
-            .pop_front_if(|ready| ready.priority.get(pkey) > locks_ceiling)
+            .pop_front_if(|ready| ready.priority(pkey) > locks_ceiling)
             .unwrap_or(self.idle_thread)
     }
 
@@ -414,7 +414,7 @@ impl RawScheduler {
             self.as_mut()
                 .ready_queue_mut()
                 .pop_front_if(|ready| {
-                    let p = ready.priority.get(pkey);
+                    let p = ready.priority(pkey);
                     p >= current_priority && p > locks_ceiling
                 })
                 .unwrap_or(self.current_thread)
@@ -422,7 +422,7 @@ impl RawScheduler {
             self.as_mut()
                 .ready_queue_mut()
                 .pop_front_if(|ready| {
-                    let p = ready.priority.get(pkey);
+                    let p = ready.priority(pkey);
                     p > current_priority && p > locks_ceiling
                 })
                 .unwrap_or(self.current_thread)
@@ -475,7 +475,7 @@ impl RawScheduler {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
-        if self.current_thread.wait_queue.get(pkey).is_none() {
+        if self.current_thread.wait_queue(pkey).is_none() {
             let _ = self.current_thread.take_pending_block_deadline(pkey);
             return false;
         }

@@ -87,7 +87,8 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
     /// `&'static mut` provides the exclusion for the writes.
     pub(crate) fn attach_running(self, core: CoreId, closure: F) -> &'static RawThread {
         self.thread.core = core;
-        *self.thread.state.get_mut() = ThreadExecutionState::Running;
+        self.thread
+            .set_state_exclusive(ThreadExecutionState::Running);
         self.attach(closure).raw()
     }
 

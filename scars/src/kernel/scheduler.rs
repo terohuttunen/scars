@@ -238,7 +238,7 @@ impl RawScheduler {
     #[cfg(feature = "execution-time-monitor")]
     fn current_monitor_deadline(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) -> Option<u64> {
         let config = self.current_thread.monitor?;
-        let window = self.current_thread.monitor_state.get(pkey).window?;
+        let window = self.current_thread.monitor_state(pkey).window?;
         if window.fired {
             return None;
         }
@@ -258,7 +258,7 @@ impl RawScheduler {
         let Some(config) = current.monitor else {
             return;
         };
-        let mut state = current.monitor_state.get(pkey);
+        let mut state = current.monitor_state(pkey);
         let Some(mut window) = state.window else {
             return;
         };
@@ -267,7 +267,7 @@ impl RawScheduler {
             config.sender.send_events(config.events);
             window.fired = true;
             state.window = Some(window);
-            current.monitor_state.set(pkey, state);
+            current.set_monitor_state(pkey, state);
         }
     }
 }
@@ -580,24 +580,21 @@ impl Scheduler {
     ) {
         Self::pin_instance()
             .raw_pin()
-            .with_pin_key(pkey, |pkey, mut pin_scheduler| {
-                match thread.state.get(pkey) {
-                    ThreadExecutionState::Ready => {
-                        pin_scheduler.as_mut().reinsert_to_ready_queue(pkey, thread);
+            .with_pin_key(pkey, |pkey, mut pin_scheduler| match thread.state(pkey) {
+                ThreadExecutionState::Ready => {
+                    pin_scheduler.as_mut().reinsert_to_ready_queue(pkey, thread);
 
-                        if let Some(ready_thread) = pin_scheduler.as_ref().ready_queue().head() {
-                            if pin_scheduler.current_thread.priority(pkey)
-                                < ready_thread.priority(pkey)
-                            {
-                                Self::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER);
-                            }
+                    if let Some(ready_thread) = pin_scheduler.as_ref().ready_queue().head() {
+                        if pin_scheduler.current_thread.priority(pkey) < ready_thread.priority(pkey)
+                        {
+                            Self::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER);
                         }
                     }
-                    ThreadExecutionState::Blocked => {
-                        pin_scheduler.reinsert_to_blocked_queue(pkey, thread);
-                    }
-                    _ => (),
                 }
+                ThreadExecutionState::Blocked => {
+                    pin_scheduler.reinsert_to_blocked_queue(pkey, thread);
+                }
+                _ => (),
             })
     }
 
@@ -825,7 +822,7 @@ impl Scheduler {
             let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
                 return;
             };
-            let Some(handle) = thread.wait_queue.get(pkey) else {
+            let Some(handle) = thread.wait_queue(pkey) else {
                 return;
             };
             let entry = thread.get_wait_entry();
