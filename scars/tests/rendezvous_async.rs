@@ -41,16 +41,16 @@ static EXECUTOR: EventHandlerExecutor<EXECUTOR_PRIORITY> = EventHandlerExecutor:
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
 
 /// Thread calls, task accepts.
-static mut TO_TASK: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
+static TO_TASK: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
 /// Task calls, thread accepts.
-static mut TO_THREAD: LockedRendezvous<u32, u32, InterruptLock<{ CoreId::DEFAULT }>> =
+static TO_THREAD: LockedRendezvous<u32, u32, InterruptLock<{ CoreId::DEFAULT }>> =
     LockedRendezvous::new();
 
 #[scars::init]
 #[define_opaque(ThreadF, TaskF)]
 fn init() {
-    let (mut thread_entry, mut task_accept) = unsafe { (*(&raw mut TO_TASK)).split() };
-    let (mut task_entry, mut thread_accept) = unsafe { (*(&raw mut TO_THREAD)).split() };
+    let (mut thread_entry, mut task_accept) = TO_TASK.split();
+    let (mut task_entry, mut thread_accept) = TO_THREAD.split();
 
     let executor = EXECUTOR.init().publish().build();
     let task = POOL.alloc().unwrap().attach(|| async move {

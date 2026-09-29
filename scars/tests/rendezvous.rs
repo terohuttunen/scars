@@ -23,7 +23,7 @@ static ACCEPTOR: Thread<ACCEPTOR_PRIORITY, AcceptorF> = Thread::new("acceptor");
 
 // Explicit `u32 -> u32` rendezvous so the call result can be checked by the
 // caller
-static mut RV: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
+static RV: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
 
 /// rendezvous call/accept
 ///
@@ -33,7 +33,7 @@ static mut RV: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
 #[scars::init]
 #[define_opaque(CallerF, AcceptorF)]
 fn init() {
-    let (mut entry, mut accept) = unsafe { (*(&raw mut RV)).split() };
+    let (mut entry, mut accept) = RV.split();
 
     CALLER
         .init(CALLER_STACK.init())

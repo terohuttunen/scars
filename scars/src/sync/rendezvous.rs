@@ -1,7 +1,8 @@
 //! Rendezvous-style synchronization: a synchronized remote procedure
 //! call between two parties, each a thread or an async task.
 //!
-//! A rendezvous splits into two halves via `split()`. The caller side
+//! A rendezvous splits into two halves via
+//! [`split`](LockedRendezvous::split). The caller side
 //! ([`LockedEntry`]) hands an argument to the callee side and waits
 //! until the callee returns a value. The callee side ([`LockedAccept`])
 //! waits until an argument arrives, runs a closure on it, and stores
@@ -37,14 +38,17 @@
 //!
 //! [`CeilingRendezvous`] names the ceiling-locked form.
 //!
-//! Use [`make_rendezvous!`] to construct a `(LockedEntry,
-//! LockedAccept)` pair. With a ceiling argument the underlying lock
-//! is a [`CeilingLock`]; without one, a [`PreemptLock`].
+//! A rendezvous is a `static`. [`split`](LockedRendezvous::split)
+//! claims it and returns the `(LockedEntry, LockedAccept)` pair; a
+//! second `split` panics, so each side has one party.
 //!
 //! ```ignore
 //! use scars::prelude::*;
+//! use scars::sync::rendezvous::CeilingRendezvous;
 //!
-//! let (mut entry, mut accept) = make_rendezvous!(Priority::thread(3));
+//! static RV: CeilingRendezvous<u32, u32, { Priority::thread(3) }> = CeilingRendezvous::new();
+//!
+//! let (mut entry, mut accept) = RV.split();
 //!
 //! // The caller's thread:
 //! CALLER.init(CALLER_STACK.init()).attach(move || {
@@ -62,28 +66,7 @@
 use crate::Priority;
 use crate::kernel::hal::CoreId;
 use crate::sync::{BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected};
-
-#[macro_export]
-macro_rules! make_rendezvous {
-    ($prio:expr) => {{
-        type A = impl ::core::marker::Sized + ::core::marker::Send + 'static;
-        type R = impl ::core::marker::Sized + ::core::marker::Send + 'static;
-        static mut RENDEZVOUS: $crate::sync::rendezvous::CeilingRendezvous<A, R, { $prio }> =
-            $crate::sync::rendezvous::CeilingRendezvous::new();
-
-        unsafe { RENDEZVOUS.split() }
-    }};
-    () => {{
-        type A = impl ::core::marker::Sized + ::core::marker::Send + 'static;
-        type R = impl ::core::marker::Sized + ::core::marker::Send + 'static;
-        static mut RENDEZVOUS: $crate::sync::rendezvous::Rendezvous<A, R> =
-            $crate::sync::rendezvous::Rendezvous::new();
-
-        unsafe { RENDEZVOUS.split() }
-    }};
-}
-
-pub use make_rendezvous;
+use static_cell::ConstStaticCell;
 
 pub type CeilingRendezvous<
     A,
@@ -109,10 +92,39 @@ enum Slot<A, R> {
     Abandoned,
 }
 
-/// Two-party RPC channel parameterised over a single nesting-lock `L`.
-/// Use the [`Rendezvous`] / [`CeilingRendezvous`] aliases for the
-/// supported configurations.
+/// Two-party RPC channel parameterised over a single nesting-lock `L`,
+/// claimed once by [`split`](Self::split). Use the [`Rendezvous`] /
+/// [`CeilingRendezvous`] aliases for the supported configurations.
 pub struct LockedRendezvous<A, R, L: NestingLock>
+where
+    A: Send + 'static,
+    R: Send + 'static,
+{
+    raw: ConstStaticCell<RawRendezvous<A, R, L>>,
+}
+
+impl<A, R, L: NestingLock> LockedRendezvous<A, R, L>
+where
+    A: Send + 'static,
+    R: Send + 'static,
+{
+    pub const fn new() -> LockedRendezvous<A, R, L> {
+        LockedRendezvous {
+            raw: ConstStaticCell::new(RawRendezvous::new()),
+        }
+    }
+
+    /// Claim the rendezvous and return its caller-side and callee-side
+    /// halves. Panics on a second call.
+    pub fn split(&'static self) -> (LockedEntry<A, R, L>, LockedAccept<A, R, L>) {
+        let rendezvous: &'static RawRendezvous<A, R, L> = self.raw.take();
+        (LockedEntry { rendezvous }, LockedAccept { rendezvous })
+    }
+}
+
+/// The call slot and the two wait queues, reached through the halves
+/// that [`LockedRendezvous::split`] returns.
+struct RawRendezvous<A, R, L: NestingLock>
 where
     A: Send + 'static,
     R: Send + 'static,
@@ -127,26 +139,29 @@ where
     returned: Notify<L>,
 }
 
-impl<A, R, L: NestingLock> LockedRendezvous<A, R, L>
+// SAFETY: `RawRendezvous` is private to this module and built only by
+// `LockedRendezvous::new`, inside the cell; it moves only as that
+// unclaimed value, whose wait queues hold no entry: a waiter links only
+// through the halves `split` returns, which reach the rendezvous by
+// `&'static` and never move it. The slot holds `A` and `R`, both `Send`.
+unsafe impl<A, R, L: NestingLock> Send for RawRendezvous<A, R, L>
 where
     A: Send + 'static,
     R: Send + 'static,
 {
-    pub const fn new() -> LockedRendezvous<A, R, L> {
-        LockedRendezvous {
+}
+
+impl<A, R, L: NestingLock> RawRendezvous<A, R, L>
+where
+    A: Send + 'static,
+    R: Send + 'static,
+{
+    const fn new() -> RawRendezvous<A, R, L> {
+        RawRendezvous {
             slot: Protected::new(Slot::Empty),
             called: Notify::new(),
             returned: Notify::new(),
         }
-    }
-
-    /// Splits the rendezvous into the caller-side and callee-side
-    /// halves.
-    pub const fn split(&'static mut self) -> (LockedEntry<A, R, L>, LockedAccept<A, R, L>) {
-        (
-            LockedEntry { rendezvous: self },
-            LockedAccept { rendezvous: self },
-        )
     }
 
     /// The callee's deposit: `Accepted -> Returned`, or `Abandoned ->
@@ -197,7 +212,7 @@ where
     A: Send + 'static,
     R: Send + 'static,
 {
-    rendezvous: &'static LockedRendezvous<A, R, L>,
+    rendezvous: &'static RawRendezvous<A, R, L>,
 }
 
 impl<A, R, L: NestingLock + 'static> LockedEntry<A, R, L>
@@ -278,7 +293,7 @@ where
     A: Send + 'static,
     R: Send + 'static,
 {
-    rendezvous: &'static LockedRendezvous<A, R, L>,
+    rendezvous: &'static RawRendezvous<A, R, L>,
 }
 
 #[cfg(feature = "async")]
@@ -321,7 +336,7 @@ where
     A: Send + 'static,
     R: Send + 'static,
 {
-    rendezvous: &'static LockedRendezvous<A, R, L>,
+    rendezvous: &'static RawRendezvous<A, R, L>,
 }
 
 impl<A, R, L: NestingLock + 'static> LockedAccept<A, R, L>
@@ -405,7 +420,7 @@ where
     A: Send + 'static,
     R: Send + 'static,
 {
-    rendezvous: &'static LockedRendezvous<A, R, L>,
+    rendezvous: &'static RawRendezvous<A, R, L>,
 }
 
 #[cfg(feature = "async")]
