@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::{BarrierResult, CeilingLock, Notify, Protected};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -35,7 +36,8 @@ static NOTIFY: Notify<CeilingLock<CEILING>> = Notify::new();
 #[scars::init]
 #[define_opaque(WaiterF, NotifierF, CheckerF)]
 fn init() {
-    let (done_tx, done_rx) = make_channel!(u32, 1, WAITER_PRIORITY);
+    static DONE_CHANNEL: CeilingChannel<u32, 1, WAITER_PRIORITY> = CeilingChannel::new();
+    let (done_tx, done_rx) = DONE_CHANNEL.split();
 
     WAITER
         .init(WAITER_STACK.init())

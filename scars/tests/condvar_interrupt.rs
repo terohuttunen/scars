@@ -6,6 +6,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::{InterruptCondvar, InterruptMutex};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -33,7 +34,8 @@ static CVAR: InterruptCondvar = InterruptCondvar::new();
 #[scars::init]
 #[define_opaque(WaiterF, NotifierF, CheckerF)]
 fn init() {
-    let (done_tx, done_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
+    static DONE_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (done_tx, done_rx) = DONE_CHANNEL.split();
 
     WAITER
         .init(WAITER_STACK.init())

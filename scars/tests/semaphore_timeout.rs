@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::{CeilingLock, Semaphore, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -34,7 +35,8 @@ static SEM: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 #[scars::init]
 #[define_opaque(WaiterF, ReleaserF, CheckerF)]
 fn init() {
-    let (done_tx, done_rx) = make_channel!(u8, 2, WAITER_PRIORITY);
+    static DONE_CHANNEL: CeilingChannel<u8, 2, WAITER_PRIORITY> = CeilingChannel::new();
+    let (done_tx, done_rx) = DONE_CHANNEL.split();
 
     WAITER
         .init(WAITER_STACK.init())

@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::{CeilingCondvar, CeilingMutex, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -35,7 +36,8 @@ static CVAR: CeilingCondvar<CEILING> = CeilingCondvar::new();
 #[scars::init]
 #[define_opaque(WaiterF, NotifierF, CheckerF)]
 fn init() {
-    let (done_tx, done_rx) = make_channel!(u8, 2, WAITER_PRIORITY);
+    static DONE_CHANNEL: CeilingChannel<u8, 2, WAITER_PRIORITY> = CeilingChannel::new();
+    let (done_tx, done_rx) = DONE_CHANNEL.split();
 
     WAITER
         .init(WAITER_STACK.init())

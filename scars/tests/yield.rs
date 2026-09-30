@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::channel::CeilingSender;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -61,7 +62,8 @@ fn send_numbers_and_sleep(
 #[scars::init]
 #[define_opaque(Thread0F, Thread1F, Thread2F, Thread3F, CheckerF)]
 fn init() {
-    let (sender0, receiver) = make_channel!(u32, CAPACITY, CEILING);
+    static CHANNEL: CeilingChannel<u32, CAPACITY, CEILING> = CeilingChannel::new();
+    let (sender0, receiver) = CHANNEL.split();
 
     CHECKER_THREAD
         .init(CHECKER_STACK.init())

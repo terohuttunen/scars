@@ -8,6 +8,7 @@
 use scars::Stack;
 use scars::events::Events;
 use scars::khal::{Interrupt, Peripherals, pac::EXTI};
+use scars::sync::CeilingChannel;
 use scars::sync::channel::CeilingSender;
 use scars::task::{
     self, EventHandlerExecutor, LocalExecutor, Sleep, WaitForEvents, task_pool::TaskPool,
@@ -16,7 +17,6 @@ use scars::thread::{Thread, ThreadFn};
 use scars::{
     Priority,
     interrupt::{InterruptHandler, InterruptHandlerFn},
-    make_channel,
 };
 
 const EXTI0_INTERRUPT_PRIO: Priority = Priority::interrupt(1);
@@ -48,7 +48,8 @@ fn init() {
     // Trigger interrupt from rising edge
     EXTI.rtsr().write(|w| w.tr0().set_bit());
 
-    let (sender, receiver) = make_channel!(u32, CHANNEL_CAPACITY, CEILING_PRIO);
+    static CHANNEL: CeilingChannel<u32, CHANNEL_CAPACITY, CEILING_PRIO> = CeilingChannel::new();
+    let (sender, receiver) = CHANNEL.split();
     let mut count: u32 = 0;
 
     static EXTI0_HANDLER: InterruptHandler<EXTI0_INTERRUPT_PRIO, F> = InterruptHandler::new();

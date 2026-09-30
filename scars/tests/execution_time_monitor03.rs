@@ -5,6 +5,7 @@
 use scars::Events;
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::thread::{Thread, ThreadFn, ThreadRef};
 use scars::time::execution_time::interrupt_clock;
 use scars::time::{Duration, Instant};
@@ -46,7 +47,8 @@ static WATCHDOG: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watchdog");
 #[scars::init]
 #[define_opaque(ControllerF, WorkerF, WatchdogF)]
 fn init() {
-    let (tx, rx) = make_channel!(u8, 2, CEILING);
+    static CHANNEL: CeilingChannel<u8, 2, CEILING> = CeilingChannel::new();
+    let (tx, rx) = CHANNEL.split();
 
     WATCHDOG
         .init(WATCHDOG_STACK.init())

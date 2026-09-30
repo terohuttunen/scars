@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::{SendUntilError, TimedOut};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -33,10 +34,13 @@ static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 #[define_opaque(WaiterF, ProducerF, CheckerF)]
 fn init() {
     // recv_until tests: PRODUCER → WAITER
-    let (recv_tx, recv_rx) = make_channel!(u32, CAPACITY, CEILING);
+    static RECV_CHANNEL: CeilingChannel<u32, CAPACITY, CEILING> = CeilingChannel::new();
+    let (recv_tx, recv_rx) = RECV_CHANNEL.split();
     // send_until tests: WAITER → PRODUCER (capacity 1 lets us fill it)
-    let (send_tx, send_rx) = make_channel!(u32, CAPACITY, CEILING);
-    let (done_tx, done_rx) = make_channel!(u8, 4, WAITER_PRIORITY);
+    static SEND_CHANNEL: CeilingChannel<u32, CAPACITY, CEILING> = CeilingChannel::new();
+    let (send_tx, send_rx) = SEND_CHANNEL.split();
+    static DONE_CHANNEL: CeilingChannel<u8, 4, WAITER_PRIORITY> = CeilingChannel::new();
+    let (done_tx, done_rx) = DONE_CHANNEL.split();
 
     WAITER
         .init(WAITER_STACK.init())

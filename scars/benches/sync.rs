@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::CeilingMutex;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
@@ -61,10 +62,13 @@ static CONTENDED_MUTEX: CeilingMutex<u32, CONTENDED_CEILING> = CeilingMutex::new
 #[scars::init]
 #[define_opaque(DriverF, HolderF, WaiterF)]
 fn init() {
-    let (holder_start_tx, holder_start_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (waiter_start_tx, waiter_start_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (contended_done_tx, contended_done_rx) =
-        make_channel!(scars_bench::Measurement, 1, CHANNEL_CEILING);
+    static HOLDER_START_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (holder_start_tx, holder_start_rx) = HOLDER_START_CHANNEL.split();
+    static WAITER_START_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (waiter_start_tx, waiter_start_rx) = WAITER_START_CHANNEL.split();
+    static CONTENDED_DONE_CHANNEL: CeilingChannel<scars_bench::Measurement, 1, CHANNEL_CEILING> =
+        CeilingChannel::new();
+    let (contended_done_tx, contended_done_rx) = CONTENDED_DONE_CHANNEL.split();
 
     // HOLDER takes the ceiling-protected mutex, occupies CPU at the
     // boosted ceiling priority for HOLD_DURATION, releases, briefly

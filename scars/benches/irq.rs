@@ -10,6 +10,7 @@ use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 
@@ -34,7 +35,8 @@ static DRIVER: Thread<DRIVER_PRIORITY, DriverF> = Thread::new("bench_irq");
 #[scars::init]
 #[define_opaque(HandlerF, DriverF)]
 fn init() {
-    let (handler_done_tx, handler_done_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
+    static HANDLER_DONE_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (handler_done_tx, handler_done_rx) = HANDLER_DONE_CHANNEL.split();
 
     HANDLER
         .init(Interrupt::IRQ0 as u16)

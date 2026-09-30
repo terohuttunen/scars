@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 
@@ -75,20 +76,31 @@ static HIGH: Thread<HIGH_PRIORITY, HighF> = Thread::new("preempt_high");
 #[scars::init]
 #[define_opaque(DriverF, CtxAF, CtxBF, ChanAF, ChanBF, BusyF, HighF)]
 fn init() {
-    let (ctx_a_done_tx, ctx_a_done_rx) =
-        make_channel!(scars_bench::Measurement, 1, CHANNEL_CEILING);
-    let (ctx_b_done_tx, ctx_b_done_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (chan_a_start_tx, chan_a_start_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (chan_b_start_tx, chan_b_start_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (chan_a_done_tx, chan_a_done_rx) =
-        make_channel!(scars_bench::Measurement, 1, CHANNEL_CEILING);
-    let (chan_b_done_tx, chan_b_done_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (ping_tx, ping_rx) = make_channel!(u32, 1, CHANNEL_CEILING);
-    let (pong_tx, pong_rx) = make_channel!(u32, 1, CHANNEL_CEILING);
-    let (busy_start_tx, busy_start_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (high_start_tx, high_start_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (preempt_done_tx, preempt_done_rx) =
-        make_channel!(scars_bench::Measurement, 1, CHANNEL_CEILING);
+    static CTX_A_DONE_CHANNEL: CeilingChannel<scars_bench::Measurement, 1, CHANNEL_CEILING> =
+        CeilingChannel::new();
+    let (ctx_a_done_tx, ctx_a_done_rx) = CTX_A_DONE_CHANNEL.split();
+    static CTX_B_DONE_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (ctx_b_done_tx, ctx_b_done_rx) = CTX_B_DONE_CHANNEL.split();
+    static CHAN_A_START_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (chan_a_start_tx, chan_a_start_rx) = CHAN_A_START_CHANNEL.split();
+    static CHAN_B_START_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (chan_b_start_tx, chan_b_start_rx) = CHAN_B_START_CHANNEL.split();
+    static CHAN_A_DONE_CHANNEL: CeilingChannel<scars_bench::Measurement, 1, CHANNEL_CEILING> =
+        CeilingChannel::new();
+    let (chan_a_done_tx, chan_a_done_rx) = CHAN_A_DONE_CHANNEL.split();
+    static CHAN_B_DONE_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (chan_b_done_tx, chan_b_done_rx) = CHAN_B_DONE_CHANNEL.split();
+    static PING_CHANNEL: CeilingChannel<u32, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (ping_tx, ping_rx) = PING_CHANNEL.split();
+    static PONG_CHANNEL: CeilingChannel<u32, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (pong_tx, pong_rx) = PONG_CHANNEL.split();
+    static BUSY_START_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (busy_start_tx, busy_start_rx) = BUSY_START_CHANNEL.split();
+    static HIGH_START_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (high_start_tx, high_start_rx) = HIGH_START_CHANNEL.split();
+    static PREEMPT_DONE_CHANNEL: CeilingChannel<scars_bench::Measurement, 1, CHANNEL_CEILING> =
+        CeilingChannel::new();
+    let (preempt_done_tx, preempt_done_rx) = PREEMPT_DONE_CHANNEL.split();
 
     CTX_A
         .init(CTX_A_STACK.init())

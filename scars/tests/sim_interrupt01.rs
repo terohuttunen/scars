@@ -9,6 +9,7 @@ use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -39,7 +40,8 @@ static WATCHDOG_THREAD: Thread<WATCHDOG_PRIORITY, WatchdogF> = Thread::new("watc
 #[scars::init]
 #[define_opaque(HandlerF, CheckerF, WatchdogF)]
 pub fn init() {
-    let (sender, receiver) = make_channel!(u32, CAPACITY, CEILING);
+    static CHANNEL: CeilingChannel<u32, CAPACITY, CEILING> = CeilingChannel::new();
+    let (sender, receiver) = CHANNEL.split();
 
     let handler_sender = sender.clone();
     HANDLER

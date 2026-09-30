@@ -66,5 +66,5 @@ pub use api::*;
 pub mod prelude {
     pub use crate::priority::{AnyPriority, Priority};
     #[cfg(feature = "multithreading")]
-    pub use crate::{delay_until, make_channel, thread::Thread};
+    pub use crate::{delay_until, thread::Thread};
 }

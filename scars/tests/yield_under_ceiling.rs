@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::CeilingMutex;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -46,8 +47,10 @@ static MUTEX: CeilingMutex<u32, MUTEX_CEILING> = CeilingMutex::new(0);
 #[scars::init]
 #[define_opaque(HolderF, WaiterF, CheckerF)]
 fn init() {
-    let (signal_tx, signal_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
-    let (done_tx, done_rx) = make_channel!(u8, 1, CHANNEL_CEILING);
+    static SIGNAL_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (signal_tx, signal_rx) = SIGNAL_CHANNEL.split();
+    static DONE_CHANNEL: CeilingChannel<u8, 1, CHANNEL_CEILING> = CeilingChannel::new();
+    let (done_tx, done_rx) = DONE_CHANNEL.split();
 
     WAITER
         .init(WAITER_STACK.init())

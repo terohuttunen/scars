@@ -5,6 +5,7 @@
 use scars::Stack;
 use scars::cell::LockedCell;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -39,7 +40,8 @@ static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker
 #[scars::init]
 #[define_opaque(LowThreadF, MediumThreadF, CheckerF)]
 fn init() {
-    let (sender0, receiver) = make_channel!(u32, CAPACITY, MEDIUM_PRIORITY);
+    static CHANNEL: CeilingChannel<u32, CAPACITY, MEDIUM_PRIORITY> = CeilingChannel::new();
+    let (sender0, receiver) = CHANNEL.split();
     let protected_data: LockedCell<usize, CeilingLock<CEILING>> = LockedCell::new(0);
 
     let medium_sender = sender0.clone();

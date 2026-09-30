@@ -6,6 +6,7 @@
 #![feature(type_alias_impl_trait)]
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::thread::ThreadFn;
 use scars::time::{Duration, Instant};
 
@@ -21,7 +22,8 @@ type ConsumerF = impl ThreadFn;
 #[scars::init]
 #[define_opaque(ProducerF, ConsumerF)]
 fn init() {
-    let (sender, receiver) = make_channel!(u64, CHANNEL_CAPACITY, CEILING_PRIORITY);
+    static CHANNEL: CeilingChannel<u64, CHANNEL_CAPACITY, CEILING_PRIORITY> = CeilingChannel::new();
+    let (sender, receiver) = CHANNEL.split();
 
     static PRODUCER_STACK: Stack<THREAD_STACK_SIZE> = Stack::new();
     static PRODUCER_THREAD: Thread<PRODUCER_PRIORITY, ProducerF> = Thread::new("producer");

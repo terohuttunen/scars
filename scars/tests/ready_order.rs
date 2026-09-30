@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::{CeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -47,7 +48,8 @@ static GATE: Semaphore<CeilingLock<CEILING>> = Semaphore::new(0);
 #[scars::init]
 #[define_opaque(W1F, W2F, W3F, ControllerF, WatchdogF, CheckerF)]
 fn init() {
-    let (order_tx, order_rx) = make_channel!(u8, 3, CEILING);
+    static ORDER_CHANNEL: CeilingChannel<u8, 3, CEILING> = CeilingChannel::new();
+    let (order_tx, order_rx) = ORDER_CHANNEL.split();
 
     let tx1 = order_tx.clone();
     W1.init(W1_STACK.init())

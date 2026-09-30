@@ -10,6 +10,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::TryRecvError;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
@@ -42,7 +43,8 @@ static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker
 #[scars::init]
 #[define_opaque(TimersF, CheckerF)]
 fn init() {
-    let (sender, receiver) = make_channel!(u32, CAPACITY, CEILING);
+    static CHANNEL: CeilingChannel<u32, CAPACITY, CEILING> = CeilingChannel::new();
+    let (sender, receiver) = CHANNEL.split();
 
     let periodic_sender = sender.clone();
     let one_shot_sender = sender.clone();

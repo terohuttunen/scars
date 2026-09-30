@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 use scars_test::stack;
@@ -54,7 +55,8 @@ fn init() {
     CHECKER_THREAD
         .init(CHECKER_STACK.init())
         .attach(move || {
-            let (sender, receiver) = make_channel!(Event, CAPACITY, CEILING);
+            static CHANNEL: CeilingChannel<Event, CAPACITY, CEILING> = CeilingChannel::new();
+            let (sender, receiver) = CHANNEL.split();
             sender.send(Event::IdleStart);
 
             let start_time = Instant::now();

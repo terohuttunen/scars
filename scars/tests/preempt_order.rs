@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::sync::{CeilingLock, Semaphore};
 use scars::thread::{Thread, ThreadFn};
@@ -43,7 +44,8 @@ static PREEMPTED: AtomicBool = AtomicBool::new(false);
 #[scars::init]
 #[define_opaque(AF, BF, ControllerF, WatchdogF, CheckerF)]
 fn init() {
-    let (order_tx, order_rx) = make_channel!(u8, 4, CEILING);
+    static ORDER_CHANNEL: CeilingChannel<u8, 4, CEILING> = CeilingChannel::new();
+    let (order_tx, order_rx) = ORDER_CHANNEL.split();
 
     let tx = order_tx.clone();
     A.init(A_STACK.init())

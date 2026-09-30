@@ -1,35 +1,11 @@
 use crate::kernel::Priority;
 use crate::kernel::hal::CoreId;
-use crate::sync::atomic::{AtomicBool, Ordering};
 pub use crate::sync::fifo::FIFO;
 use crate::sync::{
     BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected, TimedOut,
 };
 use crate::time::Instant;
-
-#[macro_export]
-macro_rules! make_channel {
-    ($ty:path, $size:expr, $prio:expr $(, core = $core:expr)?) => {{
-        static mut CHANNEL: $crate::sync::channel::CeilingChannel<
-            $ty,
-            { $size },
-            { $prio },
-            { $crate::make_channel!(@core $($core)?) },
-        > = $crate::sync::channel::CeilingChannel::new();
-
-        unsafe { CHANNEL.split() }
-    }};
-    ($ty:path, $size:expr) => {{
-        static mut CHANNEL: $crate::sync::channel::Channel<$ty, { $size }> =
-            $crate::sync::channel::Channel::new();
-
-        unsafe { CHANNEL.split() }
-    }};
-    (@core) => {$crate::CoreId::DEFAULT};
-    (@core $core:expr) => { $core };
-}
-
-pub use make_channel;
+use static_cell::ConstStaticCell;
 
 pub type CeilingChannel<
     T,
@@ -74,24 +50,55 @@ pub enum SendUntilError<T> {
     TimedOut(T),
 }
 
+/// Bounded FIFO channel from any number of senders to one receiver,
+/// under the nesting lock `L`, claimed once by [`split`](Self::split).
+/// Use the [`Channel`] / [`CeilingChannel`] aliases for the supported
+/// configurations.
 pub struct LockedChannel<T, const CAPACITY: usize, L: NestingLock> {
-    receiver_acquired: AtomicBool,
-    fifo: Protected<FIFO<T, CAPACITY>, L>,
-    senders: Notify<L>,
-    receivers: Notify<L>,
+    raw: ConstStaticCell<RawChannel<T, CAPACITY, L>>,
 }
 
 impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
     pub const fn new() -> LockedChannel<T, CAPACITY, L> {
         LockedChannel {
-            receiver_acquired: AtomicBool::new(false),
+            raw: ConstStaticCell::new(RawChannel::new()),
+        }
+    }
+
+    /// Claim the channel and return its sending and receiving halves.
+    /// The sender clones; the receiver is the channel's only one. Panics
+    /// on a second call.
+    pub fn split(&'static self) -> (LockedSender<T, CAPACITY, L>, LockedReceiver<T, CAPACITY, L>) {
+        let channel: &'static RawChannel<T, CAPACITY, L> = self.raw.take();
+        (LockedSender { channel }, LockedReceiver { channel })
+    }
+}
+
+/// The ring and the two wait queues, reached through the halves that
+/// [`LockedChannel::split`] returns.
+struct RawChannel<T, const CAPACITY: usize, L: NestingLock> {
+    fifo: Protected<FIFO<T, CAPACITY>, L>,
+    senders: Notify<L>,
+    receivers: Notify<L>,
+}
+
+// SAFETY: `RawChannel` is private to this module and built only by
+// `LockedChannel::new`, inside the cell; it moves only as that unclaimed
+// value, whose ring and wait queues are empty: an item and a waiter
+// arrive only through the halves `split` returns, which reach the channel
+// by `&'static` and never move it. The ring holds `T`, which is `Send`.
+unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock> Send for RawChannel<T, CAPACITY, L> {}
+
+impl<T, const CAPACITY: usize, L: NestingLock> RawChannel<T, CAPACITY, L> {
+    const fn new() -> RawChannel<T, CAPACITY, L> {
+        RawChannel {
             fifo: Protected::new(FIFO::new()),
             senders: Notify::new(),
             receivers: Notify::new(),
         }
     }
 
-    pub fn try_recv(&'static self) -> Result<T, TryRecvError> {
+    fn try_recv(&'static self) -> Result<T, TryRecvError> {
         self.fifo.with(|_, fifo| match fifo.pop() {
             Some(item) => {
                 self.senders.notify_one();
@@ -101,7 +108,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
         })
     }
 
-    pub fn recv(&'static self) -> T {
+    fn recv(&'static self) -> T {
         self.fifo.with_barrier(|key, fifo| match fifo.pop() {
             Some(v) => {
                 self.senders.notify_one();
@@ -111,7 +118,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
         })
     }
 
-    pub fn send(&'static self, item: T) {
+    fn send(&'static self, item: T) {
         let mut item = Some(item);
         self.fifo
             .with_barrier(|key, fifo| match fifo.push(item.take().unwrap()) {
@@ -126,10 +133,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
             });
     }
 
-    /// Like [`recv`](Self::recv), but bounded by `deadline`.
-    /// Returns `Err(TimedOut)` if the deadline elapses before an
-    /// item arrives.
-    pub fn recv_until(&'static self, deadline: Instant) -> Result<T, TimedOut> {
+    fn recv_until(&'static self, deadline: Instant) -> Result<T, TimedOut> {
         self.fifo
             .with_barrier_until(deadline, |key, fifo| match fifo.pop() {
                 Some(v) => {
@@ -140,11 +144,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
             })
     }
 
-    /// Like [`send`](Self::send), but bounded by `deadline`.
-    /// Returns [`SendUntilError::TimedOut`] if the deadline elapses
-    /// before a slot becomes free, handing the item back as
-    /// [`try_send`](Self::try_send) does.
-    pub fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
+    fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
         let mut item = Some(item);
         let outcome = self.fifo.with_barrier_until(deadline, |key, fifo| {
             match fifo.push(item.take().unwrap()) {
@@ -166,7 +166,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
         }
     }
 
-    pub fn try_send(&'static self, item: T) -> Result<(), TrySendError<T>> {
+    fn try_send(&'static self, item: T) -> Result<(), TrySendError<T>> {
         self.fifo.with(|_, fifo| match fifo.push(item) {
             Ok(()) => {
                 self.receivers.notify_one();
@@ -176,43 +176,17 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
         })
     }
 
-    pub const fn capacity(&self) -> usize {
-        CAPACITY
-    }
-
-    pub fn free(&self) -> usize {
+    fn free(&self) -> usize {
         self.fifo.with(|_, fifo| fifo.free())
     }
 
-    pub fn used(&self) -> usize {
+    fn used(&self) -> usize {
         self.fifo.with(|_, fifo| fifo.used())
-    }
-
-    pub fn receiver(&'static self) -> LockedReceiver<T, CAPACITY, L> {
-        match self.receiver_acquired.compare_exchange(
-            false,
-            true,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => LockedReceiver { channel: self },
-            Err(_) => panic!("Receiver already acquired"),
-        }
-    }
-
-    pub fn sender(&'static self) -> LockedSender<T, CAPACITY, L> {
-        LockedSender { channel: self }
-    }
-
-    pub fn split(
-        &'static mut self,
-    ) -> (LockedSender<T, CAPACITY, L>, LockedReceiver<T, CAPACITY, L>) {
-        (self.sender(), self.receiver())
     }
 }
 
 pub struct LockedSender<T: 'static, const CAPACITY: usize, L: NestingLock + 'static> {
-    channel: &'static LockedChannel<T, CAPACITY, L>,
+    channel: &'static RawChannel<T, CAPACITY, L>,
 }
 
 impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
@@ -220,6 +194,10 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
         self.channel.send(t)
     }
 
+    /// Like [`send`](Self::send), but bounded by `deadline`.
+    /// Returns [`SendUntilError::TimedOut`] if the deadline elapses
+    /// before a slot becomes free, handing the item back as
+    /// [`try_send`](Self::try_send) does.
     pub fn send_until(&self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
         self.channel.send_until(item, deadline)
     }
@@ -264,7 +242,7 @@ impl<T, const CAPACITY: usize, L: NestingLock> Clone for LockedSender<T, CAPACIT
 }
 
 pub struct LockedReceiver<T: 'static, const CAPACITY: usize, L: NestingLock + 'static> {
-    channel: &'static LockedChannel<T, CAPACITY, L>,
+    channel: &'static RawChannel<T, CAPACITY, L>,
 }
 
 impl<T, const CAPACITY: usize, L: NestingLock> LockedReceiver<T, CAPACITY, L> {
@@ -272,6 +250,9 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedReceiver<T, CAPACITY, L> {
         self.channel.recv()
     }
 
+    /// Like [`recv`](Self::recv), but bounded by `deadline`.
+    /// Returns `Err(TimedOut)` if the deadline elapses before an item
+    /// arrives.
     pub fn recv_until(&self, deadline: Instant) -> Result<T, TimedOut> {
         self.channel.recv_until(deadline)
     }
@@ -290,14 +271,6 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedReceiver<T, CAPACITY, L> {
 
     pub fn used(&self) -> usize {
         self.channel.used()
-    }
-}
-
-impl<T, const CAPACITY: usize, L: NestingLock> Drop for LockedReceiver<T, CAPACITY, L> {
-    fn drop(&mut self) {
-        self.channel
-            .receiver_acquired
-            .store(false, Ordering::SeqCst);
     }
 }
 

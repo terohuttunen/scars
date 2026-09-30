@@ -4,6 +4,7 @@
 
 use scars::Stack;
 use scars::prelude::*;
+use scars::sync::CeilingChannel;
 use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
@@ -44,7 +45,8 @@ static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker
 #[scars::init]
 #[define_opaque(LowThreadF, MediumThreadF, HighThreadF, CheckerF)]
 fn init() {
-    let (sender0, receiver) = make_channel!(u32, CAPACITY, HIGH_PRIORITY);
+    static CHANNEL: CeilingChannel<u32, CAPACITY, HIGH_PRIORITY> = CeilingChannel::new();
+    let (sender0, receiver) = CHANNEL.split();
 
     let medium_sender = sender0.clone();
     let high_sender = sender0.clone();
