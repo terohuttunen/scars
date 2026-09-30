@@ -155,6 +155,21 @@ harness = false
 required-features = ["multi-core", "multithreading"]
 
 [[test]]
+name = "cross_core_event_handler_self_send"
+harness = false
+required-features = ["multi-core", "multithreading"]
+
+[[test]]
+name = "cross_core_executor_self_send"
+harness = false
+required-features = ["multi-core", "multithreading", "async"]
+
+[[test]]
+name = "event_handler_self_send"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "event_handler_cross_core"
 harness = false
 required-features = ["multi-core"]
