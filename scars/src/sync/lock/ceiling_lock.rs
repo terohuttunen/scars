@@ -796,6 +796,11 @@ impl<'lock, const CEILING: Priority, const CORE: CoreId> Unlock
     }
 }
 
+impl<const CEILING: Priority, const CORE: CoreId> super::sealed::Sealed
+    for CeilingLock<CEILING, CORE>
+{
+}
+
 #[cfg(feature = "raii-locks")]
 impl<const CEILING: Priority, const CORE: CoreId> LockOps for CeilingLock<CEILING, CORE> {
     type Guard<'guard> = CeilingLockGuard<'guard, CEILING, CORE>;

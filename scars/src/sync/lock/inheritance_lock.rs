@@ -182,6 +182,8 @@ impl CoreInheritanceLock {
 unsafe impl Send for CoreInheritanceLock {}
 unsafe impl Sync for CoreInheritanceLock {}
 
+impl super::sealed::Sealed for CoreInheritanceLock {}
+
 impl LockOps for CoreInheritanceLock {
     type Guard<'lock> = CoreInheritanceLockGuard<'lock>;
 
@@ -317,6 +319,8 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
 
 unsafe impl<const CORE: CoreId> Send for InheritanceLock<CORE> {}
 unsafe impl<const CORE: CoreId> Sync for InheritanceLock<CORE> {}
+
+impl<const CORE: CoreId> super::sealed::Sealed for InheritanceLock<CORE> {}
 
 impl<const CORE: CoreId> LockOps for InheritanceLock<CORE> {
     type Guard<'lock> = InheritanceLockGuard<'lock, CORE>;

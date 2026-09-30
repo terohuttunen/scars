@@ -40,6 +40,8 @@ impl CoreInterruptLock {
     }
 }
 
+impl super::sealed::Sealed for CoreInterruptLock {}
+
 impl NestingLock for CoreInterruptLock {
     type Key<'a> = CoreInterruptLockKey<'a>;
 
@@ -225,6 +227,8 @@ pub(super) unsafe fn release_interrupt_lock_inner() {
     // SAFETY: the caller's pairing, with `acquire_interrupt_lock_inner`.
     unsafe { release_local_lock() };
 }
+
+impl<const CORE: CoreId> super::sealed::Sealed for InterruptLock<CORE> {}
 
 impl<const CORE: CoreId> LockOps for InterruptLock<CORE> {
     type Guard<'lock> = InterruptLockGuard<'lock, CORE>;

@@ -21,6 +21,12 @@
 //! within the [`LockedCell`](crate::cell::LockedCell) and
 //! [`LockedRefCell`](crate::cell::LockedRefCell) types.
 //!
+//! [`LockOps`] and [`NestingLock`] are sealed: the lock types of this
+//! module implement them, and a type outside the crate implements
+//! neither. The locked cells take a key, and
+//! [`Guarded`](crate::sync::Guarded) a guard, as proof of exclusive
+//! access to the data.
+//!
 //! # Cores
 //!
 //! Every per-core lock names its core in its type: [`PreemptLock<CORE>`],
@@ -67,6 +73,53 @@ pub enum TryLockError {
     WouldBlock,
 }
 
+mod sealed {
+    /// Supertrait of [`LockOps`](super::LockOps) and
+    /// [`NestingLock`](super::NestingLock), implemented by the lock types
+    /// of `sync::lock`. A type outside the crate implements neither trait.
+    ///
+    /// ```compile_fail,E0277
+    /// #![no_std]
+    ///
+    /// use scars::sync::lock::{NestingLock, TryLockError};
+    ///
+    /// struct Unlocked;
+    ///
+    /// impl NestingLock for Unlocked {
+    ///     type Key<'guard> = ();
+    ///
+    ///     fn with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> R {
+    ///         f(())
+    ///     }
+    ///
+    ///     fn try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
+    ///         Ok(f(()))
+    ///     }
+    ///
+    ///     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {}
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0277
+    /// #![no_std]
+    ///
+    /// use scars::sync::lock::{LockOps, TryLockError};
+    ///
+    /// struct Unlocked;
+    ///
+    /// impl LockOps for Unlocked {
+    ///     type Guard<'lock> = ();
+    ///
+    ///     fn lock(&self) -> Self::Guard<'_> {}
+    ///
+    ///     fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError> {
+    ///         Ok(())
+    ///     }
+    /// }
+    /// ```
+    pub trait Sealed {}
+}
+
 /// Manual release and re-acquisition of a guard, used by the condition
 /// variables to drop a mutex across a wait. A guard may or may not
 /// implement this trait, depending on the lock type.
@@ -84,7 +137,7 @@ pub trait Unlock {
     fn relock(&mut self);
 }
 
-pub trait LockOps {
+pub trait LockOps: sealed::Sealed {
     // RAII-style lock guard that releases the lock when dropped. Guards
     // may be dropped in any order.
     type Guard<'lock>
@@ -110,7 +163,7 @@ pub trait ScopedLock: LockOps {
 
 // A lock that can be acquired and released in a nested fashion. The lock is released
 // in reverse order of acquisition.
-pub trait NestingLock {
+pub trait NestingLock: sealed::Sealed {
     type Key<'guard>: Copy;
 
     fn with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> R;

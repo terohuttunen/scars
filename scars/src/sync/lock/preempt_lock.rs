@@ -111,6 +111,8 @@ mod sealed {
     }
 }
 
+impl super::sealed::Sealed for CorePreemptLock {}
+
 impl NestingLock for CorePreemptLock {
     type Key<'a> = CorePreemptLockKey<'a>;
 
@@ -224,6 +226,8 @@ impl<const CORE: CoreId> PreemptLock<CORE> {
         }
     }
 }
+
+impl<const CORE: CoreId> super::sealed::Sealed for PreemptLock<CORE> {}
 
 impl<const CORE: CoreId> NestingLock for PreemptLock<CORE> {
     type Key<'a> = PreemptLockKey<'a, CORE>;

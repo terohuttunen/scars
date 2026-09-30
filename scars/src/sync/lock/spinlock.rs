@@ -127,6 +127,8 @@ impl SpinLockGuard<'_> {
 
 // `SpinLock` is `{ AtomicBool }`, so it derives `Send + Sync` on its own.
 
+impl super::sealed::Sealed for SpinLock {}
+
 impl LockOps for SpinLock {
     type Guard<'lock> = SpinLockGuard<'lock>;
 
