@@ -815,12 +815,13 @@ impl Scheduler {
 
     /// Unlink the current thread from the wait list it armed on and
     /// clear the arm, for an arm abandoned without a block. Thread
-    /// context; an interrupt handler or an unarmed thread returns. The
-    /// wake paths disarm the arms they consume.
+    /// context; raises `InterruptHandlerViolation` from an interrupt
+    /// handler. Returns for an unarmed thread. The wake paths disarm
+    /// the arms they consume.
     pub(crate) fn disarm_current_wait() {
         CorePreemptLock::with(|pkey| {
             let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
-                return;
+                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
             };
             let Some(handle) = thread.wait_queue(pkey) else {
                 return;
@@ -836,8 +837,8 @@ impl Scheduler {
     }
 
     /// Take the current thread's timed-out flag: `Err(TimedOut)` when
-    /// the timer ended its last block. Any context; an interrupt handler
-    /// reads `Ok`.
+    /// the timer ended its last block. Thread context; raises
+    /// `InterruptHandlerViolation` from an interrupt handler.
     pub(crate) fn take_last_wait_timed_out() -> Result<(), TimedOut> {
         CorePreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => {
@@ -847,7 +848,9 @@ impl Scheduler {
                     Ok(())
                 }
             }
-            ExecutionContext::Interrupt(_) => Ok(()),
+            ExecutionContext::Interrupt(_) => {
+                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            }
         })
     }
 
