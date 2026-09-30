@@ -60,6 +60,11 @@ pub enum RuntimeError {
     #[fault("Interrupt {number} has no handler attached")]
     UnattachedInterrupt { number: u16 },
 
+    /// Attempt to attach an interrupt handler to a line that has a
+    /// handler attached on the handler's core.
+    #[fault("Interrupt {number} already has a handler attached")]
+    InterruptAlreadyAttached { number: u16 },
+
     /// Attempt to block while holding the preempt lock, or to wait,
     /// delay or yield with interrupts disabled or an interrupt ceiling
     /// held. The preempt lock holds off the service call that commits a

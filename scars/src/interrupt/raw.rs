@@ -305,8 +305,10 @@ impl RawInterruptHandler {
         self.priority.load(Ordering::SeqCst)
     }
 
-    /// Set the interrupt's priority and vector, with this handler as
-    /// the vector's context.
+    /// Set the interrupt's vector, with this handler as the vector's
+    /// context, and its priority. Raises `InterruptHandlerViolation` from
+    /// interrupt context, and `InterruptAlreadyAttached` if the line has
+    /// a vector on `CORE`; either leaves the line's priority unchanged.
     ///
     /// # Safety
     /// `handler_ptr` must be the wrapper for the closure type at
@@ -319,13 +321,13 @@ impl RawInterruptHandler {
         use super::set_interrupt_vector;
         use crate::kernel::hal::set_interrupt_priority;
 
-        let _ = set_interrupt_priority(self.intnum, self.base_priority.get_value());
-
         set_interrupt_vector(
             self.intnum,
             key.erase(),
             InterruptVector::new(handler_ptr, self as *const _),
         );
+
+        let _ = set_interrupt_priority(self.intnum, self.base_priority.get_value());
     }
 
     pub fn is_attached(

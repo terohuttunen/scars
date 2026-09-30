@@ -31,12 +31,19 @@ impl VectorTable {
         self.0[key.core.as_usize()].as_array_of_cells()[number as usize].get(key)
     }
 
-    /// Raises `InterruptHandlerViolation` from interrupt context.
+    /// Raises `InterruptHandlerViolation` from interrupt context, and
+    /// `InterruptAlreadyAttached` if the entry for `number` is not empty.
     fn set(&self, number: InterruptNumber, key: CoreInterruptLockKey<'_>, vector: InterruptVector) {
         if in_interrupt() {
             crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
         }
-        self.0[key.core.as_usize()].as_array_of_cells()[number as usize].set(key, vector)
+        let entry = &self.0[key.core.as_usize()].as_array_of_cells()[number as usize];
+        // Under the interrupt lock `key` proves held: another `set` of
+        // `number` on this core cannot run between the check and the write.
+        if !entry.get(key).is_empty() {
+            crate::runtime_error!(RuntimeError::InterruptAlreadyAttached { number });
+        }
+        entry.set(key, vector)
     }
 
     /// The calling core's entry for `number`, read without the interrupt
@@ -74,7 +81,8 @@ pub(crate) unsafe fn get_dispatched_vector(number: InterruptNumber) -> Interrupt
 }
 
 /// Set the interrupt vector for `number` on the core named by `key`.
-/// Raises `InterruptHandlerViolation` from interrupt context.
+/// Raises `InterruptHandlerViolation` from interrupt context, and
+/// `InterruptAlreadyAttached` if `number` has a vector on that core.
 pub(crate) fn set_interrupt_vector(
     number: InterruptNumber,
     key: CoreInterruptLockKey<'_>,
