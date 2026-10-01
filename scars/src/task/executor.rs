@@ -387,8 +387,20 @@ impl ExecutorHandle {
     /// Queue `task` for the executor's next poll cycle. Sends no
     /// notification: the cycle runs on the executor's next
     /// [`notify`](Self::notify). Any context; idempotent. `task` must
-    /// belong to this executor.
-    pub fn resume_task(&self, task: Pin<&RawTask>) {
+    /// belong to this executor. A caller outside the crate queues no
+    /// task:
+    ///
+    /// ```compile_fail,E0624
+    /// #![no_std]
+    ///
+    /// use core::future::Future;
+    /// use scars::task::{ExecutorHandle, TaskHandle};
+    ///
+    /// fn queue<F: Future>(executor: ExecutorHandle, task: &TaskHandle<F>) {
+    ///     executor.resume_task(task.as_ref());
+    /// }
+    /// ```
+    pub(crate) fn resume_task(&self, task: Pin<&RawTask>) {
         // SAFETY: as in `notify`.
         unsafe { (self.raw.vtable.resume_task)(self.raw.owner, task) }
     }
