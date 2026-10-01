@@ -23,9 +23,9 @@ pub struct InterruptHandler<
 impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     InterruptHandler<PRIO, F, CORE>
 {
-    /// `PRIO` must be an interrupt priority up to
-    /// `MAX_INTERRUPT_PRIORITY`; asserted at compile time.
-    pub const fn new() -> InterruptHandler<PRIO, F, CORE> {
+    /// Fails compilation where evaluated for a `PRIO` other than an
+    /// interrupt priority up to `MAX_INTERRUPT_PRIORITY`.
+    const PRIO_SUPPORTED: () = {
         assert!(
             PRIO.is_interrupt(),
             "Interrupt handler priority must be an interrupt priority"
@@ -34,6 +34,25 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
             PRIO.is_supported(),
             "Interrupt handler priority must be at most MAX_INTERRUPT_PRIORITY"
         );
+    };
+
+    /// `PRIO` must be an interrupt priority up to
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::Priority;
+    /// use scars::interrupt::InterruptHandler;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let _ = InterruptHandler::<{ Priority::thread(1) }, fn()>::new();
+    /// }
+    /// ```
+    pub const fn new() -> InterruptHandler<PRIO, F, CORE> {
+        let () = Self::PRIO_SUPPORTED;
         InterruptHandler {
             handler: ConstStaticCell::new(RawInterruptHandler::new(PRIO, CORE)),
             closure: UnsafeCell::new(MaybeUninit::uninit()),

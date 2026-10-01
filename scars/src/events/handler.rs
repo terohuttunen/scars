@@ -85,7 +85,9 @@ pub struct EventHandler<
 }
 
 impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<PRIO, F, CORE> {
-    pub const fn new() -> EventHandler<PRIO, F, CORE> {
+    /// Fails compilation where evaluated for a `PRIO` other than an
+    /// interrupt priority up to `MAX_INTERRUPT_PRIORITY`.
+    const PRIO_SUPPORTED: () = {
         assert!(
             PRIO.is_interrupt(),
             "Event handler priority must be an interrupt priority"
@@ -94,6 +96,25 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
             PRIO.is_supported(),
             "Event handler priority must be at most MAX_INTERRUPT_PRIORITY"
         );
+    };
+
+    /// `PRIO` must be an interrupt priority up to
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::Priority;
+    /// use scars::events::EventHandler;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let _ = EventHandler::<{ Priority::thread(1) }, fn()>::new();
+    /// }
+    /// ```
+    pub const fn new() -> EventHandler<PRIO, F, CORE> {
+        let () = Self::PRIO_SUPPORTED;
         EventHandler {
             handler: ConstStaticCell::new(RawEventHandler::new(PRIO, CORE, Self::closure_wrapper)),
             closure: UnsafeCell::new(MaybeUninit::uninit()),

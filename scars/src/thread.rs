@@ -49,12 +49,58 @@ pub struct Thread<const PRIO: Priority, F: ThreadFn, const CORE: CoreId = { Core
 }
 
 impl<const PRIO: Priority, F: ThreadFn, const CORE: CoreId> Thread<PRIO, F, CORE> {
-    /// `PRIO` must be a thread priority; asserted at compile time.
+    /// Fails compilation where evaluated for a `PRIO` other than a
+    /// thread priority.
+    const PRIO_IS_THREAD: () = assert!(
+        PRIO.is_thread(),
+        "Thread priority must be a thread priority"
+    );
+
+    /// Fails compilation where evaluated for `Thread(0)`, the idle
+    /// thread's priority.
+    const PRIO_ABOVE_IDLE: () = assert!(
+        !matches!(PRIO, Priority::Thread(0)),
+        "Thread(0) is the idle thread's priority and never dispatched"
+    );
+
+    /// `PRIO` must be a thread priority above `Thread(0)`, which is the
+    /// idle thread's: a thread the scheduler would never dispatch. Any
+    /// other `PRIO` fails to compile:
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::Priority;
+    /// use scars::thread::Thread;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let _ = Thread::<{ Priority::interrupt(1) }, fn() -> !>::new("thread");
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::Priority;
+    /// use scars::thread::Thread;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let _ = Thread::<{ Priority::thread(0) }, fn() -> !>::new("thread");
+    /// }
+    /// ```
     pub const fn new(name: &'static str) -> Thread<PRIO, F, CORE> {
-        assert!(
-            PRIO.is_thread(),
-            "Thread priority must be a thread priority"
-        );
+        let () = Self::PRIO_ABOVE_IDLE;
+        Self::new_unchecked(name)
+    }
+
+    /// A thread at any thread priority, the idle thread's `Thread(0)`
+    /// included.
+    pub(crate) const fn new_unchecked(name: &'static str) -> Thread<PRIO, F, CORE> {
+        let () = Self::PRIO_IS_THREAD;
         Thread {
             thread: ConstStaticCell::new(RawThread::new(
                 name,

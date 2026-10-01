@@ -238,7 +238,9 @@ pub struct TimerSet<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId = 
 }
 
 impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, Fns, CORE> {
-    pub const fn new() -> TimerSet<PRIO, Fns, CORE> {
+    /// Fails compilation where evaluated for a `PRIO` other than an
+    /// interrupt priority up to `MAX_INTERRUPT_PRIORITY`.
+    const PRIO_SUPPORTED: () = {
         assert!(
             PRIO.is_interrupt(),
             "Timer set priority must be an interrupt priority"
@@ -247,6 +249,26 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
             PRIO.is_supported(),
             "Timer set priority must be at most MAX_INTERRUPT_PRIORITY"
         );
+    };
+
+    /// `PRIO` must be an interrupt priority up to
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::Priority;
+    /// use scars::time::Instant;
+    /// use scars::timer::TimerSet;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let _ = TimerSet::<{ Priority::thread(1) }, (fn(Instant) -> Option<Instant>,)>::new();
+    /// }
+    /// ```
+    pub const fn new() -> TimerSet<PRIO, Fns, CORE> {
+        let () = Self::PRIO_SUPPORTED;
         TimerSet {
             raw: ConstStaticCell::new(RawTimerSet::new(PRIO, CORE, dispatch::<Fns>)),
         }

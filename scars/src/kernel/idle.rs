@@ -56,7 +56,7 @@ pub(crate) fn init_idle_thread(core: CoreId) -> &'static RawThread {
     static IDLE_STACKS: [Stack<IDLE_THREAD_STACK_SIZE>; NUM_CORES] =
         [const { Stack::new() }; NUM_CORES];
     static IDLE_THREADS: [Thread<IDLE_THREAD_PRIO, IdleFn>; NUM_CORES] =
-        [const { Thread::new(IDLE_THREAD_NAME) }; NUM_CORES];
+        [const { Thread::new_unchecked(IDLE_THREAD_NAME) }; NUM_CORES];
 
     let idle_static: &'static Thread<IDLE_THREAD_PRIO, IdleFn> = &IDLE_THREADS[core.as_usize()];
     let idle_stack = IDLE_STACKS[core.as_usize()].init();

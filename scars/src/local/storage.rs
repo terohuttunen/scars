@@ -308,12 +308,29 @@ pub struct StorageGroup<const PRIO: Priority, const CORE: CoreId = { CoreId::DEF
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
-    /// `PRIO` must be an interrupt priority; asserted at compile time.
+    /// Fails compilation where evaluated for a `PRIO` other than an
+    /// interrupt priority.
+    const PRIO_IS_INTERRUPT: () = assert!(
+        PRIO.is_interrupt(),
+        "Storage group priority must be an interrupt priority"
+    );
+
+    /// `PRIO` must be an interrupt priority; any other fails to compile:
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::Priority;
+    /// use scars::local::StorageGroup;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let _ = StorageGroup::<{ Priority::thread(1) }>::new();
+    /// }
+    /// ```
     pub const fn new() -> Self {
-        assert!(
-            PRIO.is_interrupt(),
-            "Storage group priority must be an interrupt priority"
-        );
+        let () = Self::PRIO_IS_INTERRUPT;
         Self {
             storage: LocalStorage::new(),
         }
