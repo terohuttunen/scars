@@ -33,6 +33,9 @@ impl<L: NestingLock> LockedCondvar<L> {
         // Release the mutex only once queued on the notify: `wait_with`
         // arms first, so a notifier that takes the mutex right after the
         // unlock cannot lose the wakeup.
+        // SAFETY: `guard` is the lock guard of the `MutexGuard` that
+        // `wait` holds by value; the data is reached through that
+        // `MutexGuard` alone, after this function's `relock` returns.
         self.notifier.wait_with(|| unsafe { guard.unlock() });
         guard.relock();
     }
@@ -86,6 +89,8 @@ impl<L: NestingLock> LockedCondvar<L> {
         for<'a> G::Guard<'a>: Unlock,
     {
         // Release the mutex only once queued on the notify; see `wait_lock`.
+        // SAFETY: as in `wait_lock`, for the `MutexGuard` of `wait_until`;
+        // this function re-locks on a timeout as well.
         let outcome = self
             .notifier
             .wait_until_with(deadline, || unsafe { guard.unlock() });
@@ -163,6 +168,9 @@ impl<L: NestingLock + 'static> LockedCondvar<L> {
         // `wait_lock`. A cancellation at the await drops `guard` with
         // the mutex already released, which the `Unlock` contract
         // permits.
+        // SAFETY: `raw` is the lock guard of `guard`, which this future
+        // owns; the data is reached through `guard` alone, after `relock`
+        // returns, and a cancellation drops `guard` without reaching it.
         self.notifier
             .async_wait_with(|| unsafe { raw.unlock() })
             .await;

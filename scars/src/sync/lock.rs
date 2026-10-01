@@ -126,12 +126,22 @@ mod sealed {
 ///
 /// `unlock` is idempotent with respect to `Drop`: a guard dropped after
 /// `unlock` without an intervening `relock` does not release a second
-/// time, so a caller may abandon a guard between the two. Releasing a
-/// lock held by another owner raises `LockOwnerViolation`.
+/// time, so a caller may abandon a guard between the two.
 ///
 /// `relock` re-acquires a guard that was unlocked. On a guard that still
 /// holds the lock it raises `RecursiveLock`.
 pub trait Unlock {
+    /// Release the lock this guard holds; a guard that holds none
+    /// releases nothing.
+    ///
+    /// # Safety
+    ///
+    /// From the call until a [`relock`](Self::relock) of this guard
+    /// returns, the caller reaches none of the data the lock protects:
+    /// not through this guard, the `Guard` that holds it, or a reference
+    /// taken from either before the call. The lock excludes no other
+    /// context in that interval. A guard abandoned without `relock` gives
+    /// no access again.
     unsafe fn unlock(&mut self);
 
     fn relock(&mut self);
