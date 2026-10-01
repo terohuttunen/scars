@@ -359,7 +359,8 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// Park the current async task until
     /// [`notify_one`](Self::notify_one) or
     /// [`notify_all`](Self::notify_all) wakes it. The async
-    /// counterpart of [`wait`](Self::wait).
+    /// counterpart of [`wait`](Self::wait). A poll with a waker other
+    /// than its task's raises `ForeignWaker`.
     pub async fn async_wait(&'static self) {
         self.async_wait_with(|| {}).await
     }
@@ -368,7 +369,8 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// `L` released, then park until [`notify_one`](Self::notify_one) /
     /// [`notify_all`](Self::notify_all) wakes it. The async counterpart
     /// of [`wait_with`](Self::wait_with); a condvar passes
-    /// `|| guard.unlock()` as `between`.
+    /// `|| guard.unlock()` as `between`. A poll with a waker other than
+    /// its task's raises `ForeignWaker`.
     pub async fn async_wait_with(&'static self, between: impl FnOnce()) {
         let mut waiter = pin!(AsyncWaiter::<L>::new());
         let mut between = Some(between);
@@ -450,7 +452,8 @@ impl<L: NestingLock + 'static> AsyncWaiter<L> {
     }
 
     /// Queue the unlinked entry on the notify `marker` names, for the
-    /// task `cx` polls. `key` holds `L`.
+    /// task `cx` polls. `key` holds `L`. Raises `ForeignWaker` when
+    /// `cx`'s waker is not a task's.
     pub(crate) fn link(
         self: Pin<&mut Self>,
         key: L::Key<'_>,
@@ -458,9 +461,7 @@ impl<L: NestingLock + 'static> AsyncWaiter<L> {
         cx: &core::task::Context<'_>,
     ) {
         let notify = marker.notify;
-        // SAFETY: SCARS executors build wakers whose data pointer is the
-        // polled `RawTask`, statically allocated for the task's lifetime.
-        let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+        let task = RawTask::from_waker(cx.waker());
         // SAFETY: the fields are written in place; `entry` is not on a
         // list, so nothing points into it.
         let this = unsafe { self.get_unchecked_mut() };

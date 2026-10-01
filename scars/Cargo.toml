@@ -343,6 +343,11 @@ name = "fault_attach_twice"
 harness = false
 
 [[test]]
+name = "fault_sleep_foreign_waker"
+harness = false
+required-features = ["async"]
+
+[[test]]
 name = "fault_unattached_interrupt"
 harness = false
 required-features = ["khal-sim", "multithreading"]

@@ -17,8 +17,9 @@ use core::task::{Context, Poll};
 /// [`any`](Self::any) completes with whichever of the waited events are
 /// pending; [`all`](Self::all) completes only once every one of them is,
 /// and takes the set in one atomic step. Each poll that finds nothing
-/// re-queues the task, so the next poll cycle polls it again. Polled only
-/// by a SCARS executor; panics on an executor without an event source.
+/// re-queues the task, so the next poll cycle polls it again. A poll with
+/// a waker other than its task's raises `ForeignWaker`; panics on an
+/// executor without an event source.
 ///
 /// # Example
 ///
@@ -68,9 +69,7 @@ impl Future for WaitForEvents {
     type Output = Events;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<Events> {
-        // SAFETY: the waker was built by `RawTask::waker`, so its data is
-        // the polled task's control block, which is `'static`.
-        let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+        let task = RawTask::from_waker(cx.waker());
         let executor = task.get_executor().expect("polled task has no executor");
 
         if !executor.supports_events() {

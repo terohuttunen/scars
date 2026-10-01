@@ -469,16 +469,14 @@ impl<T> Future for JoinHandle<T> {
 }
 
 /// Resolve the task being polled and its executor from the poll
-/// [`Context`]. `cx` must come from a SCARS executor's poll: its waker's
-/// data pointer is the task's [`RawTask`] ([`RawTask::waker`]).
+/// [`Context`]. Raises `ForeignWaker` when `cx`'s waker is not a task's
+/// ([`RawTask::waker`]).
 pub(crate) fn task_and_executor<'t>(cx: &Context<'_>) -> (Pin<&'t RawTask>, ExecutorHandle) {
-    // SAFETY: the waker was built by `RawTask::waker`, so its data is the
-    // polled task's control block, which is `'static`; the cell never
-    // moves.
-    let task: &'t RawTask = unsafe { &*(cx.waker().data() as *const RawTask) };
+    let task: &'t RawTask = RawTask::from_waker(cx.waker());
     let executor = task
         .get_executor()
         .expect("async primitive polled by a task with no executor");
+    // SAFETY: a pool cell never moves.
     (unsafe { Pin::new_unchecked(task) }, executor)
 }
 

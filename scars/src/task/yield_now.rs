@@ -1,15 +1,15 @@
 //! Cooperative yield.
 //!
-//! [`yield_now`] re-queues the task, so the executor polls every other
-//! ready task before polling it again.
+//! [`yield_now`] wakes the task through its waker: a task waker re-queues
+//! the task, so the executor polls every other ready task before polling
+//! it again.
 
-use crate::task::task_and_executor;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-/// Yield once. The first poll re-queues the task and notifies the
-/// executor; the second poll completes. Polled only by a SCARS executor.
+/// Yield once. The first poll wakes the waker it is polled with; the
+/// second poll completes.
 pub fn yield_now() -> YieldNow {
     YieldNow { yielded: false }
 }
@@ -28,9 +28,7 @@ impl Future for YieldNow {
             Poll::Ready(())
         } else {
             this.yielded = true;
-            let (task, executor) = task_and_executor(cx);
-            executor.resume_task(task);
-            executor.notify();
+            cx.waker().wake_by_ref();
             Poll::Pending
         }
     }

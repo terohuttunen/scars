@@ -14,7 +14,8 @@ use core::task::{Context, Poll};
 ///
 /// Each poll before the deadline parks the task on the executor's sleep
 /// queue with this deadline; a task already parked keeps the earlier of
-/// its deadline and this one. Polled only by a SCARS executor.
+/// its deadline and this one. A poll with a waker other than its task's
+/// raises `ForeignWaker`.
 pub struct Sleep {
     deadline: Instant,
 }
@@ -54,9 +55,7 @@ impl Future for Sleep {
         if now >= this.deadline {
             Poll::Ready(())
         } else {
-            // SAFETY: the waker was built by `RawTask::waker`, so its data
-            // is the polled task's control block, which is `'static`.
-            let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+            let task = RawTask::from_waker(cx.waker());
             // A polled task has been spawned, so its executor is installed.
             let executor = task
                 .get_executor()

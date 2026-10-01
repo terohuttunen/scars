@@ -563,17 +563,19 @@ impl RawTask {
     }
 }
 
+/// The entries of every task waker. A `static`, so its address identifies
+/// a task waker: [`RawTask::from_waker`] compares a waker's vtable with it.
+static TASK_WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(
+    RawTask::waker_clone,
+    RawTask::waker_wake,
+    RawTask::waker_wake,
+    RawTask::waker_drop,
+);
+
 /// The [`RawWaker`] a task is polled with. Its data pointer is the control
 /// block, which outlives every generation of the task, so a `Waker` clone
 /// that fires late finds a state that says the task is gone.
 impl RawTask {
-    const TASK_WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(
-        Self::waker_clone,
-        Self::waker_wake,
-        Self::waker_wake,
-        Self::waker_drop,
-    );
-
     /// A waker for this task. Waking queues the task on its executor and
     /// notifies it; any context.
     pub fn waker(&self) -> Waker {
@@ -583,13 +585,24 @@ impl RawTask {
         unsafe {
             Waker::from_raw(RawWaker::new(
                 self as *const _ as *const (),
-                &Self::TASK_WAKER_VTABLE,
+                &TASK_WAKER_VTABLE,
             ))
         }
     }
 
+    /// The task `waker` wakes. Raises `ForeignWaker` for a waker that
+    /// [`waker`](Self::waker) did not build.
+    pub(crate) fn from_waker(waker: &Waker) -> &'static RawTask {
+        if !core::ptr::eq(waker.vtable(), &TASK_WAKER_VTABLE) {
+            crate::runtime_error!(RuntimeError::ForeignWaker);
+        }
+        // SAFETY: the vtable is the task wakers', so `waker` built the
+        // waker with a control block as its data; the block is `'static`.
+        unsafe { &*(waker.data() as *const RawTask) }
+    }
+
     fn waker_clone(data: *const ()) -> RawWaker {
-        RawWaker::new(data, &Self::TASK_WAKER_VTABLE)
+        RawWaker::new(data, &TASK_WAKER_VTABLE)
     }
 
     fn waker_wake(data: *const ()) {
@@ -753,7 +766,7 @@ mod tests {
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
             let this = self.get_mut();
 
-            let task = unsafe { &*(cx.waker().data() as *const RawTask) };
+            let task = RawTask::from_waker(cx.waker());
             task.set_wakeup_time(Instant::ZERO);
 
             this.polls += 1;

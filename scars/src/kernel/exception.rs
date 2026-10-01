@@ -104,6 +104,12 @@ pub enum RuntimeError {
     #[cfg(feature = "async")]
     WrongExecutor,
 
+    /// Attempt to poll a future that queues its task, such as `Sleep` or
+    /// a `Notify` wait, with a waker other than the one its task's
+    /// executor polls it with, such as `Waker::noop()` or a waker a
+    /// combinator built.
+    ForeignWaker,
+
     /// Attempt to drive a thread executor from a thread other than the one
     /// that owns it.
     ExecutorOwnerViolation,

@@ -47,11 +47,13 @@ impl<T> AsyncMutex<T> {
         }
     }
 
-    /// Acquire the mutex, parking the task until it is free. Polled by a
-    /// SCARS executor only; binds to it while unbound.
+    /// Acquire the mutex, parking the task until it is free. Binds to the
+    /// task's executor while unbound.
     ///
     /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
-    /// if the mutex is bound to a different executor.
+    /// if the mutex is bound to a different executor, and
+    /// [`ForeignWaker`](crate::kernel::RuntimeError::ForeignWaker) for a
+    /// poll with a waker other than its task's.
     pub async fn lock(&self) -> AsyncMutexGuard<'_, T> {
         poll_fn(|cx| {
             let (task, executor) = task_and_executor(cx);

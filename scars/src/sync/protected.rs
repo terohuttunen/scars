@@ -263,8 +263,8 @@ impl<T, L: NestingLock + 'static> Protected<T, L> {
     /// [`BarrierResult::Done`]; on [`BarrierResult::Wait`] the future
     /// parks on the notify `f` named with
     /// [`Notify::async_arm`](crate::sync::Notify::async_arm). `f` runs
-    /// in the executor's context and must not block. Polled only by a
-    /// SCARS executor.
+    /// in the executor's context and must not block. A poll with a waker
+    /// other than its task's raises `ForeignWaker`.
     pub async fn async_with_barrier<R, F>(&self, mut f: F) -> R
     where
         F: FnMut(L::Key<'_>, &mut T) -> BarrierResult<R, AsyncWaitMarker<L>>,
