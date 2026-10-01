@@ -28,7 +28,8 @@ pub(crate) mod hal;
 pub mod list;
 pub mod syscall;
 pub(crate) mod tracing;
-pub mod waiter;
+#[cfg_attr(not(feature = "multithreading"), allow(dead_code))]
+pub(crate) mod waiter;
 
 #[unsafe(no_mangle)]
 pub fn start_kernel() -> ! {

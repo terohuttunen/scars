@@ -140,6 +140,17 @@ pub(crate) struct WaitQueueVTable {
 /// `T` field; mutual exclusion is provided by the enclosing
 /// `Protected::with`. All entries are pinned (they hold intrusive
 /// pointers), so all mutating methods take `Pin<&mut Self>`.
+///
+/// An entry's owner unlinks it under the list's lock before the entry's
+/// storage ends: a thread's entry lives in its `'static` `RawThread`, a
+/// task's in the `AsyncWaiter` whose drop releases it under `L`. Code
+/// outside the crate names neither the list nor its entries:
+///
+/// ```compile_fail,E0603
+/// #![no_std]
+///
+/// use scars::kernel::waiter::{WaitList, WaitQueueEntry};
+/// ```
 pub struct WaitList {
     list: LinkedList<WaitQueueEntry, WaitQueueTag>,
 }
