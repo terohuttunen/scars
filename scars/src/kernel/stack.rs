@@ -24,7 +24,21 @@ pub struct Stack<const SIZE: usize>(
 );
 
 impl<const SIZE: usize> Stack<SIZE> {
+    /// `SIZE` holds the canary; `new` evaluates it.
+    const SIZE_HOLDS_CANARY: () = assert!(SIZE >= CANARY_SIZE, "Stack SIZE must hold the canary");
+
+    /// A stack of `SIZE` bytes. `SIZE` holds the canary that `init`
+    /// splits off the front of the allocation, 16 bytes or one stack
+    /// element where that is larger; a smaller `SIZE` fails to compile:
+    ///
+    /// ```compile_fail,E0080
+    /// #![no_std]
+    ///
+    /// static STACK: scars::Stack<8> = scars::Stack::new();
+    /// # fn main() {}
+    /// ```
     pub const fn new() -> Stack<SIZE> {
+        let () = Self::SIZE_HOLDS_CANARY;
         Stack(ConstStaticCell::new(Aligned([MaybeUninit::uninit(); SIZE])))
     }
 
