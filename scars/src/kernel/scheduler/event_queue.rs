@@ -45,10 +45,9 @@ impl PendingEventsQueue {
 
     /// Queue `handler` when it is not queued. Any context, any core.
     pub fn queue_event_handler(&'static self, handler: Pin<&'static RawEventHandler>) {
-        if handler.pending_event_processing_node.is_linked() {
-            return;
-        }
-
+        // A handler queued already stays as it is. The push's claim swap
+        // orders the caller's add to its pending events before the run
+        // that follows the handler's pop.
         let _ = self.queue.try_push_back(handler);
         self.events_pending.store(true, Ordering::Release);
     }

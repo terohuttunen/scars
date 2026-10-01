@@ -26,6 +26,12 @@ pub enum AtomicQueueError {
 /// store. Producers must follow every push with a wake-up notification
 /// to the consumer (e.g. `pend_service_call`); the consumer then runs
 /// again once the linkage is visible.
+///
+/// A push that finds its node claimed does not link it again. Every
+/// push and the pop that unlinks the node swap the node's claim flag:
+/// the writes of a push that finds the node claimed happen before
+/// whatever the consumer does after the pop, and a push after the pop
+/// claims the node again.
 pub(crate) struct AtomicQueue<T, N: LinkedListTag> {
     /// Permanent sentinel; remains in the chain across all states.
     sentinel: AtomicNode<T, N>,
@@ -87,8 +93,10 @@ impl<T, N: LinkedListTag> AtomicQueue<T, N> {
         }
     }
 
-    /// Atomically enqueue `item`. Returns `ItemAlreadyInQueue` if the
-    /// node is currently linked.
+    /// Atomically enqueue `item`. Returns `ItemAlreadyInQueue` when the
+    /// node is claimed already: queued, or being queued by another push.
+    /// The pop that unlinks the node next synchronizes with this call
+    /// either way.
     pub fn try_push_back<'item>(&'static self, item: Pin<&'item T>) -> Result<(), AtomicQueueError>
     where
         T: AtomicQueueNode<N>,
@@ -98,11 +106,8 @@ impl<T, N: LinkedListTag> AtomicQueue<T, N> {
         let new_node = item.get_node();
         let new_node_ptr = new_node.as_ptr().as_ptr();
 
-        if new_node
-            .owned
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+        // A swap, also when the node is claimed: see `AtomicNode::owned`.
+        if new_node.owned.swap(true, Ordering::AcqRel) {
             return Err(AtomicQueueError::ItemAlreadyInQueue);
         }
 
@@ -147,8 +152,9 @@ impl<T, N: LinkedListTag> AtomicQueue<T, N> {
         if !next.is_null() {
             self.tail.store(next, Ordering::Relaxed);
             // SAFETY: `tail` is a data node — the sentinel-skip above
-            // guarantees it.
-            unsafe { (*tail).owned.store(false, Ordering::Release) };
+            // guarantees it. The swap releases the claim; see
+            // `AtomicNode::owned`.
+            unsafe { (*tail).owned.swap(false, Ordering::AcqRel) };
             return Some(unsafe { (*tail).get_item() });
         }
 
@@ -173,7 +179,10 @@ impl<T, N: LinkedListTag> AtomicQueue<T, N> {
         let next2 = unsafe { (*tail).next.load(Ordering::Acquire) };
         if !next2.is_null() {
             self.tail.store(next2, Ordering::Relaxed);
-            unsafe { (*tail).owned.store(false, Ordering::Release) };
+            // SAFETY: `tail` is a data node, the one `head` held before
+            // the sentinel's re-injection. The swap releases the claim;
+            // see `AtomicNode::owned`.
+            unsafe { (*tail).owned.swap(false, Ordering::AcqRel) };
             return Some(unsafe { (*tail).get_item() });
         }
         None
@@ -185,6 +194,13 @@ unsafe impl<T, N: LinkedListTag> Sync for AtomicQueue<T, N> {}
 
 #[derive(Debug)]
 pub(crate) struct AtomicNode<T, N: LinkedListTag> {
+    /// The claim: set from the push that claims the node until the pop
+    /// that unlinks it. Written only by `AcqRel` swaps: `try_push_back`'s
+    /// to `true`, also on a node claimed already, and `pop_front`'s to
+    /// `false`. With every write a read-modify-write, each swap
+    /// synchronizes with every earlier one: the pop's with a push that
+    /// found the node claimed, and that of a later push, which reads
+    /// `false` and links the node again, with the pop's.
     owned: AtomicBool,
     next: AtomicPtr<AtomicNode<T, N>>,
     _pin: PhantomPinned,
