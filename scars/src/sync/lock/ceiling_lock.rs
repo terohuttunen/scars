@@ -112,7 +112,7 @@ use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::thread::{LockListTag, RawThread};
 use core::marker::PhantomData;
 #[cfg(feature = "raii-locks")]
-use core::ops::{Deref, DerefMut};
+use core::ops::Deref;
 #[cfg(feature = "raii-locks")]
 use core::pin::Pin;
 
@@ -317,6 +317,7 @@ impl RawCeilingLock {
         }
         RawCeilingLockGuard {
             lock: self,
+            held: true,
             _phantom: PhantomData,
         }
     }
@@ -334,8 +335,7 @@ impl RawCeilingLock {
         // operation.
         let owner = self.owner.load(Ordering::Relaxed);
 
-        // A free lock is a guard unlocked and then dropped; the `Unlock`
-        // contract admits it.
+        // A free lock is left alone.
         if owner.is_null() {
             return;
         }
@@ -387,8 +387,7 @@ impl RawCeilingLock {
             // Relaxed suffices, as in `release_scoped_lock_in_interrupt`.
             let owner = self.owner.load(Ordering::Relaxed);
 
-            // A free lock is a guard unlocked and then dropped; the
-            // `Unlock` contract admits it.
+            // A free lock is left alone.
             if owner.is_null() {
                 return;
             }
@@ -594,22 +593,31 @@ impl RawCeilingLock {
 #[cfg(feature = "raii-locks")]
 pub struct RawCeilingLockGuard<'lock> {
     lock: Pin<&'lock RawCeilingLock>,
+    /// Whether this guard holds the lock. `Unlock::unlock` clears it, so
+    /// a later `Drop` releases nothing; the guard's own context may hold
+    /// the lock again through another guard by then.
+    held: bool,
     _phantom: PhantomData<*const ()>,
 }
 
 #[cfg(feature = "raii-locks")]
 impl<'lock> Unlock for RawCeilingLockGuard<'lock> {
     unsafe fn unlock(&mut self) {
-        // SAFETY: the guard is `!Send`, so it is on the core `lock` was
-        // acquired on.
-        unsafe {
-            self.lock.release_scoped_lock();
+        if self.held {
+            self.held = false;
+            // SAFETY: the guard is `!Send`, so it is on the core `lock`
+            // was acquired on.
+            unsafe { self.lock.release_scoped_lock() };
         }
     }
 
     fn relock(&mut self) {
+        if self.held {
+            runtime_error!(RuntimeError::RecursiveLock);
+        }
         // SAFETY: as in `unlock`.
-        unsafe { self.lock.acquire_scoped_lock() }
+        unsafe { self.lock.acquire_scoped_lock() };
+        self.held = true;
     }
 }
 
@@ -623,17 +631,10 @@ impl<'lock> Deref for RawCeilingLockGuard<'lock> {
 }
 
 #[cfg(feature = "raii-locks")]
-impl<'lock> DerefMut for RawCeilingLockGuard<'lock> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.lock
-    }
-}
-
-#[cfg(feature = "raii-locks")]
 impl Drop for RawCeilingLockGuard<'_> {
     fn drop(&mut self) {
-        // SAFETY: a guard already unlocked finds the lock free, which
-        // `release_scoped_lock` admits.
+        // SAFETY: `unlock` releases a held lock alone, on the acquiring
+        // core: the guard is `!Send`.
         unsafe {
             self.unlock();
         }

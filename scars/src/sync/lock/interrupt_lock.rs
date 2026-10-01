@@ -164,6 +164,7 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
         unsafe { self.acquire_scoped_lock() };
         InterruptLockGuard {
             lock: self,
+            held: true,
             _phantom: PhantomData,
         }
     }
@@ -266,31 +267,40 @@ impl<const CORE: CoreId> NestingLock for InterruptLock<CORE> {
 /// `!Sync`: the release runs on `CORE`.
 pub struct InterruptLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
     lock: &'lock InterruptLock<CORE>,
+    /// Whether this guard holds the lock. `Unlock::unlock` clears it, so
+    /// a later `Drop` releases nothing; the guard's own context may hold
+    /// the lock again through another guard by then.
+    held: bool,
     _phantom: PhantomData<*const ()>,
 }
 
 impl<'lock, const CORE: CoreId> Drop for InterruptLockGuard<'lock, CORE> {
     fn drop(&mut self) {
-        // SAFETY: the guard is `!Send`, so this runs on `CORE`.
-        unsafe {
-            self.lock.release_scoped_lock();
+        if self.held {
+            // SAFETY: the guard is `!Send`, so this runs on `CORE`.
+            unsafe { self.lock.release_scoped_lock() };
         }
     }
 }
 
 impl<'lock, const CORE: CoreId> Unlock for InterruptLockGuard<'lock, CORE> {
     unsafe fn unlock(&mut self) {
-        // SAFETY: as in `drop`.
-        unsafe {
-            self.lock.release_scoped_lock();
+        if self.held {
+            self.held = false;
+            // SAFETY: as in `drop`.
+            unsafe { self.lock.release_scoped_lock() };
         }
     }
 
     fn relock(&mut self) {
+        if self.held {
+            crate::runtime_error!(RuntimeError::RecursiveLock);
+        }
         // Re-acquire in place: `Drop` still performs the release, so
         // this must not mint a second guard.
         // SAFETY: as in `drop`; the guard's release pairs with it.
         unsafe { self.lock.acquire_scoped_lock() };
+        self.held = true;
     }
 }
 

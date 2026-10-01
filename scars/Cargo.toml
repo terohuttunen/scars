@@ -56,6 +56,16 @@ harness = false
 required-features = ["async", "multithreading", "raii-locks", "priority-inheritance"]
 
 [[test]]
+name = "async_condvar_abandoned_interrupt_guard"
+harness = false
+required-features = ["async", "multithreading", "raii-locks"]
+
+[[test]]
+name = "async_condvar_abandoned_ceiling_guard"
+harness = false
+required-features = ["async", "multithreading", "raii-locks"]
+
+[[test]]
 name = "async_channel"
 harness = false
 required-features = ["async"]
