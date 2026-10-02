@@ -53,7 +53,8 @@ impl<T> AsyncMutex<T> {
     /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
     /// if the mutex is bound to a different executor, and
     /// [`ForeignWaker`](crate::kernel::RuntimeError::ForeignWaker) for a
-    /// poll with a waker other than its task's.
+    /// poll with a waker other than a running task's, or outside a poll
+    /// cycle of that task's executor.
     pub async fn lock(&self) -> AsyncMutexGuard<'_, T> {
         poll_fn(|cx| {
             let (task, executor) = task_and_executor(cx);

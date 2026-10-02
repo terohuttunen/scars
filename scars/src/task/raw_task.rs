@@ -69,8 +69,6 @@
 //! `finish`).
 
 use super::{ExecutorHandle, TaskVTable};
-#[cfg(feature = "async")]
-use crate::Priority;
 use crate::kernel::atomic_queue::*;
 use crate::kernel::list::{LinkedListTag, Node, impl_linked};
 use crate::kernel::waiter::{WaitQueueEntryHandler, WaitQueueTag};
@@ -350,14 +348,17 @@ impl RawTask {
         self.sleep_list_link.in_list()
     }
 
-    /// Priority this task's wait-queue entries are ordered by: the
-    /// priority of the executor that polls it.
-    #[cfg(feature = "async")]
-    pub(crate) fn wait_priority(&self) -> Priority {
-        self.executor
-            .get()
-            .expect("task polled before it was spawned")
-            .priority()
+    /// The executor of a running task; `None` once the task is past
+    /// `RUNNING`, and before its spawn. Any context.
+    pub(crate) fn running_executor(&self) -> Option<ExecutorHandle> {
+        // Held against `set_free`, which clears `executor` and publishes
+        // the slot as claimable.
+        let _guard = self.lock.lock();
+        if self.is_running() {
+            self.executor.get()
+        } else {
+            None
+        }
     }
 
     /// The lifecycle bits of a state word.

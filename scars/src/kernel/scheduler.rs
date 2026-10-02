@@ -99,6 +99,19 @@ pub(crate) enum ExecutionContext {
     Thread(Pin<&'static RawThread>),
 }
 
+impl ExecutionContext {
+    /// The context's control block: the interrupt handler's or the
+    /// thread's.
+    pub(crate) fn as_ptr(&self) -> *const () {
+        match self {
+            ExecutionContext::Interrupt(handler) => {
+                handler.get_ref() as *const RawInterruptHandler as *const ()
+            }
+            ExecutionContext::Thread(thread) => thread.get_ref() as *const RawThread as *const (),
+        }
+    }
+}
+
 /// Returned in the `Err` arm of `Result<_, TimedOut>` when a
 /// deadlined wait expired before completing.
 #[cfg(feature = "multithreading")]

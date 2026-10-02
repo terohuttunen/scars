@@ -469,13 +469,16 @@ impl<T> Future for JoinHandle<T> {
 }
 
 /// Resolve the task being polled and its executor from the poll
-/// [`Context`]. Raises `ForeignWaker` when `cx`'s waker is not a task's
-/// ([`RawTask::waker`]).
+/// [`Context`]. Raises `ForeignWaker` unless `cx`'s waker is a running
+/// task's ([`RawTask::waker`]) and the calling code is nested in a poll
+/// cycle of that task's executor. That cycle alone frees the task's cell,
+/// so the cell stays the task's until the caller returns.
 pub(crate) fn task_and_executor<'t>(cx: &Context<'_>) -> (Pin<&'t RawTask>, ExecutorHandle) {
     let task: &'t RawTask = RawTask::from_waker(cx.waker());
-    let executor = task
-        .get_executor()
-        .expect("async primitive polled by a task with no executor");
+    let executor = match task.running_executor() {
+        Some(executor) if executor.raw().is_polling_here() => executor,
+        _ => crate::runtime_error!(RuntimeError::ForeignWaker),
+    };
     // SAFETY: a pool cell never moves.
     (unsafe { Pin::new_unchecked(task) }, executor)
 }

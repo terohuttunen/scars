@@ -17,9 +17,10 @@ use crate::cell::PinRefCell;
 use crate::events::Events;
 use crate::kernel::atomic_queue::AtomicQueue;
 use crate::kernel::list::LinkedList;
+use crate::kernel::scheduler::Scheduler;
 use crate::kernel::waiter::WaitQueueTag;
+use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::time::Instant;
-use core::cell::Cell;
 use core::future::Future;
 use core::pin::Pin;
 
@@ -51,10 +52,13 @@ pub struct RawExecutor {
     /// the ready-queue link, which a task past its future does not use.
     /// The executor's context alone.
     finished: PinRefCell<LinkedList<RawTask, TaskReadyListTag>>,
-    /// Set while `poll` runs. A nested `poll` raises
+    /// Control block of the context running `poll`; null outside it.
+    /// Stored by `poll` alone, which runs in the executor's context, and
+    /// compared with the caller's block by `is_polling_here` from any
+    /// context. A nested `poll` finds it set and raises
     /// `RuntimeError::ExecutorReentered`: it could poll a task whose outer
     /// poll is on the stack.
-    polling: Cell<bool>,
+    polling: AtomicPtr<()>,
 }
 
 impl RawExecutor {
@@ -68,7 +72,7 @@ impl RawExecutor {
             sleep_queue: PinRefCell::new(LinkedList::new()),
             pending_ready_queue: AtomicQueue::new(),
             finished: PinRefCell::new(LinkedList::new()),
-            polling: Cell::new(false),
+            polling: AtomicPtr::new(core::ptr::null_mut()),
         }
     }
 
@@ -94,9 +98,12 @@ impl RawExecutor {
     /// are unsynchronized. A nested call from a task raises
     /// [`RuntimeError::ExecutorReentered`](crate::kernel::RuntimeError::ExecutorReentered).
     pub(crate) fn poll(&'static self) -> PollResult {
-        if self.polling.replace(true) {
+        // Relaxed: as in `is_polling_here`.
+        if !self.polling.load(Ordering::Relaxed).is_null() {
             crate::runtime_error!(RuntimeError::ExecutorReentered);
         }
+        let context = Scheduler::current_execution_context().as_ptr();
+        self.polling.store(context.cast_mut(), Ordering::Relaxed);
 
         self.resume_sleeping_tasks();
         self.resume_pending_tasks();
@@ -109,8 +116,23 @@ impl RawExecutor {
             .head()
             .map(|task| task.wakeup_time.get());
 
-        self.polling.set(false);
+        self.polling.store(core::ptr::null_mut(), Ordering::Relaxed);
         PollResult { deadline_opt }
+    }
+
+    /// Whether the calling code is nested in a poll cycle of this
+    /// executor. Any context.
+    ///
+    /// A context is a thread or an interrupt handler, named by its
+    /// control block. The event handlers of a core share the block of
+    /// the service call's handler, whose drain runs them one at a time,
+    /// so none of them runs inside another's poll cycle.
+    pub(crate) fn is_polling_here(&self) -> bool {
+        let context = Scheduler::current_execution_context().as_ptr();
+        // Relaxed: `polling` holds the calling context's block only by that
+        // context's own store, which its program order makes visible; a
+        // store by another context holds another block or null.
+        self.polling.load(Ordering::Relaxed) == context.cast_mut()
     }
 
     /// Poll each task on the ready queue once. A task past its future is
@@ -270,8 +292,10 @@ pub struct ExecutorHandle {
 // operations go through the lock-free pending-ready queue and
 // notifications are event sends, so every vtable method is callable from
 // any context; `block_on` rejects any caller but the executor's owning
-// thread. The rest of `RawExecutor` is crate-private, and its callers
-// reach it from the executor's context alone.
+// thread. The rest of `RawExecutor` is crate-private. `is_polling_here`
+// reads an atomic from any context; the other callers reach it from the
+// executor's context alone, which `task_and_executor` establishes for a
+// future polled with a task's waker.
 unsafe impl Send for ExecutorHandle {}
 unsafe impl Sync for ExecutorHandle {}
 

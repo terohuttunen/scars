@@ -4,7 +4,7 @@
 //! deadline. The executor reports the earliest deadline among its sleeping
 //! tasks from each poll cycle, and is polled again when it is reached.
 
-use super::raw_task::RawTask;
+use super::task_and_executor;
 use crate::time::{Duration, Instant};
 use core::future::Future;
 use core::pin::Pin;
@@ -14,8 +14,9 @@ use core::task::{Context, Poll};
 ///
 /// Each poll before the deadline parks the task on the executor's sleep
 /// queue with this deadline; a task already parked keeps the earlier of
-/// its deadline and this one. A poll with a waker other than its task's
-/// raises `ForeignWaker`.
+/// its deadline and this one. A poll with a waker other than a running
+/// task's, or outside a poll cycle of that task's executor, raises
+/// `ForeignWaker`.
 pub struct Sleep {
     deadline: Instant,
 }
@@ -55,17 +56,10 @@ impl Future for Sleep {
         if now >= this.deadline {
             Poll::Ready(())
         } else {
-            let task = RawTask::from_waker(cx.waker());
-            // A polled task has been spawned, so its executor is installed.
-            let executor = task
-                .get_executor()
-                .expect("polled task has no executor")
-                .raw();
-            // SAFETY: a pool cell never moves.
-            let pinned_task = unsafe { Pin::new_unchecked(task) };
-            // This poll runs in the executor's context, which alone
-            // touches the sleep queue.
-            executor.task_sleep_until(pinned_task, this.deadline);
+            let (task, executor) = task_and_executor(cx);
+            // The poll is nested in the executor's poll cycle, whose
+            // context alone touches the sleep queue.
+            executor.raw().task_sleep_until(task, this.deadline);
             Poll::Pending
         }
     }

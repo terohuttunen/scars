@@ -52,7 +52,8 @@ impl AsyncCondvar {
     /// [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor) if the
     /// condvar is bound to a different executor, and
     /// [`ForeignWaker`](crate::kernel::RuntimeError::ForeignWaker) for a
-    /// poll with a waker other than its task's.
+    /// poll with a waker other than a running task's, or outside a poll
+    /// cycle of that task's executor.
     pub async fn wait<'a, T>(&self, guard: AsyncMutexGuard<'a, T>) -> AsyncMutexGuard<'a, T> {
         let mutex = guard.mutex;
         self.admit(guard.executor.raw());

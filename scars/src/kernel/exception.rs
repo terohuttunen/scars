@@ -105,9 +105,10 @@ pub enum RuntimeError {
     WrongExecutor,
 
     /// Attempt to poll a future that queues its task, such as `Sleep` or
-    /// a `Notify` wait, with a waker other than the one its task's
-    /// executor polls it with, such as `Waker::noop()` or a waker a
-    /// combinator built.
+    /// a `Notify` wait, with a waker other than a running task's, such as
+    /// `Waker::noop()`, a waker a combinator built or a clone that
+    /// outlived its task, or with a task's waker outside a poll cycle of
+    /// that task's executor.
     ForeignWaker,
 
     /// Attempt to drive a thread executor from a thread other than the one

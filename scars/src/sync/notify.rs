@@ -64,6 +64,8 @@ use crate::sync::protected::WaitMarker;
 use crate::sync::{CorePreemptLock, NestingLock, Protected, TimedOut};
 #[cfg(feature = "async")]
 use crate::task::raw_task::RawTask;
+#[cfg(feature = "async")]
+use crate::task::task_and_executor;
 use crate::time::Instant;
 #[cfg(feature = "async")]
 use core::future::poll_fn;
@@ -360,7 +362,8 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// [`notify_one`](Self::notify_one) or
     /// [`notify_all`](Self::notify_all) wakes it. The async
     /// counterpart of [`wait`](Self::wait). A poll with a waker other
-    /// than its task's raises `ForeignWaker`.
+    /// than a running task's, or outside a poll cycle of that task's
+    /// executor, raises `ForeignWaker`.
     pub async fn async_wait(&'static self) {
         self.async_wait_with(|| {}).await
     }
@@ -370,7 +373,8 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// [`notify_all`](Self::notify_all) wakes it. The async counterpart
     /// of [`wait_with`](Self::wait_with); a condvar passes
     /// `|| guard.unlock()` as `between`. A poll with a waker other than
-    /// its task's raises `ForeignWaker`.
+    /// a running task's, or outside a poll cycle of that task's
+    /// executor, raises `ForeignWaker`.
     pub async fn async_wait_with(&'static self, between: impl FnOnce()) {
         let mut waiter = pin!(AsyncWaiter::<L>::new());
         let mut between = Some(between);
@@ -452,8 +456,9 @@ impl<L: NestingLock + 'static> AsyncWaiter<L> {
     }
 
     /// Queue the unlinked entry on the notify `marker` names, for the
-    /// task `cx` polls. `key` holds `L`. Raises `ForeignWaker` when
-    /// `cx`'s waker is not a task's.
+    /// task `cx` polls, at its executor's priority. `key` holds `L`.
+    /// Raises `ForeignWaker` unless `cx`'s waker is a running task's and
+    /// the call is nested in a poll cycle of that task's executor.
     pub(crate) fn link(
         self: Pin<&mut Self>,
         key: L::Key<'_>,
@@ -461,7 +466,8 @@ impl<L: NestingLock + 'static> AsyncWaiter<L> {
         cx: &core::task::Context<'_>,
     ) {
         let notify = marker.notify;
-        let task = RawTask::from_waker(cx.waker());
+        let (task, executor) = task_and_executor(cx);
+        let task = task.get_ref();
         // SAFETY: the fields are written in place; `entry` is not on a
         // list, so nothing points into it.
         let this = unsafe { self.get_unchecked_mut() };
@@ -472,7 +478,7 @@ impl<L: NestingLock + 'static> AsyncWaiter<L> {
         // SAFETY: the waiter is pinned; the entry stays in place until
         // `unlink` or the drop removes it from the list.
         let entry = unsafe { Pin::new_unchecked(&this.entry) };
-        notify.link_entry(key, entry, task.wait_priority());
+        notify.link_entry(key, entry, executor.priority());
     }
 
     /// Take the entry off the notify of the last `link`: remove a queued
