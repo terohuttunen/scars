@@ -1,7 +1,6 @@
 use crate::context::TestContext;
 use crate::error::TestError;
 use crate::{TestHal, hal};
-use core::ptr::NonNull;
 use core::sync::atomic::Ordering;
 use scars_fault::*;
 use scars_khal::*;
@@ -23,6 +22,10 @@ impl CoreController for TestHal {
         <Self as CoreController>::pend_service_call()
     }
 
+    // The kernel's contract hands `context` in initialized, before any
+    // other thread exists; the harness runs the idle body directly on the
+    // host stack, so the deref is the documented entry path.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn start_first_thread(context: *mut Self::Context) -> ! {
         // Record idle as the current context, then run its body directly
         // on the host stack. With the test harness the idle body reaches

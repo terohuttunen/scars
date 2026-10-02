@@ -186,6 +186,9 @@ impl RawInterruptHandler {
     /// Get mutable owned locks list (unsafe - caller must ensure proper synchronization)
     #[cfg(feature = "raii-locks")]
     #[allow(dead_code)]
+    // `UnsafeCell` accessor: exclusivity is the caller's synchronization
+    // obligation, not something `&self` can witness.
+    #[allow(clippy::mut_from_ref)]
     pub(crate) unsafe fn owned_locks_mut(&self) -> &mut LinkedList<RawCeilingLock, LockListTag> {
         unsafe { &mut *self.owned_locks.get() }
     }
