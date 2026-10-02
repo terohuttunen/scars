@@ -116,6 +116,13 @@ pub fn start_first_thread(idle_context: *mut Context) -> ! {
             // r5 = frame.pc (idle main_fn)
             "ldr    r5, [r4, #6*4]",
 
+            // LR = frame.lr, `on_abort` by `Context::init`, which a
+            // thread body that returns branches to. ARMv6-M loads no
+            // high register directly; r2 holds the value until the pop
+            // reloads it.
+            "ldr    r2, [r4, #5*4]",
+            "mov    lr, r2",
+
             // Pop r0–r3 from the frame so the thread sees its argument
             // in r0 on entry. (No ldmia with high registers on ARMv6-M.)
             "ldr    r0, [r4, #0]",
@@ -123,7 +130,7 @@ pub fn start_first_thread(idle_context: *mut Context) -> ! {
             "ldr    r2, [r4, #8]",
             "ldr    r3, [r4, #12]",
 
-            // Discard the rest of the frame (r12, lr, pc, xpsr) by
+            // Discard the rest of the frame (r12, pc, xpsr) by
             // advancing PSP past the whole frame.
             "adds   r4, r4, #8*4",
             "msr    psp, r4",
