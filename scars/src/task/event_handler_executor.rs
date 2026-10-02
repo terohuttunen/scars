@@ -104,12 +104,16 @@ impl RawEventHandlerExecutor {
         &self.event_handler
     }
 
-    /// Handler body: a poll cycle, and the timer armed for the earliest
-    /// sleep deadline it reports, or cancelled when it reports none.
+    /// Handler body: take `EXECUTOR_WAKEUP_EVENT`, run a poll cycle, and
+    /// arm the timer for the earliest sleep deadline it reports, or cancel
+    /// it when it reports none. The events sent to the tasks stay pending.
     fn executor_poll_handler(raw_ptr: *mut ()) {
         // SAFETY: `raw_ptr` is the executor's own address, installed by
         // `init`; the executor lives in a static cell.
         let raw = unsafe { &*(raw_ptr as *const RawEventHandlerExecutor) };
+        // Taken ahead of the cycle: a wake during it sets the event again
+        // and queues the handler for another run.
+        raw.event_handler.consume_events(EXECUTOR_WAKEUP_EVENT);
         let poll_result = raw.raw.poll();
 
         // SAFETY: the executor is in a static cell and never moves.
@@ -439,5 +443,22 @@ mod tests {
         khal::pump();
         assert!(POOL.alloc().is_some());
         assert_eq!(khal::state().wakeup, None);
+    }
+
+    /// A poll cycle takes the `EXECUTOR_WAKEUP_EVENT` that raised it; the
+    /// events sent to the executor's tasks stay pending.
+    #[test_case]
+    fn a_poll_cycle_takes_its_wakeup() {
+        const SENT: Events = 1 << 0;
+        static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
+        static POOL: TaskPool<core::future::Ready<()>, 1> = TaskPool::new();
+
+        let executor = EXECUTOR.init().build();
+        let join = executor.spawn(POOL.alloc().unwrap().attach(|| core::future::ready(())));
+        executor.handle().send_events(SENT);
+
+        khal::pump();
+        assert!(join.is_finished());
+        assert_eq!(executor.handle().peek_events(), SENT);
     }
 }
