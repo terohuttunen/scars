@@ -770,9 +770,8 @@ impl RawThread {
 #[cfg(feature = "multithreading")]
 impl RawThread {
     /// Make this thread runnable: the wake path for blocked threads
-    /// (called from the `WaitQueueEntryHandler::on_resume` callback and
-    /// the same-core `send_events` fast path) and for a freshly-started
-    /// thread (`start` → `Scheduler::resume_thread`).
+    /// (the `WaitQueueEntryHandler::on_resume` callback) and for a
+    /// freshly-started thread (`start` → `Scheduler::resume_thread`).
     pub(crate) fn resume(&'static self) {
         Scheduler::resume_thread(Pin::static_ref(self));
     }
@@ -841,33 +840,57 @@ impl RawThread {
     pub fn send_events(&'static self, events: Events) {
         // Update pending events mask. The atomic OR is cross-core safe;
         // the target reads it under its own preempt lock during dispatch.
-        let all_pending = self.pending_events.fetch_or(events, Ordering::SeqCst) | events;
+        self.pending_events.fetch_or(events, Ordering::SeqCst);
 
         // Without multithreading no thread ever blocks on its own events (event
         // handlers are the delivery target), so there is nothing to wake.
         #[cfg(feature = "multithreading")]
         {
+            let this = Pin::static_ref(self);
             if self.core != CoreId::current() {
                 // Foreign-core target: hand the resume decision to the
                 // owning core. The handler will re-read `pending_events`
                 // and `current_wait_events`, which may have changed since
                 // this post, so we don't act on the snapshot we just took.
-                Pin::static_ref(self).schedule_deferred_op(Self::OP_CHECK_EVENTS);
+                this.schedule_deferred_op(Self::OP_CHECK_EVENTS);
                 return;
             }
 
-            // Same-core fast path: check if thread is waiting and should be woken.
-            let wait_events_ptr = self.current_wait_events.load(Ordering::SeqCst);
-            if !wait_events_ptr.is_null() {
-                let wait_events = unsafe { &*wait_events_ptr };
-
-                if wait_events.should_resume(all_pending) {
-                    self.resume();
-                }
+            // A wait published after this read finds the events in its
+            // syscall: it publishes before it reads them, and the OR
+            // above precedes this read, both `SeqCst`.
+            if !self.current_wait_events.load(Ordering::SeqCst).is_null() {
+                Scheduler::check_thread_events(this);
             }
         }
-        #[cfg(not(feature = "multithreading"))]
-        let _ = all_pending;
+    }
+
+    /// Resume the thread when its pending events satisfy the wait it has
+    /// published. `pkey` is the thread's core's, so the thread does not
+    /// run between the read of its wait and the resume. `Err` while the
+    /// thread's wait list is held; the caller retries.
+    #[cfg(feature = "multithreading")]
+    pub(crate) fn check_events(
+        self: Pin<&'static Self>,
+        pkey: CorePreemptLockKey<'_>,
+        sched: Pin<&mut RawScheduler>,
+    ) -> Result<(), ()> {
+        pkey.check_core(self.core);
+        let pending = self.pending_events.load(Ordering::SeqCst);
+        let wait_events_ptr = self.current_wait_events.load(Ordering::SeqCst);
+        if wait_events_ptr.is_null() {
+            return Ok(());
+        }
+        // SAFETY: the thread publishes the pointer in its wait syscall and
+        // clears it in `finalize_wait` before the `WaitEvents` leaves its
+        // frame. `pkey` holds the preempt lock of the thread's core, so
+        // the thread does not run and is still inside that interval.
+        let wait_events = unsafe { &*wait_events_ptr };
+        if wait_events.should_resume(pending) {
+            sched.try_resume_thread(pkey, self)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn peek_pending_events(&self) -> Events {
@@ -948,18 +971,8 @@ impl PendingWorkHandler for RawThread {
                 }
             }
             if ops & Self::OP_CHECK_EVENTS != 0 {
-                // Re-read state under the preempt lock so the resume
-                // decision sees the same `pending_events` /
-                // `current_wait_events` the waiter would observe.
-                let pending = this.pending_events.load(Ordering::SeqCst);
-                let wait_events_ptr = this.current_wait_events.load(Ordering::SeqCst);
-                if !wait_events_ptr.is_null() {
-                    let wait_events = unsafe { &*wait_events_ptr };
-                    if wait_events.should_resume(pending) {
-                        if sched.as_mut().try_resume_thread(pkey, this).is_err() {
-                            retry |= Self::OP_CHECK_EVENTS;
-                        }
-                    }
+                if this.check_events(pkey, sched.as_mut()).is_err() {
+                    retry |= Self::OP_CHECK_EVENTS;
                 }
             }
             if ops & Self::OP_REINSERT_WAIT_QUEUE != 0 {

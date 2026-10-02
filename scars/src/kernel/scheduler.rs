@@ -781,6 +781,22 @@ impl Scheduler {
         }
     }
 
+    /// Resume `thread`, a thread of the calling core, when its pending
+    /// events satisfy the wait it has published; see
+    /// `RawThread::check_events`. Decided under the preempt lock, against
+    /// the thread's `WaitEvents::finalize_wait`, which takes the events
+    /// and clears the published wait: the thread does not run between
+    /// the read of its wait and the resume. A held preempt lock or wait
+    /// list posts `OP_CHECK_EVENTS`, whose drain decides.
+    pub(crate) fn check_thread_events(thread: Pin<&'static RawThread>) {
+        let decided = Self::pin_instance()
+            .raw_pin()
+            .try_with_pin(|pkey, raw| thread.check_events(pkey, raw));
+        if !matches!(decided, Ok(Ok(()))) {
+            thread.schedule_deferred_op(RawThread::OP_CHECK_EVENTS);
+        }
+    }
+
     /// Block the current thread until `wakeup_time`. Runs in the
     /// syscall handler. Raises `BlockingForbidden` when the calling
     /// thread holds the preempt lock or an interrupt ceiling and

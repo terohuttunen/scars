@@ -632,6 +632,11 @@ harness = false
 required-features = ["khal-sim", "async", "multithreading"]
 
 [[test]]
+name = "events_send_race"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "events_interrupt"
 harness = false
 required-features = ["khal-sim", "multithreading"]
