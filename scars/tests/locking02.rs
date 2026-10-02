@@ -54,11 +54,10 @@ fn init() {
     LOW_THREAD
         .init(LOW_STACK.init())
         .attach(move || {
-            let lock: CeilingLock<CEILING> = CeilingLock::new();
+            static LOCK: CeilingLock<CEILING> = CeilingLock::new();
 
             // Low priority thread raises its priority with a ceiling lock
-            let pinned = core::pin::pin!(lock);
-            let _guard = pinned.as_ref().lock();
+            let _guard = core::pin::Pin::static_ref(&LOCK).lock();
 
             let medium_sender_inner = medium_sender.clone();
             MEDIUM_THREAD
@@ -83,7 +82,7 @@ fn init() {
                 .start();
 
             sender0.send(2);
-            unsafe { pinned.as_ref().unlock() };
+            unsafe { core::pin::Pin::static_ref(&LOCK).unlock() };
             // Medium priority thread can run now, and then low priority continues
             sender0.send(0);
             loop {

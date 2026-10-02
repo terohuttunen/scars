@@ -24,8 +24,24 @@ impl<T, L: ScopedLock> Guarded<T, L> {
 }
 
 impl<T: ?Sized, L: LockOps> Guarded<T, L> {
+    /// Acquire `L`; the guard reaches the value until it drops. The
+    /// `Guarded` is `'static`, as [`LockOps`] takes the lock. One in a
+    /// local does not lock:
+    ///
+    /// ```compile_fail,E0597
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use scars::sync::{Guarded, SpinLock};
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let guarded: Guarded<u32, SpinLock> = Guarded::new(0);
+    ///     let _guard = guarded.lock();
+    /// }
+    /// ```
     #[inline(always)]
-    pub fn lock(&self) -> Guard<'_, T, L> {
+    pub fn lock(&'static self) -> Guard<'static, T, L> {
         Guard {
             guard: self.lock.lock(),
             data: &self.data,
@@ -39,7 +55,7 @@ impl<T: ?Sized, L: LockOps> Guarded<T, L> {
     ///
     /// [`TryLockError::WouldBlock`]: crate::sync::TryLockError::WouldBlock
     #[inline(always)]
-    pub fn try_lock(&self) -> TryLockResult<Guard<'_, T, L>> {
+    pub fn try_lock(&'static self) -> TryLockResult<Guard<'static, T, L>> {
         Ok(Guard {
             guard: self.lock.try_lock()?,
             data: &self.data,

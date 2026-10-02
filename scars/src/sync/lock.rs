@@ -110,9 +110,9 @@ mod sealed {
     /// impl LockOps for Unlocked {
     ///     type Guard<'lock> = ();
     ///
-    ///     fn lock(&self) -> Self::Guard<'_> {}
+    ///     fn lock(&'static self) -> Self::Guard<'static> {}
     ///
-    ///     fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError> {
+    ///     fn try_lock(&'static self) -> Result<Self::Guard<'static>, TryLockError> {
     ///         Ok(())
     ///     }
     /// }
@@ -147,6 +147,9 @@ pub trait Unlock {
     fn relock(&mut self);
 }
 
+/// Guard-scoped acquisition. The lock is `'static`: a held
+/// [`CeilingLock`] or [`InheritanceLock`] is linked into its holder's
+/// lock list until its guard releases it, and a guard may be forgotten.
 pub trait LockOps: sealed::Sealed {
     // RAII-style lock guard that releases the lock when dropped. Guards
     // may be dropped in any order.
@@ -154,9 +157,9 @@ pub trait LockOps: sealed::Sealed {
     where
         Self: 'lock;
 
-    fn lock(&self) -> Self::Guard<'_>;
+    fn lock(&'static self) -> Self::Guard<'static>;
 
-    fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError>;
+    fn try_lock(&'static self) -> Result<Self::Guard<'static>, TryLockError>;
 
     fn get_key<'guard, 'lock: 'guard>(_guard: &'guard Self::Guard<'lock>) -> Self::Key<'guard>
     where

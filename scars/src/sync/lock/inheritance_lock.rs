@@ -128,12 +128,12 @@ impl CoreInheritanceLock {
         });
     }
 
-    pub fn lock(self: Pin<&Self>) -> CoreInheritanceLockGuard<'_> {
+    pub fn lock(self: Pin<&'static Self>) -> CoreInheritanceLockGuard<'static> {
         hal::check_core(self.core);
         unsafe { self.lock_unchecked() }
     }
 
-    pub fn try_lock(self: Pin<&Self>) -> TryLockResult<CoreInheritanceLockGuard<'_>> {
+    pub fn try_lock(self: Pin<&'static Self>) -> TryLockResult<CoreInheritanceLockGuard<'static>> {
         hal::check_core(self.core);
         unsafe { self.try_lock_unchecked() }
     }
@@ -146,7 +146,7 @@ impl CoreInheritanceLock {
     /// CORE-typed wrapper ([`InheritanceLock<CORE>`]) that vends
     /// a [`CoreToken<CORE>`] for a safe entry point.
     #[inline(always)]
-    pub unsafe fn lock_unchecked(self: Pin<&Self>) -> CoreInheritanceLockGuard<'_> {
+    pub unsafe fn lock_unchecked(self: Pin<&'static Self>) -> CoreInheritanceLockGuard<'static> {
         unsafe { self.acquire_lock_unchecked() };
         CoreInheritanceLockGuard {
             lock: self,
@@ -162,8 +162,8 @@ impl CoreInheritanceLock {
     /// Caller must ensure `CoreId::current() == self.core`.
     #[inline(always)]
     pub unsafe fn try_lock_unchecked(
-        self: Pin<&Self>,
-    ) -> TryLockResult<CoreInheritanceLockGuard<'_>> {
+        self: Pin<&'static Self>,
+    ) -> TryLockResult<CoreInheritanceLockGuard<'static>> {
         unsafe { self.try_acquire_lock_unchecked() }?;
         Ok(CoreInheritanceLockGuard {
             lock: self,
@@ -187,22 +187,12 @@ impl super::sealed::Sealed for CoreInheritanceLock {}
 impl LockOps for CoreInheritanceLock {
     type Guard<'lock> = CoreInheritanceLockGuard<'lock>;
 
-    fn lock(&self) -> Self::Guard<'_> {
-        // SAFETY: the returned guard carries this borrow for as long
-        // as the lock is held. A contended acquire also queues the
-        // caller on the lock's wait list, but only from within this
-        // call, and only when another thread already owns the lock —
-        // which a non-`'static` lock cannot arrange, because thread
-        // closures are `'static` and so cannot reach it.
-        // SAFETY: as in `LockOps for CoreInheritanceLock`.
-        let this = unsafe { Pin::new_unchecked(self) };
-        this.lock()
+    fn lock(&'static self) -> Self::Guard<'static> {
+        Pin::static_ref(self).lock()
     }
 
-    fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
-        // SAFETY: as in `LockOps for CoreInheritanceLock`.
-        let this = unsafe { Pin::new_unchecked(self) };
-        this.try_lock()
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
+        Pin::static_ref(self).try_lock()
     }
 }
 
@@ -262,6 +252,24 @@ impl<'lock> Unlock for CoreInheritanceLockGuard<'lock> {
 /// core against `CORE` through a [`CoreToken<CORE>`] and raise
 /// `WrongCore` on another core; [`lock_core`](Self::lock_core) and
 /// [`try_lock_core`](Self::try_lock_core) take that token.
+///
+/// The lock is `'static`: it is linked into its holder's lock list
+/// until the guard releases it, and a guard may be forgotten. A lock in
+/// a local does not lock:
+///
+/// ```compile_fail,E0597
+/// #![no_std]
+/// #![no_main]
+///
+/// use core::pin::pin;
+/// use scars::sync::InheritanceLock;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let lock = pin!(<InheritanceLock>::new());
+///     let _guard = lock.as_ref().lock();
+/// }
+/// ```
 #[repr(transparent)]
 pub struct InheritanceLock<const CORE: CoreId = { CoreId::DEFAULT }> {
     inner: CoreInheritanceLock,
@@ -274,11 +282,13 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
         }
     }
 
-    pub fn lock(self: Pin<&Self>) -> InheritanceLockGuard<'_, CORE> {
+    pub fn lock(self: Pin<&'static Self>) -> InheritanceLockGuard<'static, CORE> {
         self.lock_core(CoreToken::<CORE>::current())
     }
 
-    pub fn try_lock(self: Pin<&Self>) -> TryLockResult<InheritanceLockGuard<'_, CORE>> {
+    pub fn try_lock(
+        self: Pin<&'static Self>,
+    ) -> TryLockResult<InheritanceLockGuard<'static, CORE>> {
         self.try_lock_core(CoreToken::<CORE>::current())
     }
 
@@ -286,9 +296,9 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
     /// [`CoreToken<CORE>`] they already hold instead of re-acquiring
     /// one. Saves the wrong-core check at the call site.
     pub fn lock_core(
-        self: Pin<&Self>,
+        self: Pin<&'static Self>,
         _core: CoreToken<'_, CORE>,
-    ) -> InheritanceLockGuard<'_, CORE> {
+    ) -> InheritanceLockGuard<'static, CORE> {
         // SAFETY: `CoreToken::<CORE>` proves we're on CORE; the inner
         // lock's `core` is CORE by construction (`Self::new()` reflects
         // CORE into the inner).
@@ -304,9 +314,9 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
     /// Like [`try_lock`](Self::try_lock) but the caller passes in a
     /// [`CoreToken<CORE>`] they already hold.
     pub fn try_lock_core(
-        self: Pin<&Self>,
+        self: Pin<&'static Self>,
         _core: CoreToken<'_, CORE>,
-    ) -> TryLockResult<InheritanceLockGuard<'_, CORE>> {
+    ) -> TryLockResult<InheritanceLockGuard<'static, CORE>> {
         let inner = unsafe { self.map_unchecked(|s| &s.inner) };
         unsafe { inner.try_acquire_lock_unchecked() }?;
         Ok(InheritanceLockGuard {
@@ -325,16 +335,12 @@ impl<const CORE: CoreId> super::sealed::Sealed for InheritanceLock<CORE> {}
 impl<const CORE: CoreId> LockOps for InheritanceLock<CORE> {
     type Guard<'lock> = InheritanceLockGuard<'lock, CORE>;
 
-    fn lock(&self) -> Self::Guard<'_> {
-        // SAFETY: as in `LockOps for CoreInheritanceLock`.
-        let this = unsafe { Pin::new_unchecked(self) };
-        this.lock()
+    fn lock(&'static self) -> Self::Guard<'static> {
+        Pin::static_ref(self).lock()
     }
 
-    fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
-        // SAFETY: as in `LockOps for CoreInheritanceLock`.
-        let this = unsafe { Pin::new_unchecked(self) };
-        this.try_lock()
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
+        Pin::static_ref(self).try_lock()
     }
 }
 

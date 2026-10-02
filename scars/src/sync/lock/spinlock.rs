@@ -132,11 +132,11 @@ impl super::sealed::Sealed for SpinLock {}
 impl LockOps for SpinLock {
     type Guard<'lock> = SpinLockGuard<'lock>;
 
-    fn lock(&self) -> Self::Guard<'_> {
+    fn lock(&'static self) -> Self::Guard<'static> {
         self.lock()
     }
 
-    fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
         self.try_lock()
     }
 }

@@ -234,11 +234,11 @@ impl<const CORE: CoreId> super::sealed::Sealed for InterruptLock<CORE> {}
 impl<const CORE: CoreId> LockOps for InterruptLock<CORE> {
     type Guard<'lock> = InterruptLockGuard<'lock, CORE>;
 
-    fn lock(&self) -> Self::Guard<'_> {
+    fn lock(&'static self) -> Self::Guard<'static> {
         self.lock()
     }
 
-    fn try_lock(&self) -> Result<Self::Guard<'_>, TryLockError> {
+    fn try_lock(&'static self) -> Result<Self::Guard<'static>, TryLockError> {
         self.try_lock()
     }
 }

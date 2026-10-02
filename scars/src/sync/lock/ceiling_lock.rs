@@ -310,7 +310,7 @@ impl RawCeilingLock {
     /// # Safety
     /// `CoreId::current() == self.core`.
     #[cfg(feature = "raii-locks")]
-    pub unsafe fn lock(self: Pin<&Self>) -> RawCeilingLockGuard<'_> {
+    pub unsafe fn lock(self: Pin<&'static Self>) -> RawCeilingLockGuard<'static> {
         // SAFETY: the caller's guarantee.
         unsafe {
             self.acquire_scoped_lock();
@@ -691,8 +691,27 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
 
     /// Acquire and return the guard. Raises `WrongCore` off `CORE`, and
     /// the errors of [`RawCeilingLock`]'s acquisition.
+    ///
+    /// The lock is `'static`: it is linked into its holder's lock list
+    /// until the guard releases it, and a guard may be forgotten. A lock
+    /// in a local does not lock:
+    ///
+    /// ```compile_fail,E0597
+    /// #![no_std]
+    /// #![no_main]
+    ///
+    /// use core::pin::pin;
+    /// use scars::Priority;
+    /// use scars::sync::CeilingLock;
+    ///
+    /// #[unsafe(no_mangle)]
+    /// fn build() {
+    ///     let lock = pin!(<CeilingLock<{ Priority::thread(1) }>>::new());
+    ///     let _guard = lock.as_ref().lock();
+    /// }
+    /// ```
     #[cfg(feature = "raii-locks")]
-    pub fn lock(self: Pin<&Self>) -> CeilingLockGuard<'_, CEILING, CORE> {
+    pub fn lock(self: Pin<&'static Self>) -> CeilingLockGuard<'static, CEILING, CORE> {
         let _core = CoreToken::<CORE>::current();
         // SAFETY: the token proved `CoreId::current() == CORE`, and
         // `raw.core == CORE` by `new`.
@@ -806,16 +825,11 @@ impl<const CEILING: Priority, const CORE: CoreId> super::sealed::Sealed
 impl<const CEILING: Priority, const CORE: CoreId> LockOps for CeilingLock<CEILING, CORE> {
     type Guard<'guard> = CeilingLockGuard<'guard, CEILING, CORE>;
 
-    fn lock(&self) -> Self::Guard<'_> {
-        // SAFETY: the lock is linked into the owner's ceiling-lock list
-        // only while held, and the returned guard carries this borrow
-        // for exactly that long, so it cannot move while the list
-        // points at it.
-        let this = unsafe { Pin::new_unchecked(self) };
-        this.lock()
+    fn lock(&'static self) -> Self::Guard<'static> {
+        Pin::static_ref(self).lock()
     }
 
-    fn try_lock(&self) -> TryLockResult<Self::Guard<'_>> {
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
         Ok(self.lock())
     }
 }
