@@ -76,11 +76,14 @@ impl RawEventHandlerExecutor {
     }
 
     /// Spawn a task onto this executor. Any context; the future moves to
-    /// the handler's context.
+    /// the handler's context, and its output from there to the joiner's.
     pub fn spawn<F: Future + Send>(
         &'static self,
         task_handle: TaskHandle<F>,
-    ) -> JoinHandle<F::Output> {
+    ) -> JoinHandle<F::Output>
+    where
+        F::Output: Send,
+    {
         self.handle().spawn(task_handle)
     }
 
@@ -369,8 +372,40 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, 
     }
 
     /// Spawn a task onto this executor. Any context; the future moves to
-    /// the handler's context.
-    pub fn spawn<F: Future + Send>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
+    /// the handler's context, and its output from there to the joiner's.
+    /// A future whose output is not `Send` does not spawn:
+    ///
+    /// ```compile_fail,E0277
+    /// #![no_std]
+    ///
+    /// use core::future::Future;
+    /// use core::marker::PhantomData;
+    /// use core::pin::Pin;
+    /// use core::task::{Context, Poll};
+    /// use scars::Priority;
+    /// use scars::task::{EventHandlerExecutorHandle, TaskHandle};
+    ///
+    /// struct Token;
+    ///
+    /// impl Future for Token {
+    ///     type Output = PhantomData<*const ()>;
+    ///
+    ///     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+    ///         Poll::Ready(PhantomData)
+    ///     }
+    /// }
+    ///
+    /// fn spawn(
+    ///     executor: &EventHandlerExecutorHandle<{ Priority::interrupt(1) }>,
+    ///     task: TaskHandle<Token>,
+    /// ) {
+    ///     let _ = executor.spawn(task);
+    /// }
+    /// ```
+    pub fn spawn<F: Future + Send>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output>
+    where
+        F::Output: Send,
+    {
         self.raw().spawn(task_handle)
     }
 

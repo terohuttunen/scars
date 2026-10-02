@@ -346,19 +346,51 @@ impl ExecutorHandle {
     /// Any context, including another core: the task is pushed onto the
     /// executor's pending-ready queue, which publishes the executor
     /// installed by `set_executor`, and the executor is notified. The
-    /// future moves to the executor's context.
+    /// future moves to the executor's context, and its output from there
+    /// to the joiner's; a future whose output is not `Send` does not
+    /// spawn:
+    ///
+    /// ```compile_fail,E0277
+    /// #![no_std]
+    ///
+    /// use core::future::Future;
+    /// use core::marker::PhantomData;
+    /// use core::pin::Pin;
+    /// use core::task::{Context, Poll};
+    /// use scars::task::{ExecutorHandle, TaskHandle};
+    ///
+    /// struct Token;
+    ///
+    /// impl Future for Token {
+    ///     type Output = PhantomData<*const ()>;
+    ///
+    ///     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+    ///         Poll::Ready(PhantomData)
+    ///     }
+    /// }
+    ///
+    /// fn spawn(executor: ExecutorHandle, task: TaskHandle<Token>) {
+    ///     let _ = executor.spawn(task);
+    /// }
+    /// ```
+    ///
     /// [`LocalExecutor::spawn`](crate::local::LocalExecutor::spawn) spawns
     /// onto the current context's executor without the `Send` bound.
-    pub fn spawn<F: Future + Send>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
-        // SAFETY: `F: Send`, so the move is sound from any context.
+    pub fn spawn<F: Future + Send>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output>
+    where
+        F::Output: Send,
+    {
+        // SAFETY: `F` and `F::Output` are `Send`, so the moves are sound
+        // from any context.
         unsafe { self.spawn_local(task_handle) }
     }
 
     /// [`spawn`](Self::spawn) without the `Send` bound.
     ///
     /// # Safety
-    /// The future moves to the executor's context. The caller must either
-    /// be in that context, so that nothing moves, or have `F: Send`.
+    /// The future moves to the executor's context, and its output from
+    /// there to the joiner's. The caller must either be in that context
+    /// or have `F` and `F::Output` both `Send`.
     pub(crate) unsafe fn spawn_local<F: Future>(
         &self,
         task_handle: TaskHandle<F>,
