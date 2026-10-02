@@ -26,9 +26,9 @@ impl<L: NestingLock> LockedCondvar<L> {
     }
 
     #[inline(never)]
-    fn wait_lock<G: LockOps>(&'static self, guard: &mut G::Guard<'_>)
+    fn wait_lock<G: LockOps>(&'static self, guard: &mut G::Guard)
     where
-        for<'a> G::Guard<'a>: Unlock,
+        G::Guard: Unlock,
     {
         // Release the mutex only once queued on the notify: `wait_with`
         // arms first, so a notifier that takes the mutex right after the
@@ -41,12 +41,9 @@ impl<L: NestingLock> LockedCondvar<L> {
     }
 
     #[inline(always)]
-    pub fn wait<'a, T, G: LockOps>(
-        &'static self,
-        mut guard: MutexGuard<'a, T, G>,
-    ) -> MutexGuard<'a, T, G>
+    pub fn wait<T, G: LockOps>(&'static self, mut guard: MutexGuard<T, G>) -> MutexGuard<T, G>
     where
-        for<'b> G::Guard<'b>: Unlock,
+        G::Guard: Unlock,
     {
         if in_interrupt() {
             // Error: cannot wait condition variable in interrupt handler
@@ -59,14 +56,14 @@ impl<L: NestingLock> LockedCondvar<L> {
         guard
     }
 
-    pub fn wait_while<'a, T, G: LockOps, F>(
+    pub fn wait_while<T, G: LockOps, F>(
         &'static self,
-        mut guard: MutexGuard<'a, T, G>,
+        mut guard: MutexGuard<T, G>,
         mut condition: F,
-    ) -> MutexGuard<'a, T, G>
+    ) -> MutexGuard<T, G>
     where
         F: FnMut(&mut T) -> bool,
-        for<'b> G::Guard<'b>: Unlock,
+        G::Guard: Unlock,
     {
         if in_interrupt() {
             // Error: cannot wait condition variable in interrupt handler
@@ -82,11 +79,11 @@ impl<L: NestingLock> LockedCondvar<L> {
     #[inline(never)]
     fn wait_lock_until<G: LockOps>(
         &'static self,
-        guard: &mut G::Guard<'_>,
+        guard: &mut G::Guard,
         deadline: Instant,
     ) -> Result<(), TimedOut>
     where
-        for<'a> G::Guard<'a>: Unlock,
+        G::Guard: Unlock,
     {
         // Release the mutex only once queued on the notify; see `wait_lock`.
         // SAFETY: as in `wait_lock`, for the `MutexGuard` of `wait_until`;
@@ -103,13 +100,13 @@ impl<L: NestingLock> LockedCondvar<L> {
     /// guard (releasing the mutex) and returns `Err(TimedOut)` on
     /// deadline expiry.
     #[inline(always)]
-    pub fn wait_until<'a, T, G: LockOps>(
+    pub fn wait_until<T, G: LockOps>(
         &'static self,
-        mut guard: MutexGuard<'a, T, G>,
+        mut guard: MutexGuard<T, G>,
         deadline: Instant,
-    ) -> Result<MutexGuard<'a, T, G>, TimedOut>
+    ) -> Result<MutexGuard<T, G>, TimedOut>
     where
-        for<'b> G::Guard<'b>: Unlock,
+        G::Guard: Unlock,
     {
         if in_interrupt() {
             crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
@@ -123,15 +120,15 @@ impl<L: NestingLock> LockedCondvar<L> {
     /// Repeatedly wait until either `condition` becomes false or
     /// `deadline` elapses. On timeout, drops the guard (releasing the
     /// mutex) and returns `Err(TimedOut)`.
-    pub fn wait_while_until<'a, T, G: LockOps, F>(
+    pub fn wait_while_until<T, G: LockOps, F>(
         &'static self,
-        mut guard: MutexGuard<'a, T, G>,
+        mut guard: MutexGuard<T, G>,
         mut condition: F,
         deadline: Instant,
-    ) -> Result<MutexGuard<'a, T, G>, TimedOut>
+    ) -> Result<MutexGuard<T, G>, TimedOut>
     where
         F: FnMut(&mut T) -> bool,
-        for<'b> G::Guard<'b>: Unlock,
+        G::Guard: Unlock,
     {
         if in_interrupt() {
             crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
@@ -155,12 +152,12 @@ impl<L: NestingLock> LockedCondvar<L> {
 // Task waits.
 #[cfg(feature = "async")]
 impl<L: NestingLock + 'static> LockedCondvar<L> {
-    pub async fn async_wait<'a, T, G: LockOps>(
+    pub async fn async_wait<T, G: LockOps>(
         &'static self,
-        mut guard: MutexGuard<'static, T, G>,
-    ) -> MutexGuard<'static, T, G>
+        mut guard: MutexGuard<T, G>,
+    ) -> MutexGuard<T, G>
     where
-        for<'b> G::Guard<'b>: Unlock,
+        G::Guard: Unlock,
     {
         let raw = guard_raw(&mut guard);
 
@@ -182,12 +179,12 @@ impl<L: NestingLock + 'static> LockedCondvar<L> {
 
     pub async fn async_wait_while<T, G: LockOps, F>(
         &'static self,
-        mut guard: MutexGuard<'static, T, G>,
+        mut guard: MutexGuard<T, G>,
         condition: F,
-    ) -> MutexGuard<'static, T, G>
+    ) -> MutexGuard<T, G>
     where
         F: FnOnce(&mut T) -> bool + 'static + core::marker::Copy,
-        for<'b> G::Guard<'b>: Unlock,
+        G::Guard: Unlock,
     {
         while condition(&mut *guard) {
             guard = self.async_wait(guard).await;

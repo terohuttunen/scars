@@ -310,7 +310,7 @@ impl RawCeilingLock {
     /// # Safety
     /// `CoreId::current() == self.core`.
     #[cfg(feature = "raii-locks")]
-    pub unsafe fn lock(self: Pin<&'static Self>) -> RawCeilingLockGuard<'static> {
+    pub unsafe fn lock(self: Pin<&'static Self>) -> RawCeilingLockGuard {
         // SAFETY: the caller's guarantee.
         unsafe {
             self.acquire_scoped_lock();
@@ -591,8 +591,8 @@ impl RawCeilingLock {
 /// Guard of a scoped acquisition; releases on drop. `!Send` and
 /// `!Sync`: the release runs on the acquiring core.
 #[cfg(feature = "raii-locks")]
-pub struct RawCeilingLockGuard<'lock> {
-    lock: Pin<&'lock RawCeilingLock>,
+pub struct RawCeilingLockGuard {
+    lock: Pin<&'static RawCeilingLock>,
     /// Whether this guard holds the lock. `Unlock::unlock` clears it, so
     /// a later `Drop` releases nothing; the guard's own context may hold
     /// the lock again through another guard by then.
@@ -601,7 +601,7 @@ pub struct RawCeilingLockGuard<'lock> {
 }
 
 #[cfg(feature = "raii-locks")]
-impl<'lock> Unlock for RawCeilingLockGuard<'lock> {
+impl Unlock for RawCeilingLockGuard {
     unsafe fn unlock(&mut self) {
         if self.held {
             self.held = false;
@@ -622,8 +622,8 @@ impl<'lock> Unlock for RawCeilingLockGuard<'lock> {
 }
 
 #[cfg(feature = "raii-locks")]
-impl<'lock> Deref for RawCeilingLockGuard<'lock> {
-    type Target = Pin<&'lock RawCeilingLock>;
+impl Deref for RawCeilingLockGuard {
+    type Target = Pin<&'static RawCeilingLock>;
 
     fn deref(&self) -> &Self::Target {
         &self.lock
@@ -631,7 +631,7 @@ impl<'lock> Deref for RawCeilingLockGuard<'lock> {
 }
 
 #[cfg(feature = "raii-locks")]
-impl Drop for RawCeilingLockGuard<'_> {
+impl Drop for RawCeilingLockGuard {
     fn drop(&mut self) {
         // SAFETY: `unlock` releases a held lock alone, on the acquiring
         // core: the guard is `!Send`.
@@ -711,7 +711,7 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     /// }
     /// ```
     #[cfg(feature = "raii-locks")]
-    pub fn lock(self: Pin<&'static Self>) -> CeilingLockGuard<'static, CEILING, CORE> {
+    pub fn lock(self: Pin<&'static Self>) -> CeilingLockGuard<CEILING, CORE> {
         let _core = CoreToken::<CORE>::current();
         // SAFETY: the token proved `CoreId::current() == CORE`, and
         // `raw.core == CORE` by `new`.
@@ -790,20 +790,14 @@ impl<const CEILING: Priority, const CORE: CoreId> Default for CeilingLock<CEILIN
 }
 
 #[cfg(feature = "raii-locks")]
-pub struct CeilingLockGuard<
-    'lock,
-    const CEILING: Priority,
-    const CORE: CoreId = { CoreId::DEFAULT },
-> {
+pub struct CeilingLockGuard<const CEILING: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
     /// Releases the lock when dropped, on the acquiring core: the raw
     /// guard is `!Send`.
-    raw: RawCeilingLockGuard<'lock>,
+    raw: RawCeilingLockGuard,
 }
 
 #[cfg(feature = "raii-locks")]
-impl<'lock, const CEILING: Priority, const CORE: CoreId> Unlock
-    for CeilingLockGuard<'lock, CEILING, CORE>
-{
+impl<const CEILING: Priority, const CORE: CoreId> Unlock for CeilingLockGuard<CEILING, CORE> {
     unsafe fn unlock(&mut self) {
         // SAFETY: the raw guard's own contract.
         unsafe {
@@ -823,13 +817,13 @@ impl<const CEILING: Priority, const CORE: CoreId> super::sealed::Sealed
 
 #[cfg(feature = "raii-locks")]
 impl<const CEILING: Priority, const CORE: CoreId> LockOps for CeilingLock<CEILING, CORE> {
-    type Guard<'guard> = CeilingLockGuard<'guard, CEILING, CORE>;
+    type Guard = CeilingLockGuard<CEILING, CORE>;
 
-    fn lock(&'static self) -> Self::Guard<'static> {
+    fn lock(&'static self) -> Self::Guard {
         Pin::static_ref(self).lock()
     }
 
-    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard> {
         Ok(self.lock())
     }
 }

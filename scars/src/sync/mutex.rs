@@ -12,4 +12,4 @@ pub type CeilingMutex<T, const CEILING: Priority, const CORE: CoreId = { CoreId:
 pub type InterruptMutex<T, const CORE: CoreId = { CoreId::DEFAULT }> =
     Guarded<T, InterruptLock<CORE>>;
 
-pub type MutexGuard<'a, T, L> = Guard<'a, T, L>;
+pub type MutexGuard<T, L> = Guard<T, L>;

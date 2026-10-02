@@ -108,11 +108,11 @@ mod sealed {
     /// struct Unlocked;
     ///
     /// impl LockOps for Unlocked {
-    ///     type Guard<'lock> = ();
+    ///     type Guard = ();
     ///
-    ///     fn lock(&'static self) -> Self::Guard<'static> {}
+    ///     fn lock(&'static self) -> Self::Guard {}
     ///
-    ///     fn try_lock(&'static self) -> Result<Self::Guard<'static>, TryLockError> {
+    ///     fn try_lock(&'static self) -> Result<Self::Guard, TryLockError> {
     ///         Ok(())
     ///     }
     /// }
@@ -153,15 +153,13 @@ pub trait Unlock {
 pub trait LockOps: sealed::Sealed {
     // RAII-style lock guard that releases the lock when dropped. Guards
     // may be dropped in any order.
-    type Guard<'lock>
-    where
-        Self: 'lock;
+    type Guard;
 
-    fn lock(&'static self) -> Self::Guard<'static>;
+    fn lock(&'static self) -> Self::Guard;
 
-    fn try_lock(&'static self) -> Result<Self::Guard<'static>, TryLockError>;
+    fn try_lock(&'static self) -> Result<Self::Guard, TryLockError>;
 
-    fn get_key<'guard, 'lock: 'guard>(_guard: &'guard Self::Guard<'lock>) -> Self::Key<'guard>
+    fn get_key<'guard>(_guard: &'guard Self::Guard) -> Self::Key<'guard>
     where
         Self: NestingLock,
     {

@@ -232,13 +232,13 @@ pub(super) unsafe fn release_interrupt_lock_inner() {
 impl<const CORE: CoreId> super::sealed::Sealed for InterruptLock<CORE> {}
 
 impl<const CORE: CoreId> LockOps for InterruptLock<CORE> {
-    type Guard<'lock> = InterruptLockGuard<'lock, CORE>;
+    type Guard = InterruptLockGuard<'static, CORE>;
 
-    fn lock(&'static self) -> Self::Guard<'static> {
+    fn lock(&'static self) -> Self::Guard {
         self.lock()
     }
 
-    fn try_lock(&'static self) -> Result<Self::Guard<'static>, TryLockError> {
+    fn try_lock(&'static self) -> Result<Self::Guard, TryLockError> {
         self.try_lock()
     }
 }

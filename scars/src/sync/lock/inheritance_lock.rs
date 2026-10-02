@@ -128,12 +128,12 @@ impl CoreInheritanceLock {
         });
     }
 
-    pub fn lock(self: Pin<&'static Self>) -> CoreInheritanceLockGuard<'static> {
+    pub fn lock(self: Pin<&'static Self>) -> CoreInheritanceLockGuard {
         hal::check_core(self.core);
         unsafe { self.lock_unchecked() }
     }
 
-    pub fn try_lock(self: Pin<&'static Self>) -> TryLockResult<CoreInheritanceLockGuard<'static>> {
+    pub fn try_lock(self: Pin<&'static Self>) -> TryLockResult<CoreInheritanceLockGuard> {
         hal::check_core(self.core);
         unsafe { self.try_lock_unchecked() }
     }
@@ -146,7 +146,7 @@ impl CoreInheritanceLock {
     /// CORE-typed wrapper ([`InheritanceLock<CORE>`]) that vends
     /// a [`CoreToken<CORE>`] for a safe entry point.
     #[inline(always)]
-    pub unsafe fn lock_unchecked(self: Pin<&'static Self>) -> CoreInheritanceLockGuard<'static> {
+    pub unsafe fn lock_unchecked(self: Pin<&'static Self>) -> CoreInheritanceLockGuard {
         unsafe { self.acquire_lock_unchecked() };
         CoreInheritanceLockGuard {
             lock: self,
@@ -163,7 +163,7 @@ impl CoreInheritanceLock {
     #[inline(always)]
     pub unsafe fn try_lock_unchecked(
         self: Pin<&'static Self>,
-    ) -> TryLockResult<CoreInheritanceLockGuard<'static>> {
+    ) -> TryLockResult<CoreInheritanceLockGuard> {
         unsafe { self.try_acquire_lock_unchecked() }?;
         Ok(CoreInheritanceLockGuard {
             lock: self,
@@ -185,13 +185,13 @@ unsafe impl Sync for CoreInheritanceLock {}
 impl super::sealed::Sealed for CoreInheritanceLock {}
 
 impl LockOps for CoreInheritanceLock {
-    type Guard<'lock> = CoreInheritanceLockGuard<'lock>;
+    type Guard = CoreInheritanceLockGuard;
 
-    fn lock(&'static self) -> Self::Guard<'static> {
+    fn lock(&'static self) -> Self::Guard {
         Pin::static_ref(self).lock()
     }
 
-    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard> {
         Pin::static_ref(self).try_lock()
     }
 }
@@ -200,8 +200,8 @@ impl ScopedLock for CoreInheritanceLock {
     const DEFAULT: Self = Self::new(CoreId::DEFAULT);
 }
 
-pub(crate) struct CoreInheritanceLockGuard<'lock> {
-    lock: Pin<&'lock CoreInheritanceLock>,
+pub(crate) struct CoreInheritanceLockGuard {
+    lock: Pin<&'static CoreInheritanceLock>,
     /// Whether this guard holds the lock. `Unlock::unlock` clears it, so
     /// a later `Drop` releases nothing; another thread may hold the
     /// lock by then.
@@ -209,7 +209,7 @@ pub(crate) struct CoreInheritanceLockGuard<'lock> {
     _phantom: PhantomData<*const ()>,
 }
 
-impl<'lock> Drop for CoreInheritanceLockGuard<'lock> {
+impl Drop for CoreInheritanceLockGuard {
     fn drop(&mut self) {
         if self.held {
             self.lock.release_lock();
@@ -217,7 +217,7 @@ impl<'lock> Drop for CoreInheritanceLockGuard<'lock> {
     }
 }
 
-impl<'lock> Unlock for CoreInheritanceLockGuard<'lock> {
+impl Unlock for CoreInheritanceLockGuard {
     unsafe fn unlock(&mut self) {
         if self.held {
             self.held = false;
@@ -282,13 +282,11 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
         }
     }
 
-    pub fn lock(self: Pin<&'static Self>) -> InheritanceLockGuard<'static, CORE> {
+    pub fn lock(self: Pin<&'static Self>) -> InheritanceLockGuard<CORE> {
         self.lock_core(CoreToken::<CORE>::current())
     }
 
-    pub fn try_lock(
-        self: Pin<&'static Self>,
-    ) -> TryLockResult<InheritanceLockGuard<'static, CORE>> {
+    pub fn try_lock(self: Pin<&'static Self>) -> TryLockResult<InheritanceLockGuard<CORE>> {
         self.try_lock_core(CoreToken::<CORE>::current())
     }
 
@@ -298,7 +296,7 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
     pub fn lock_core(
         self: Pin<&'static Self>,
         _core: CoreToken<'_, CORE>,
-    ) -> InheritanceLockGuard<'static, CORE> {
+    ) -> InheritanceLockGuard<CORE> {
         // SAFETY: `CoreToken::<CORE>` proves we're on CORE; the inner
         // lock's `core` is CORE by construction (`Self::new()` reflects
         // CORE into the inner).
@@ -316,7 +314,7 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
     pub fn try_lock_core(
         self: Pin<&'static Self>,
         _core: CoreToken<'_, CORE>,
-    ) -> TryLockResult<InheritanceLockGuard<'static, CORE>> {
+    ) -> TryLockResult<InheritanceLockGuard<CORE>> {
         let inner = unsafe { self.map_unchecked(|s| &s.inner) };
         unsafe { inner.try_acquire_lock_unchecked() }?;
         Ok(InheritanceLockGuard {
@@ -333,13 +331,13 @@ unsafe impl<const CORE: CoreId> Sync for InheritanceLock<CORE> {}
 impl<const CORE: CoreId> super::sealed::Sealed for InheritanceLock<CORE> {}
 
 impl<const CORE: CoreId> LockOps for InheritanceLock<CORE> {
-    type Guard<'lock> = InheritanceLockGuard<'lock, CORE>;
+    type Guard = InheritanceLockGuard<CORE>;
 
-    fn lock(&'static self) -> Self::Guard<'static> {
+    fn lock(&'static self) -> Self::Guard {
         Pin::static_ref(self).lock()
     }
 
-    fn try_lock(&'static self) -> TryLockResult<Self::Guard<'static>> {
+    fn try_lock(&'static self) -> TryLockResult<Self::Guard> {
         Pin::static_ref(self).try_lock()
     }
 }
@@ -348,17 +346,17 @@ impl<const CORE: CoreId> ScopedLock for InheritanceLock<CORE> {
     const DEFAULT: Self = Self::new();
 }
 
-pub struct InheritanceLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
+pub struct InheritanceLockGuard<const CORE: CoreId = { CoreId::DEFAULT }> {
     // Holds the inner `CoreInheritanceLock` directly so Drop delegates to
     // its `release_lock`; the const `CORE` parameter is a type-level
     // witness that the guard came from a CORE-typed entry point.
-    lock: Pin<&'lock CoreInheritanceLock>,
+    lock: Pin<&'static CoreInheritanceLock>,
     /// As in [`CoreInheritanceLockGuard`].
     held: bool,
     _phantom: PhantomData<*const ()>,
 }
 
-impl<'lock, const CORE: CoreId> Drop for InheritanceLockGuard<'lock, CORE> {
+impl<const CORE: CoreId> Drop for InheritanceLockGuard<CORE> {
     fn drop(&mut self) {
         if self.held {
             self.lock.release_lock();
@@ -366,7 +364,7 @@ impl<'lock, const CORE: CoreId> Drop for InheritanceLockGuard<'lock, CORE> {
     }
 }
 
-impl<'lock, const CORE: CoreId> Unlock for InheritanceLockGuard<'lock, CORE> {
+impl<const CORE: CoreId> Unlock for InheritanceLockGuard<CORE> {
     unsafe fn unlock(&mut self) {
         if self.held {
             self.held = false;
