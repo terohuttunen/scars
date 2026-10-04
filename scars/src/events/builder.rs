@@ -42,7 +42,9 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
 
     /// Initialize `cell` with `init` and link it into this handler's
     /// storage group. Panics if the group holds an entry of type `T`.
-    pub fn with_local<T: 'static>(
+    /// `init` runs in the calling context and its value moves to the
+    /// handler's.
+    pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
@@ -85,6 +87,28 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
         self.handler.priority()
     }
 }
+
+/// `EventHandlerBuilder::with_local` does not link a value that is not
+/// `Send`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use core::marker::PhantomData;
+/// use scars::Priority;
+/// use scars::events::EventHandlerBuilder;
+/// use scars::local::LocalCell;
+///
+/// struct Token(PhantomData<*const ()>);
+///
+/// static TOKEN: LocalCell<Token> = LocalCell::new();
+///
+/// fn link(builder: EventHandlerBuilder<{ Priority::interrupt(1) }, fn()>) {
+///     let _ = builder.with_local(&TOKEN, || Token(PhantomData));
+/// }
+/// ```
+#[cfg(doctest)]
+struct WithLocalTakesSend;
 
 /// Owner of an attached [`EventHandler`](super::EventHandler).
 pub struct EventHandlerHandle<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {

@@ -99,20 +99,7 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
     };
 
     /// `PRIO` must be an interrupt priority up to
-    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::events::EventHandler;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = EventHandler::<{ Priority::thread(1) }, fn()>::new();
-    /// }
-    /// ```
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile.
     pub const fn new() -> EventHandler<PRIO, F, CORE> {
         let () = Self::PRIO_SUPPORTED;
         EventHandler {
@@ -141,6 +128,23 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> EventHandler<P
         closure();
     }
 }
+
+/// `EventHandler::new` rejects a thread priority.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::events::EventHandler;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = EventHandler::<{ Priority::thread(1) }, fn()>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsPrio;
 
 unsafe impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId> Sync
     for EventHandler<PRIO, F, CORE>

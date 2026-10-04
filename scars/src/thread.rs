@@ -65,33 +65,7 @@ impl<const PRIO: Priority, F: ThreadFn, const CORE: CoreId> Thread<PRIO, F, CORE
 
     /// `PRIO` must be a thread priority above `Thread(0)`, which is the
     /// idle thread's: a thread the scheduler would never dispatch. Any
-    /// other `PRIO` fails to compile:
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::thread::Thread;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = Thread::<{ Priority::interrupt(1) }, fn() -> !>::new("thread");
-    /// }
-    /// ```
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::thread::Thread;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = Thread::<{ Priority::thread(0) }, fn() -> !>::new("thread");
-    /// }
-    /// ```
+    /// other `PRIO` fails to compile.
     pub const fn new(name: &'static str) -> Thread<PRIO, F, CORE> {
         let () = Self::PRIO_ABOVE_IDLE;
         Self::new_unchecked(name)
@@ -126,6 +100,36 @@ impl<const PRIO: Priority, F: ThreadFn, const CORE: CoreId> Thread<PRIO, F, CORE
         ThreadBuilder::new(thread, closure, stack)
     }
 }
+
+/// `Thread::new` rejects an interrupt priority and `Thread(0)`.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::thread::Thread;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = Thread::<{ Priority::interrupt(1) }, fn() -> !>::new("thread");
+/// }
+/// ```
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::thread::Thread;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = Thread::<{ Priority::thread(0) }, fn() -> !>::new("thread");
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsPrio;
 
 // SAFETY: `closure` is written by the builder's `attach` before the
 // thread runs and read by the thread alone after.

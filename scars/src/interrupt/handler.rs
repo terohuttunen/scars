@@ -37,20 +37,7 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
     };
 
     /// `PRIO` must be an interrupt priority up to
-    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::interrupt::InterruptHandler;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = InterruptHandler::<{ Priority::thread(1) }, fn()>::new();
-    /// }
-    /// ```
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile.
     pub const fn new() -> InterruptHandler<PRIO, F, CORE> {
         let () = Self::PRIO_SUPPORTED;
         InterruptHandler {
@@ -85,6 +72,23 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         closure();
     }
 }
+
+/// `InterruptHandler::new` rejects a thread priority.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::interrupt::InterruptHandler;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = InterruptHandler::<{ Priority::thread(1) }, fn()>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsPrio;
 
 unsafe impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId> Sync
     for InterruptHandler<PRIO, F, CORE>

@@ -257,20 +257,7 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
     };
 
     /// `PRIO` must be an interrupt priority up to
-    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::task::EventHandlerExecutor;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = EventHandlerExecutor::<{ Priority::thread(1) }>::new();
-    /// }
-    /// ```
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile.
     pub const fn new() -> EventHandlerExecutor<PRIO, CORE> {
         let () = Self::PRIO_SUPPORTED;
         EventHandlerExecutor {
@@ -290,6 +277,23 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
         EventHandlerExecutorBuilder::new(unsafe { &*this })
     }
 }
+
+/// `EventHandlerExecutor::new` rejects a thread priority.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::task::EventHandlerExecutor;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = EventHandlerExecutor::<{ Priority::thread(1) }>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsPrio;
 
 /// Configures an [`EventHandlerExecutor`] between `init` and `build`.
 #[must_use = "a claimed executor is reached through the handle `build` returns"]
@@ -315,7 +319,9 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
 
     /// Initialize `cell` with `init` and link it into the executor's
     /// storage group. Panics if the group holds an entry of type `T`.
-    pub fn with_local<T: 'static>(
+    /// `init` runs in the calling context and its value moves to the
+    /// executor's.
+    pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
@@ -358,6 +364,28 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
     }
 }
 
+/// `EventHandlerExecutorBuilder::with_local` does not link a value that
+/// is not `Send`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use core::marker::PhantomData;
+/// use scars::Priority;
+/// use scars::local::LocalCell;
+/// use scars::task::EventHandlerExecutorBuilder;
+///
+/// struct Token(PhantomData<*const ()>);
+///
+/// static TOKEN: LocalCell<Token> = LocalCell::new();
+///
+/// fn link(builder: EventHandlerExecutorBuilder<{ Priority::interrupt(1) }>) {
+///     let _ = builder.with_local(&TOKEN, || Token(PhantomData));
+/// }
+/// ```
+#[cfg(doctest)]
+struct WithLocalTakesSend;
+
 /// Owner of a built [`EventHandlerExecutor`].
 pub struct EventHandlerExecutorHandle<
     const PRIO: Priority,
@@ -373,35 +401,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, 
 
     /// Spawn a task onto this executor. Any context; the future moves to
     /// the handler's context, and its output from there to the joiner's.
-    /// A future whose output is not `Send` does not spawn:
-    ///
-    /// ```compile_fail,E0277
-    /// #![no_std]
-    ///
-    /// use core::future::Future;
-    /// use core::marker::PhantomData;
-    /// use core::pin::Pin;
-    /// use core::task::{Context, Poll};
-    /// use scars::Priority;
-    /// use scars::task::{EventHandlerExecutorHandle, TaskHandle};
-    ///
-    /// struct Token;
-    ///
-    /// impl Future for Token {
-    ///     type Output = PhantomData<*const ()>;
-    ///
-    ///     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-    ///         Poll::Ready(PhantomData)
-    ///     }
-    /// }
-    ///
-    /// fn spawn(
-    ///     executor: &EventHandlerExecutorHandle<{ Priority::interrupt(1) }>,
-    ///     task: TaskHandle<Token>,
-    /// ) {
-    ///     let _ = executor.spawn(task);
-    /// }
-    /// ```
     pub fn spawn<F: Future + Send>(&self, task_handle: TaskHandle<F>) -> JoinHandle<F::Output>
     where
         F::Output: Send,
@@ -430,6 +429,39 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, 
         self.raw().event_handler()
     }
 }
+
+/// `EventHandlerExecutorHandle::spawn` does not spawn a future whose
+/// output is not `Send`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use core::future::Future;
+/// use core::marker::PhantomData;
+/// use core::pin::Pin;
+/// use core::task::{Context, Poll};
+/// use scars::Priority;
+/// use scars::task::{EventHandlerExecutorHandle, TaskHandle};
+///
+/// struct Token;
+///
+/// impl Future for Token {
+///     type Output = PhantomData<*const ()>;
+///
+///     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+///         Poll::Ready(PhantomData)
+///     }
+/// }
+///
+/// fn spawn(
+///     executor: &EventHandlerExecutorHandle<{ Priority::interrupt(1) }>,
+///     task: TaskHandle<Token>,
+/// ) {
+///     let _ = executor.spawn(task);
+/// }
+/// ```
+#[cfg(doctest)]
+struct SpawnTakesSendOutput;
 
 // SAFETY: the executor runs at `PRIO` on `CORE`; every builder that joins
 // its group carries the same parameters.

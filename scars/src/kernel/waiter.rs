@@ -143,17 +143,20 @@ pub(crate) struct WaitQueueVTable {
 ///
 /// An entry's owner unlinks it under the list's lock before the entry's
 /// storage ends: a thread's entry lives in its `'static` `RawThread`, a
-/// task's in the `AsyncWaiter` whose drop releases it under `L`. Code
-/// outside the crate names neither the list nor its entries:
+/// task's in the `AsyncWaiter` whose drop releases it under `L`.
+pub struct WaitList {
+    list: LinkedList<WaitQueueEntry, WaitQueueTag>,
+}
+
+/// Code outside the crate names neither `WaitList` nor `WaitQueueEntry`.
 ///
 /// ```compile_fail,E0603
 /// #![no_std]
 ///
 /// use scars::kernel::waiter::{WaitList, WaitQueueEntry};
 /// ```
-pub struct WaitList {
-    list: LinkedList<WaitQueueEntry, WaitQueueTag>,
-}
+#[cfg(doctest)]
+struct WaitListCrateOnly;
 
 impl WaitList {
     pub const fn new() -> WaitList {

@@ -77,48 +77,53 @@ mod sealed {
     /// Supertrait of [`LockOps`](super::LockOps) and
     /// [`NestingLock`](super::NestingLock), implemented by the lock types
     /// of `sync::lock`. A type outside the crate implements neither trait.
-    ///
-    /// ```compile_fail,E0277
-    /// #![no_std]
-    ///
-    /// use scars::sync::lock::{NestingLock, TryLockError};
-    ///
-    /// struct Unlocked;
-    ///
-    /// impl NestingLock for Unlocked {
-    ///     type Key<'guard> = ();
-    ///
-    ///     fn with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> R {
-    ///         f(())
-    ///     }
-    ///
-    ///     fn try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
-    ///         Ok(f(()))
-    ///     }
-    ///
-    ///     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {}
-    /// }
-    /// ```
-    ///
-    /// ```compile_fail,E0277
-    /// #![no_std]
-    ///
-    /// use scars::sync::lock::{LockOps, TryLockError};
-    ///
-    /// struct Unlocked;
-    ///
-    /// impl LockOps for Unlocked {
-    ///     type Guard = ();
-    ///
-    ///     fn lock(&'static self) -> Self::Guard {}
-    ///
-    ///     fn try_lock(&'static self) -> Result<Self::Guard, TryLockError> {
-    ///         Ok(())
-    ///     }
-    /// }
-    /// ```
     pub trait Sealed {}
 }
+
+/// A type outside the crate implements neither `NestingLock` nor
+/// `LockOps`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use scars::sync::lock::{NestingLock, TryLockError};
+///
+/// struct Unlocked;
+///
+/// impl NestingLock for Unlocked {
+///     type Key<'guard> = ();
+///
+///     fn with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> R {
+///         f(())
+///     }
+///
+///     fn try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError> {
+///         Ok(f(()))
+///     }
+///
+///     unsafe fn get_key_unchecked<'a>() -> Self::Key<'a> {}
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use scars::sync::lock::{LockOps, TryLockError};
+///
+/// struct Unlocked;
+///
+/// impl LockOps for Unlocked {
+///     type Guard = ();
+///
+///     fn lock(&'static self) -> Self::Guard {}
+///
+///     fn try_lock(&'static self) -> Result<Self::Guard, TryLockError> {
+///         Ok(())
+///     }
+/// }
+/// ```
+#[cfg(doctest)]
+struct SealedLockTraits;
 
 /// Manual release and re-acquisition of a guard, used by the condition
 /// variables to drop a mutex across a wait. A guard may or may not

@@ -347,32 +347,7 @@ impl ExecutorHandle {
     /// executor's pending-ready queue, which publishes the executor
     /// installed by `set_executor`, and the executor is notified. The
     /// future moves to the executor's context, and its output from there
-    /// to the joiner's; a future whose output is not `Send` does not
-    /// spawn:
-    ///
-    /// ```compile_fail,E0277
-    /// #![no_std]
-    ///
-    /// use core::future::Future;
-    /// use core::marker::PhantomData;
-    /// use core::pin::Pin;
-    /// use core::task::{Context, Poll};
-    /// use scars::task::{ExecutorHandle, TaskHandle};
-    ///
-    /// struct Token;
-    ///
-    /// impl Future for Token {
-    ///     type Output = PhantomData<*const ()>;
-    ///
-    ///     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-    ///         Poll::Ready(PhantomData)
-    ///     }
-    /// }
-    ///
-    /// fn spawn(executor: ExecutorHandle, task: TaskHandle<Token>) {
-    ///     let _ = executor.spawn(task);
-    /// }
-    /// ```
+    /// to the joiner's.
     ///
     /// [`LocalExecutor::spawn`](crate::local::LocalExecutor::spawn) spawns
     /// onto the current context's executor without the `Send` bound.
@@ -443,19 +418,7 @@ impl ExecutorHandle {
     /// Queue `task` for the executor's next poll cycle. Sends no
     /// notification: the cycle runs on the executor's next
     /// [`notify`](Self::notify). Any context; idempotent. `task` must
-    /// belong to this executor. A caller outside the crate queues no
-    /// task:
-    ///
-    /// ```compile_fail,E0624
-    /// #![no_std]
-    ///
-    /// use core::future::Future;
-    /// use scars::task::{ExecutorHandle, TaskHandle};
-    ///
-    /// fn queue<F: Future>(executor: ExecutorHandle, task: &TaskHandle<F>) {
-    ///     executor.resume_task(task.as_ref());
-    /// }
-    /// ```
+    /// belong to this executor.
     pub(crate) fn resume_task(&self, task: Pin<&RawTask>) {
         // SAFETY: as in `notify`.
         unsafe { (self.raw.vtable.resume_task)(self.raw.owner, task) }
@@ -476,6 +439,50 @@ impl ExecutorHandle {
         unsafe { (self.raw.vtable.is_driven_by_current_thread)(self.raw.owner) }
     }
 }
+
+/// `ExecutorHandle::spawn` does not spawn a future whose output is not
+/// `Send`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use core::future::Future;
+/// use core::marker::PhantomData;
+/// use core::pin::Pin;
+/// use core::task::{Context, Poll};
+/// use scars::task::{ExecutorHandle, TaskHandle};
+///
+/// struct Token;
+///
+/// impl Future for Token {
+///     type Output = PhantomData<*const ()>;
+///
+///     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+///         Poll::Ready(PhantomData)
+///     }
+/// }
+///
+/// fn spawn(executor: ExecutorHandle, task: TaskHandle<Token>) {
+///     let _ = executor.spawn(task);
+/// }
+/// ```
+#[cfg(doctest)]
+struct SpawnTakesSendOutput;
+
+/// Code outside the crate does not reach `ExecutorHandle::resume_task`.
+///
+/// ```compile_fail,E0624
+/// #![no_std]
+///
+/// use core::future::Future;
+/// use scars::task::{ExecutorHandle, TaskHandle};
+///
+/// fn queue<F: Future>(executor: ExecutorHandle, task: &TaskHandle<F>) {
+///     executor.resume_task(task.as_ref());
+/// }
+/// ```
+#[cfg(doctest)]
+struct ResumeTaskCrateOnly;
 
 /// Entry points of an executor type, built by the type as a `const` and
 /// fixed in its `RawExecutor` by `new`. Every entry takes the `owner` that

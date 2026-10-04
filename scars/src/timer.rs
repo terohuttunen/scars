@@ -252,21 +252,7 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
     };
 
     /// `PRIO` must be an interrupt priority up to
-    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile:
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::time::Instant;
-    /// use scars::timer::TimerSet;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = TimerSet::<{ Priority::thread(1) }, (fn(Instant) -> Option<Instant>,)>::new();
-    /// }
-    /// ```
+    /// `MAX_INTERRUPT_PRIORITY`; any other fails to compile.
     pub const fn new() -> TimerSet<PRIO, Fns, CORE> {
         let () = Self::PRIO_SUPPORTED;
         TimerSet {
@@ -283,6 +269,24 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
     }
 }
 
+/// `TimerSet::new` rejects a thread priority.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::time::Instant;
+/// use scars::timer::TimerSet;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = TimerSet::<{ Priority::thread(1) }, (fn(Instant) -> Option<Instant>,)>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsPrio;
+
 /// Configures a [`TimerSet`] between `init` and `attach`.
 #[must_use = "a claimed set has no timers until `attach`"]
 pub struct TimerSetBuilder<
@@ -295,8 +299,9 @@ pub struct TimerSetBuilder<
 
 impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<PRIO, Fns, CORE> {
     /// Initialize `cell` with `init` and link it into the set's storage
-    /// group. Panics if the group holds an entry of type `T`.
-    pub fn with_local<T: 'static>(
+    /// group. Panics if the group holds an entry of type `T`. `init`
+    /// runs in the calling context and its value moves to the handler's.
+    pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
@@ -338,6 +343,29 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<
         })
     }
 }
+
+/// `TimerSetBuilder::with_local` does not link a value that is not
+/// `Send`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use core::marker::PhantomData;
+/// use scars::Priority;
+/// use scars::local::LocalCell;
+/// use scars::time::Instant;
+/// use scars::timer::TimerSetBuilder;
+///
+/// struct Token(PhantomData<*const ()>);
+///
+/// static TOKEN: LocalCell<Token> = LocalCell::new();
+///
+/// fn link(builder: TimerSetBuilder<{ Priority::interrupt(1) }, (fn(Instant) -> Option<Instant>,)>) {
+///     let _ = builder.with_local(&TOKEN, || Token(PhantomData));
+/// }
+/// ```
+#[cfg(doctest)]
+struct WithLocalTakesSend;
 
 /// Handler body: a [`dispatch_pass`] over the set's slots, running the
 /// closures from `fns`.

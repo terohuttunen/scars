@@ -254,8 +254,13 @@ impl Unlock for CoreInheritanceLockGuard {
 /// [`try_lock_core`](Self::try_lock_core) take that token.
 ///
 /// The lock is `'static`: it is linked into its holder's lock list
-/// until the guard releases it, and a guard may be forgotten. A lock in
-/// a local does not lock:
+/// until the guard releases it, and a guard may be forgotten.
+#[repr(transparent)]
+pub struct InheritanceLock<const CORE: CoreId = { CoreId::DEFAULT }> {
+    inner: CoreInheritanceLock,
+}
+
+/// `InheritanceLock::lock` does not lock an `InheritanceLock` in a local.
 ///
 /// ```compile_fail,E0597
 /// #![no_std]
@@ -270,10 +275,8 @@ impl Unlock for CoreInheritanceLockGuard {
 ///     let _guard = lock.as_ref().lock();
 /// }
 /// ```
-#[repr(transparent)]
-pub struct InheritanceLock<const CORE: CoreId = { CoreId::DEFAULT }> {
-    inner: CoreInheritanceLock,
-}
+#[cfg(doctest)]
+struct LockTakesStatic;
 
 impl<const CORE: CoreId> InheritanceLock<CORE> {
     pub const fn new() -> Self {

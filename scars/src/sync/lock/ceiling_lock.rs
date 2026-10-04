@@ -693,23 +693,7 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     /// the errors of [`RawCeilingLock`]'s acquisition.
     ///
     /// The lock is `'static`: it is linked into its holder's lock list
-    /// until the guard releases it, and a guard may be forgotten. A lock
-    /// in a local does not lock:
-    ///
-    /// ```compile_fail,E0597
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use core::pin::pin;
-    /// use scars::Priority;
-    /// use scars::sync::CeilingLock;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let lock = pin!(<CeilingLock<{ Priority::thread(1) }>>::new());
-    ///     let _guard = lock.as_ref().lock();
-    /// }
-    /// ```
+    /// until the guard releases it, and a guard may be forgotten.
     #[cfg(feature = "raii-locks")]
     pub fn lock(self: Pin<&'static Self>) -> CeilingLockGuard<CEILING, CORE> {
         let _core = CoreToken::<CORE>::current();
@@ -781,6 +765,25 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
         Ok(result)
     }
 }
+
+/// `CeilingLock::lock` does not lock a `CeilingLock` in a local.
+///
+/// ```compile_fail,E0597
+/// #![no_std]
+/// #![no_main]
+///
+/// use core::pin::pin;
+/// use scars::Priority;
+/// use scars::sync::CeilingLock;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let lock = pin!(<CeilingLock<{ Priority::thread(1) }>>::new());
+///     let _guard = lock.as_ref().lock();
+/// }
+/// ```
+#[cfg(all(doctest, feature = "raii-locks"))]
+struct LockTakesStatic;
 
 #[cfg(feature = "raii-locks")]
 impl<const CEILING: Priority, const CORE: CoreId> Default for CeilingLock<CEILING, CORE> {

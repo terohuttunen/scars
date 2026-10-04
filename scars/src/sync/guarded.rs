@@ -25,21 +25,7 @@ impl<T, L: ScopedLock> Guarded<T, L> {
 
 impl<T: ?Sized, L: LockOps> Guarded<T, L> {
     /// Acquire `L`; the guard reaches the value until it drops. The
-    /// `Guarded` is `'static`, as [`LockOps`] takes the lock. One in a
-    /// local does not lock:
-    ///
-    /// ```compile_fail,E0597
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::sync::{Guarded, SpinLock};
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let guarded: Guarded<u32, SpinLock> = Guarded::new(0);
-    ///     let _guard = guarded.lock();
-    /// }
-    /// ```
+    /// `Guarded` is `'static`, as [`LockOps`] takes the lock.
     #[inline(always)]
     pub fn lock(&'static self) -> Guard<T, L> {
         Guard {
@@ -67,6 +53,23 @@ impl<T: ?Sized, L: LockOps> Guarded<T, L> {
         drop(guard)
     }
 }
+
+/// `Guarded::lock` does not lock a `Guarded` in a local.
+///
+/// ```compile_fail,E0597
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::sync::{Guarded, SpinLock};
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let guarded: Guarded<u32, SpinLock> = Guarded::new(0);
+///     let _guard = guarded.lock();
+/// }
+/// ```
+#[cfg(doctest)]
+struct LockTakesStatic;
 
 #[inline(always)]
 pub(crate) fn guard_raw<T: ?Sized, L: LockOps>(guard: &mut Guard<T, L>) -> &mut L::Guard {

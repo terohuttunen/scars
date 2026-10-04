@@ -315,20 +315,7 @@ impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
         "Storage group priority must be an interrupt priority"
     );
 
-    /// `PRIO` must be an interrupt priority; any other fails to compile:
-    ///
-    /// ```compile_fail,E0080
-    /// #![no_std]
-    /// #![no_main]
-    ///
-    /// use scars::Priority;
-    /// use scars::local::StorageGroup;
-    ///
-    /// #[unsafe(no_mangle)]
-    /// fn build() {
-    ///     let _ = StorageGroup::<{ Priority::thread(1) }>::new();
-    /// }
-    /// ```
+    /// `PRIO` must be an interrupt priority; any other fails to compile.
     pub const fn new() -> Self {
         let () = Self::PRIO_IS_INTERRUPT;
         Self {
@@ -336,6 +323,23 @@ impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
         }
     }
 }
+
+/// `StorageGroup::new` rejects a thread priority.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::Priority;
+/// use scars::local::StorageGroup;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = StorageGroup::<{ Priority::thread(1) }>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsPrio;
 
 // SAFETY: the storage is reached only by the group's members, which run
 // mutually exclusively at `PRIO` on `CORE`, and by `share_with` during

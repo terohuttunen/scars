@@ -33,7 +33,9 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
 
     /// Initialize `cell` with `init` and link it into the thread's
     /// storage. Panics if the storage holds an entry of type `T`.
-    pub fn with_local<T: 'static>(
+    /// `init` runs in the calling context and its value moves to the
+    /// thread's.
+    pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
@@ -122,6 +124,27 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
         &self.stack
     }
 }
+
+/// `ThreadBuilder::with_local` does not link a value that is not `Send`.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+///
+/// use core::marker::PhantomData;
+/// use scars::Priority;
+/// use scars::local::LocalCell;
+/// use scars::thread::ThreadBuilder;
+///
+/// struct Token(PhantomData<*const ()>);
+///
+/// static TOKEN: LocalCell<Token> = LocalCell::new();
+///
+/// fn link(builder: ThreadBuilder<{ Priority::thread(1) }, fn() -> !>) {
+///     let _ = builder.with_local(&TOKEN, || Token(PhantomData));
+/// }
+/// ```
+#[cfg(doctest)]
+struct WithLocalTakesSend;
 
 /// Owner of an attached [`Thread`](super::Thread).
 pub struct ThreadHandle {

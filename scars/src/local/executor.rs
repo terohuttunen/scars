@@ -81,19 +81,7 @@ impl LocalExecutor {
     /// Park `task` on the sleep queue of the calling context's executor
     /// until `deadline`; see `RawExecutor::task_sleep_until`. `task` must
     /// belong to that executor. Panics when the context has no executor
-    /// published. A caller outside the crate parks no task:
-    ///
-    /// ```compile_fail,E0624
-    /// #![no_std]
-    ///
-    /// use core::future::Future;
-    /// use scars::task::{LocalExecutor, TaskHandle};
-    /// use scars::time::Instant;
-    ///
-    /// fn park<F: Future>(task: &TaskHandle<F>) {
-    ///     LocalExecutor::task_sleep_until(task.as_ref(), Instant::now());
-    /// }
-    /// ```
+    /// published.
     #[allow(dead_code)]
     pub(crate) fn task_sleep_until(task: Pin<&RawTask>, deadline: Instant) {
         Self::borrow().raw().task_sleep_until(task, deadline);
@@ -135,6 +123,22 @@ impl LocalExecutor {
         output
     }
 }
+
+/// Code outside the crate does not reach `LocalExecutor::task_sleep_until`.
+///
+/// ```compile_fail,E0624
+/// #![no_std]
+///
+/// use core::future::Future;
+/// use scars::task::{LocalExecutor, TaskHandle};
+/// use scars::time::Instant;
+///
+/// fn park<F: Future>(task: &TaskHandle<F>) {
+///     LocalExecutor::task_sleep_until(task.as_ref(), Instant::now());
+/// }
+/// ```
+#[cfg(doctest)]
+struct TaskSleepUntilCrateOnly;
 
 #[cfg(test)]
 mod tests {
