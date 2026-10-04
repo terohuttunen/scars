@@ -724,6 +724,8 @@ pub trait CoreController: Sync {
     /// names, which nothing else accesses until the call returns.
     unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize;
 
+    /// The context the last `set_current_thread_context` on this core
+    /// installed; null before `start_first_thread`.
     fn current_thread_context() -> *const Self::Context;
 
     /// Set the current thread context.

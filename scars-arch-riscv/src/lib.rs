@@ -182,8 +182,8 @@ pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
         }
         code => {
             let kind = FaultKind::try_from(code).unwrap_or(FaultKind::Unknown);
-            let context = unsafe { &mut *CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
-            let exception = RISCFault::new(kind, mtval, context);
+            let frame = CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst);
+            let exception = RISCFault::new(kind, mtval, frame);
             RISCV32::kernel_exception_handler(&exception);
         }
     }
@@ -232,16 +232,14 @@ impl TryFrom<usize> for FaultKind {
 pub struct RISCFault {
     kind: FaultKind,
     mtval: usize,
+    /// The context of the thread the fault interrupted; null for a fault
+    /// taken before the first thread starts.
     frame: *const RISCVTrapFrame,
 }
 
 impl RISCFault {
-    pub fn new(kind: FaultKind, mtval: usize, frame: &RISCVTrapFrame) -> RISCFault {
-        RISCFault {
-            kind,
-            mtval,
-            frame: frame as *const RISCVTrapFrame,
-        }
+    pub fn new(kind: FaultKind, mtval: usize, frame: *const RISCVTrapFrame) -> RISCFault {
+        RISCFault { kind, mtval, frame }
     }
 }
 
@@ -510,7 +508,7 @@ impl CoreController for RISCV32 {
     }
 
     fn current_thread_context() -> *const Self::Context {
-        unsafe { &*CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) }
+        CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst)
     }
 
     unsafe fn set_current_thread_context(context: *const Self::Context) {
