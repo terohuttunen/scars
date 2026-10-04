@@ -138,6 +138,8 @@ impl HardwareAbstractionLayer for RP2350 {
             *hal = RP2350 { frequencies };
 
             (*hal).setup_clock();
+            // SAFETY: the kernel alarm's line of core 0, which no handler
+            // is attached to.
             <Self as InterruptController>::set_interrupt_priority(
                 pac::Interrupt::TIMER0_IRQ_0 as u16,
                 0,
@@ -159,10 +161,14 @@ impl HardwareAbstractionLayer for RP2350 {
         // cores' doorbells while core 1 was held in the boot ROM; a ring
         // from core 1 since then stays set and dispatches once enabled.
         nvic::enable(pac::Interrupt::SIO_IRQ_BELL as u16);
-        <Self as InterruptController>::set_interrupt_priority(
-            pac::Interrupt::SIO_IRQ_BELL as u16,
-            0,
-        );
+        // SAFETY: the doorbell is the khal's own line; no handler is
+        // attached to it.
+        unsafe {
+            <Self as InterruptController>::set_interrupt_priority(
+                pac::Interrupt::SIO_IRQ_BELL as u16,
+                0,
+            )
+        };
     }
 }
 

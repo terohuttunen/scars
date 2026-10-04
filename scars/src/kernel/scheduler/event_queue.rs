@@ -71,7 +71,9 @@ impl PendingEventsQueue {
 
                 let interrupt_priority = pending_event_handler.get_ref().priority();
                 if let crate::priority::Priority::Interrupt(prio) = interrupt_priority {
-                    hal::set_interrupt_threshold(Some(prio));
+                    // SAFETY: the threshold rises to the priority of the
+                    // handler about to run, which holds no ceiling yet.
+                    unsafe { hal::set_interrupt_threshold(Some(prio)) };
                 }
 
                 // SAFETY: `interrupt` is the service call's own handler
@@ -88,7 +90,9 @@ impl PendingEventsQueue {
                     );
                 }
 
-                hal::set_interrupt_threshold(saved_threshold);
+                // SAFETY: the threshold read before the handler ran,
+                // whose sections have ended at its return.
+                unsafe { hal::set_interrupt_threshold(saved_threshold) };
             }
         }
     }

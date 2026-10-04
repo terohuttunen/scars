@@ -478,7 +478,9 @@ impl Scheduler {
         #[cfg(feature = "execution-time")]
         crate::kernel::execution_time::init_account_start();
         let idle_context = idle_thread.context.as_ptr() as *mut _;
-        start_first_thread(idle_context)
+        // SAFETY: the context of the `'static` idle thread, which
+        // `init_idle_thread` initialized; `start_on` runs once per core.
+        unsafe { start_first_thread(idle_context) }
     }
 
     /// True once `start_on` has installed the calling core's scheduler.
@@ -576,9 +578,16 @@ impl Scheduler {
         }
     }
 
-    /// Write `ceiling` to the hardware threshold.
+    /// Write `ceiling` to the hardware threshold. The kernel's one writer
+    /// of the threshold: `ceiling` is no lower than the interrupt ceiling
+    /// held by the context that runs on this core when it returns.
     pub(crate) fn set_ceiling(ceiling: PriorityOpt) {
-        crate::interrupt::set_ceiling_threshold(ceiling);
+        // SAFETY: the callers pass the ceiling in force once the call
+        // returns: an acquisition the ceiling it takes, a release or a
+        // section's end the one it restores. A thread switch passes the
+        // outgoing thread's, which the exception return saves into that
+        // thread's context before it loads the incoming thread's.
+        unsafe { crate::interrupt::set_ceiling_threshold(ceiling) };
     }
 
     /// Re-queue `thread` on its core after its effective priority

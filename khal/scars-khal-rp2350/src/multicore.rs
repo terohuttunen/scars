@@ -186,8 +186,18 @@ unsafe extern "C" fn core1_entry() -> ! {
     // set here even though core 0 did the analogous setup in `init`.
     nvic::enable(pac::Interrupt::SIO_IRQ_BELL as u16);
     nvic::enable(pac::Interrupt::TIMER0_IRQ_1 as u16);
-    <RP2350 as InterruptController>::set_interrupt_priority(pac::Interrupt::SIO_IRQ_BELL as u16, 0);
-    <RP2350 as InterruptController>::set_interrupt_priority(pac::Interrupt::TIMER0_IRQ_1 as u16, 0);
+    // SAFETY: the doorbell and this core's alarm are the khal's own
+    // lines; no handler is attached to them.
+    unsafe {
+        <RP2350 as InterruptController>::set_interrupt_priority(
+            pac::Interrupt::SIO_IRQ_BELL as u16,
+            0,
+        );
+        <RP2350 as InterruptController>::set_interrupt_priority(
+            pac::Interrupt::TIMER0_IRQ_1 as u16,
+            0,
+        );
+    }
 
     unsafe { scars_khal::start_kernel() }
 }

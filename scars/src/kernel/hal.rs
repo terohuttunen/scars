@@ -127,22 +127,38 @@ pub fn get_interrupt_priority(interrupt_number: u16) -> u8 {
     <kernel_hal::HAL as InterruptController>::get_interrupt_priority(interrupt_number)
 }
 
+/// # Safety
+/// As [`InterruptController::set_interrupt_priority`].
 #[allow(dead_code)]
 #[inline(always)]
-pub fn set_interrupt_priority(interrupt_number: u16, prio: InterruptPriority) -> InterruptPriority {
-    <kernel_hal::HAL as InterruptController>::set_interrupt_priority(interrupt_number, prio)
+pub(crate) unsafe fn set_interrupt_priority(
+    interrupt_number: u16,
+    prio: InterruptPriority,
+) -> InterruptPriority {
+    // SAFETY: the caller's contract.
+    unsafe {
+        <kernel_hal::HAL as InterruptController>::set_interrupt_priority(interrupt_number, prio)
+    }
 }
 
+/// # Safety
+/// As [`InterruptController::claim_interrupt`].
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn claim_interrupt() -> <kernel_hal::HAL as InterruptController>::InterruptClaim {
-    <kernel_hal::HAL as InterruptController>::claim_interrupt()
+pub(crate) unsafe fn claim_interrupt() -> <kernel_hal::HAL as InterruptController>::InterruptClaim {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as InterruptController>::claim_interrupt() }
 }
 
+/// # Safety
+/// As [`InterruptController::complete_interrupt`].
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn complete_interrupt(claim: <kernel_hal::HAL as InterruptController>::InterruptClaim) {
-    <kernel_hal::HAL as InterruptController>::complete_interrupt(claim)
+pub(crate) unsafe fn complete_interrupt(
+    claim: <kernel_hal::HAL as InterruptController>::InterruptClaim,
+) {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as InterruptController>::complete_interrupt(claim) }
 }
 
 #[allow(dead_code)]
@@ -163,10 +179,13 @@ pub(crate) fn get_interrupt_threshold() -> Option<u8> {
     <kernel_hal::HAL as InterruptController>::get_interrupt_threshold()
 }
 
+/// # Safety
+/// As [`InterruptController::set_interrupt_threshold`].
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn set_interrupt_threshold(threshold: Option<u8>) {
-    <kernel_hal::HAL as InterruptController>::set_interrupt_threshold(threshold);
+pub(crate) unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as InterruptController>::set_interrupt_threshold(threshold) };
 }
 
 #[allow(dead_code)]
@@ -215,10 +234,13 @@ pub(crate) unsafe fn release_global_lock() {
     unsafe { <kernel_hal::HAL as CoreController>::release_global_lock() }
 }
 
+/// # Safety
+/// As [`CoreController::start_first_thread`].
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn start_first_thread(idle_context: *mut Context) -> ! {
-    <kernel_hal::HAL as CoreController>::start_first_thread(idle_context)
+pub(crate) unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as CoreController>::start_first_thread(idle_context) }
 }
 
 #[allow(dead_code)]
@@ -245,10 +267,13 @@ pub fn idle() {
     <kernel_hal::HAL as CoreController>::on_idle()
 }
 
+/// # Safety
+/// As [`CoreController::syscall`].
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
-    <kernel_hal::HAL as CoreController>::syscall(id, arg0, arg1, arg2)
+pub(crate) unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as CoreController>::syscall(id, arg0, arg1, arg2) }
 }
 
 #[allow(dead_code)]
@@ -257,10 +282,13 @@ pub(crate) fn current_thread_context() -> *const Context {
     <kernel_hal::HAL as CoreController>::current_thread_context()
 }
 
+/// # Safety
+/// As [`CoreController::set_current_thread_context`].
 #[allow(dead_code)]
 #[inline(always)]
-pub(crate) fn set_current_thread_context(context: *const Context) {
-    <kernel_hal::HAL as CoreController>::set_current_thread_context(context)
+pub(crate) unsafe fn set_current_thread_context(context: *const Context) {
+    // SAFETY: the caller's contract.
+    unsafe { <kernel_hal::HAL as CoreController>::set_current_thread_context(context) }
 }
 
 #[allow(dead_code)]

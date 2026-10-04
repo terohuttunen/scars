@@ -15,17 +15,25 @@ unsafe extern "C" {
 /// For an interrupt-level ceiling, mask interrupts at that priority and
 /// below. For a thread-level or absent ceiling, leave all interrupt
 /// priorities deliverable.
-pub(crate) fn set_ceiling_threshold(ceiling: PriorityOpt) {
-    match ceiling {
-        PriorityOpt::Interrupt(prio) => set_interrupt_threshold(Some(prio)),
-        PriorityOpt::Thread(_) | PriorityOpt::None => set_interrupt_threshold(None),
-    }
+///
+/// # Safety
+/// As [`InterruptController::set_interrupt_threshold`](scars_khal::InterruptController::set_interrupt_threshold),
+/// for the threshold `ceiling` maps to.
+pub(crate) unsafe fn set_ceiling_threshold(ceiling: PriorityOpt) {
+    let threshold = match ceiling {
+        PriorityOpt::Interrupt(prio) => Some(prio),
+        PriorityOpt::Thread(_) | PriorityOpt::None => None,
+    };
+    // SAFETY: the caller's contract.
+    unsafe { set_interrupt_threshold(threshold) };
 }
 
 /// Private kernel interrupt handler entry point
 #[unsafe(no_mangle)]
 pub(crate) unsafe fn _kernel_interrupt_handler() {
-    let claim = claim_interrupt();
+    // SAFETY: the entry of the dispatch of an interrupt taken; the claim
+    // is completed at its end.
+    let claim = unsafe { claim_interrupt() };
     let interrupt_number = claim.get_interrupt_number();
 
     if interrupt_number > MAX_INTERRUPT_NUMBER as u16 {
@@ -58,5 +66,6 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
         });
     }
 
-    complete_interrupt(claim);
+    // SAFETY: the claim of this dispatch, taken at its entry.
+    unsafe { complete_interrupt(claim) };
 }

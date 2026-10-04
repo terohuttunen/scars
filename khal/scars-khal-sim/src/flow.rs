@@ -27,7 +27,7 @@ impl CoreController for Simulator {
         <Self as CoreController>::pend_service_call()
     }
 
-    fn start_first_thread(context: *mut Self::Context) -> ! {
+    unsafe fn start_first_thread(context: *mut Self::Context) -> ! {
         let mut wait_set = MaybeUninit::uninit();
 
         // Only the currently active RTOS thread should receive the
@@ -107,7 +107,7 @@ impl CoreController for Simulator {
         }
     }
 
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
         let mut trap = VirtualTrap::Syscall {
             id,
             args: [arg0, arg1, arg2],
@@ -140,7 +140,7 @@ impl CoreController for Simulator {
         CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst)
     }
 
-    fn set_current_thread_context(context: *const VirtualContext) {
+    unsafe fn set_current_thread_context(context: *const VirtualContext) {
         CURRENT_THREAD_CONTEXT.store(context as *mut _, Ordering::SeqCst);
     }
 

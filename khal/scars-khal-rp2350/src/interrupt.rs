@@ -32,7 +32,7 @@ impl InterruptController for RP2350 {
     }
 
     #[inline]
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+    unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
         nvic::Nvic::<PRIO_BITS>::set_priority(interrupt_number, prio)
     }
 
@@ -42,11 +42,11 @@ impl InterruptController for RP2350 {
     }
 
     #[inline]
-    fn set_interrupt_threshold(threshold: Option<u8>) {
+    unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
         nvic::Nvic::<PRIO_BITS>::set_threshold(threshold)
     }
 
-    fn claim_interrupt() -> Self::InterruptClaim {
+    unsafe fn claim_interrupt() -> Self::InterruptClaim {
         InterruptClaim {
             interrupt_number: nvic::active_irq() as u8,
         }
@@ -54,7 +54,7 @@ impl InterruptController for RP2350 {
 
     /// Exception return ends the claim. A pend made while the handler
     /// ran stays set, and the interrupt is taken again.
-    fn complete_interrupt(_claim: Self::InterruptClaim) {}
+    unsafe fn complete_interrupt(_claim: Self::InterruptClaim) {}
 
     fn enable_interrupt(interrupt_number: u16) {
         nvic::enable(interrupt_number);

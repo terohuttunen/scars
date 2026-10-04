@@ -191,7 +191,7 @@ impl InterruptController for Simulator {
             .load(Ordering::SeqCst)
     }
 
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+    unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
         Self::instance().interrupt_controller.priority[interrupt_number as usize]
             .swap(prio, Ordering::SeqCst)
     }
@@ -209,7 +209,7 @@ impl InterruptController for Simulator {
     }
 
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: Option<u8>) {
+    unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
         let sim = Self::instance();
         sim.interrupt_controller.threshold.store(
             threshold.map_or(0, |threshold| threshold + 1),
@@ -223,7 +223,7 @@ impl InterruptController for Simulator {
         Self::deliver_deferred_service_call();
     }
 
-    fn claim_interrupt() -> InterruptClaim {
+    unsafe fn claim_interrupt() -> InterruptClaim {
         // Called from the trap handler with signals disabled. Pick the
         // highest-priority runnable IRQ, clear its pending bit, raise
         // the threshold to that IRQ's priority, and re-enable the
@@ -246,7 +246,7 @@ impl InterruptController for Simulator {
         }
     }
 
-    fn complete_interrupt(claim: InterruptClaim) {
+    unsafe fn complete_interrupt(claim: InterruptClaim) {
         // `claim_interrupt` unblocked the interrupt signal for the
         // handler body. Block it again, with interrupts disabled as the
         // trap handler runs, before the threshold drops: a nested

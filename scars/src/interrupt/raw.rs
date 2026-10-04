@@ -330,7 +330,9 @@ impl RawInterruptHandler {
             InterruptVector::new(handler_ptr, self as *const _),
         );
 
-        let _ = set_interrupt_priority(self.intnum, self.base_priority.get_value());
+        // SAFETY: the line's handler is this one, attached at
+        // `base_priority`.
+        let _ = unsafe { set_interrupt_priority(self.intnum, self.base_priority.get_value()) };
     }
 
     pub fn is_attached(

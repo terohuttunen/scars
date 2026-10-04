@@ -423,7 +423,8 @@ impl WaitEvents {
                 // Clear the outcome of any previous wait on this context.
                 self.set_outcome(WaitOutcome::Completed);
 
-                syscall::thread_wait_event(self as *mut _);
+                // SAFETY: `self` is borrowed exclusively for the call.
+                unsafe { syscall::thread_wait_event(self as *mut _) };
 
                 // After syscall returns, check for any additional events that may have been sent
                 // while the thread was blocked/unblocked and return the received events
@@ -534,7 +535,8 @@ impl WaitEvents {
                 // Clear the outcome of any previous wait on this context.
                 self.set_outcome(WaitOutcome::Completed);
 
-                syscall::thread_wait_event_until(self as *mut _, deadline);
+                // SAFETY: `self` is borrowed exclusively for the call.
+                unsafe { syscall::thread_wait_event_until(self as *mut _, deadline) };
 
                 // After syscall returns, check for any additional events that may have been sent
                 // while the thread was blocked/unblocked
@@ -684,7 +686,8 @@ impl WaitEvents {
 
                 // The kernel tests the wait and returns either way; it
                 // never suspends on this syscall.
-                syscall::thread_try_wait_event(self as *mut _);
+                // SAFETY: `self` is borrowed exclusively for the call.
+                unsafe { syscall::thread_try_wait_event(self as *mut _) };
 
                 // Check if we got events or would block
                 let (consumed, available) = self.finalize_wait(current_thread);

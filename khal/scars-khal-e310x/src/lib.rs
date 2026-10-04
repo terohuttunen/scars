@@ -43,6 +43,7 @@ impl HardwareAbstractionLayer for E310x {
 
             // The first thread starts at the unmasked threshold, which
             // admits the service call and the kernel alarm.
+            // SAFETY: no context has run yet, so none holds a ceiling.
             Self::set_interrupt_threshold(None);
 
             // Enable external interrupts in PLIC
@@ -85,7 +86,7 @@ impl InterruptController for E310x {
 
     /// Panics above `MAX_INTERRUPT_PRIORITY`, which is PLIC priority 7.
     #[inline(always)]
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+    unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
         assert!(
             (prio as usize) <= Self::MAX_INTERRUPT_PRIORITY,
             "E310x interrupt priorities are 0 to MAX_INTERRUPT_PRIORITY",
@@ -123,7 +124,7 @@ impl InterruptController for E310x {
     /// service call switches away only from a thread at `None`, and a
     /// thread resumes at the threshold it was switched away at.
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: Option<u8>) {
+    unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
         let plic_threshold = match threshold {
             Some(threshold) => {
                 // SAFETY: masks one interrupt source; touches no memory.
@@ -144,11 +145,13 @@ impl InterruptController for E310x {
         scars_arch_riscv::deliver_service_call();
     }
 
-    fn claim_interrupt() -> Self::InterruptClaim {
+    unsafe fn claim_interrupt() -> Self::InterruptClaim {
         let interrupt_number = Self::instance().plic.claim.read().bits() as u16;
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number as u16);
-        Self::set_interrupt_threshold(Some(interrupt_prio));
+        // SAFETY: the threshold rises to the claimed interrupt's priority;
+        // its dispatch holds no ceiling yet.
+        unsafe { Self::set_interrupt_threshold(Some(interrupt_prio)) };
         // The trap entry cleared `mstatus.MIE`; setting it lets a
         // higher-priority interrupt preempt the handler. The local lock
         // is not held: the interrupted context had interrupts enabled.
@@ -159,12 +162,14 @@ impl InterruptController for E310x {
         }
     }
 
-    fn complete_interrupt(claim: Self::InterruptClaim) {
+    unsafe fn complete_interrupt(claim: Self::InterruptClaim) {
         // `claim_interrupt` set `mstatus.MIE` for nesting; the trap exit
         // runs with it clear, and its `mret` restores the interrupted
         // context's state.
         unsafe { mstatus::clear_mie() };
-        Self::set_interrupt_threshold(claim.restore_threshold);
+        // SAFETY: the threshold in force before the dispatch, whose
+        // sections have ended.
+        unsafe { Self::set_interrupt_threshold(claim.restore_threshold) };
         Self::instance()
             .plic
             .claim
@@ -292,8 +297,9 @@ impl CoreController for E310x {
         <Self as CoreController>::pend_service_call()
     }
 
-    fn start_first_thread(idle_context: *mut Self::Context) -> ! {
-        RISCV32::start_first_thread(idle_context)
+    unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+        // SAFETY: the caller's contract.
+        unsafe { RISCV32::start_first_thread(idle_context) }
     }
 
     fn on_abort() -> ! {
@@ -316,16 +322,18 @@ impl CoreController for E310x {
         RISCV32::on_idle();
     }
 
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
-        RISCV32::syscall(id, arg0, arg1, arg2)
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+        // SAFETY: the caller's contract.
+        unsafe { RISCV32::syscall(id, arg0, arg1, arg2) }
     }
 
     fn current_thread_context() -> *const Self::Context {
         RISCV32::current_thread_context()
     }
 
-    fn set_current_thread_context(context: *const Self::Context) {
-        RISCV32::set_current_thread_context(context)
+    unsafe fn set_current_thread_context(context: *const Self::Context) {
+        // SAFETY: the caller's contract.
+        unsafe { RISCV32::set_current_thread_context(context) }
     }
 
     fn pend_service_call() {

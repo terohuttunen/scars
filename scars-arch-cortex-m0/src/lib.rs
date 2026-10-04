@@ -102,7 +102,9 @@ pub struct CortexMContext {
     pub frame: *const Context,
 }
 
-pub fn start_first_thread(idle_context: *mut Context) -> ! {
+/// # Safety
+/// As `CoreController::start_first_thread`.
+pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
     unsafe {
         CURRENT_THREAD_CONTEXT.store(idle_context, core::sync::atomic::Ordering::SeqCst);
         asm!(
@@ -207,7 +209,9 @@ pub fn on_idle_active() {
     cortex_m::asm::nop();
 }
 
-pub fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+/// # Safety
+/// As `CoreController::syscall`.
+pub unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
     let rval: usize;
     unsafe {
         asm!(
@@ -273,8 +277,9 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn start_first_thread(idle_context: *mut Self::Context) -> ! {
-                $crate::start_first_thread(idle_context)
+            unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+                // SAFETY: the caller's contract.
+                unsafe { $crate::start_first_thread(idle_context) }
             }
 
             #[inline(always)]
@@ -303,8 +308,9 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
-                $crate::syscall(id, arg0, arg1, arg2)
+            unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+                // SAFETY: the caller's contract.
+                unsafe { $crate::syscall(id, arg0, arg1, arg2) }
             }
 
             #[inline(always)]
@@ -313,7 +319,7 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn set_current_thread_context(context: *const Self::Context) {
+            unsafe fn set_current_thread_context(context: *const Self::Context) {
                 CURRENT_THREAD_CONTEXT
                     .store(context as *mut _, core::sync::atomic::Ordering::Relaxed);
             }

@@ -67,12 +67,14 @@ impl CoreController for RP2350 {
     }
 
     #[inline(always)]
-    fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+    unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
         // Populate this core's context slot before the arch asm hands
         // off; any exception fired after `start_first_thread` will
         // read the slot through the inline CPUID + array load baked
         // into the trampolines below.
-        <Self as CoreController>::set_current_thread_context(idle_context);
+        // SAFETY: the caller's contract: the idle thread's context,
+        // current from here on.
+        unsafe { <Self as CoreController>::set_current_thread_context(idle_context) };
 
         // On core 1, this is the last hook the kernel gives us
         // before `start_first_thread`'s asm switches to the idle
@@ -86,7 +88,8 @@ impl CoreController for RP2350 {
             multicore::signal_core1_alive();
         }
 
-        scars_arch_cortex_m::start_first_thread(idle_context)
+        // SAFETY: the caller's contract.
+        unsafe { scars_arch_cortex_m::start_first_thread(idle_context) }
     }
 
     /// On core 1, exits with code 134 through core 0; see `on_exit`.
@@ -132,8 +135,9 @@ impl CoreController for RP2350 {
     }
 
     #[inline(always)]
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
-        scars_arch_cortex_m::syscall(id, arg0, arg1, arg2)
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+        // SAFETY: the caller's contract.
+        unsafe { scars_arch_cortex_m::syscall(id, arg0, arg1, arg2) }
     }
 
     #[inline(always)]
@@ -142,7 +146,7 @@ impl CoreController for RP2350 {
     }
 
     #[inline(always)]
-    fn set_current_thread_context(context: *const Self::Context) {
+    unsafe fn set_current_thread_context(context: *const Self::Context) {
         CURRENT_THREAD_CONTEXT[sio_cpuid() as usize].store(context as *mut _, Ordering::Relaxed);
     }
 

@@ -88,6 +88,7 @@ impl HardwareAbstractionLayer for Esp32C6 {
 
             // The boot ROM leaves the threshold raised; the first thread
             // starts at the unmasked one, which admits the service call.
+            // SAFETY: no context has run yet, so none holds a ceiling.
             Self::set_interrupt_threshold(None);
 
             let systimer = Self::systimer();
@@ -109,6 +110,8 @@ impl HardwareAbstractionLayer for Esp32C6 {
             // masks: the kernel alarm runs at the lowest priority, and
             // its trap preempts no handler.
             Self::map_source(SYSTIMER_TARGET0_SOURCE, ALARM_CPU_INT);
+            // SAFETY: the alarm's CPU line, which no handler is attached
+            // to.
             Self::set_interrupt_priority(ALARM_CPU_INT, 0);
             Self::enable_interrupt(ALARM_CPU_INT);
         }
@@ -275,8 +278,9 @@ impl CoreController for Esp32C6 {
         <Self as CoreController>::pend_service_call()
     }
 
-    fn start_first_thread(idle_context: *mut Self::Context) -> ! {
-        RISCV32::start_first_thread(idle_context)
+    unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+        // SAFETY: the caller's contract.
+        unsafe { RISCV32::start_first_thread(idle_context) }
     }
 
     fn on_abort() -> ! {
@@ -319,16 +323,18 @@ impl CoreController for Esp32C6 {
         RISCV32::on_idle();
     }
 
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
-        RISCV32::syscall(id, arg0, arg1, arg2)
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+        // SAFETY: the caller's contract.
+        unsafe { RISCV32::syscall(id, arg0, arg1, arg2) }
     }
 
     fn current_thread_context() -> *const Self::Context {
         RISCV32::current_thread_context()
     }
 
-    fn set_current_thread_context(context: *const Self::Context) {
-        RISCV32::set_current_thread_context(context)
+    unsafe fn set_current_thread_context(context: *const Self::Context) {
+        // SAFETY: the caller's contract.
+        unsafe { RISCV32::set_current_thread_context(context) }
     }
 
     fn pend_service_call() {
@@ -373,7 +379,7 @@ impl InterruptController for Esp32C6 {
     }
 
     #[inline(always)]
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+    unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
         Self::check_line(interrupt_number);
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
@@ -402,7 +408,7 @@ impl InterruptController for Esp32C6 {
     /// release of the local lock the write is made under runs a
     /// requested service call that the new threshold admits.
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: Option<u8>) {
+    unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
         // SAFETY: paired with the release below, on this core.
         unsafe { Self::acquire_local_lock() };
         Self::write_threshold(threshold);
@@ -412,7 +418,7 @@ impl InterruptController for Esp32C6 {
 
     /// Claims the line the trap was taken for, which `mcause` names while
     /// `mstatus.MIE` stays clear.
-    fn claim_interrupt() -> Self::InterruptClaim {
+    unsafe fn claim_interrupt() -> Self::InterruptClaim {
         let interrupt_number = riscv::register::mcause::read().code() as u16;
         let restore_threshold = Self::get_interrupt_threshold();
         let interrupt_prio = Self::get_interrupt_priority(interrupt_number);
@@ -428,7 +434,7 @@ impl InterruptController for Esp32C6 {
         }
     }
 
-    fn complete_interrupt(claim: Self::InterruptClaim) {
+    unsafe fn complete_interrupt(claim: Self::InterruptClaim) {
         // `claim_interrupt` set `mstatus.MIE` for nesting; the trap exit
         // runs with it clear, and its `mret` restores the interrupted
         // context's state.

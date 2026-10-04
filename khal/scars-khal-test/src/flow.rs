@@ -22,17 +22,15 @@ impl CoreController for TestHal {
         <Self as CoreController>::pend_service_call()
     }
 
-    // The kernel's contract hands `context` in initialized, before any
-    // other thread exists; the harness runs the idle body directly on the
-    // host stack, so the deref is the documented entry path.
-    #[allow(clippy::not_unsafe_ptr_arg_deref)]
-    fn start_first_thread(context: *mut Self::Context) -> ! {
+    unsafe fn start_first_thread(context: *mut Self::Context) -> ! {
         // Record idle as the current context, then run its body directly
         // on the host stack. With the test harness the idle body reaches
         // the test runner (`idle()` -> `test_main()` -> `test_succeed()`,
         // which exits the process). No actual context switch occurs. The
         // first thread starts with interrupts enabled, as on a core.
-        Self::set_current_thread_context(context);
+        // SAFETY: the caller's contract: the idle thread's context,
+        // current from here on.
+        unsafe { Self::set_current_thread_context(context) };
         crate::set_interrupts_enabled(true);
         let ctx = unsafe { &*context };
         let main_fn: unsafe extern "C" fn(*mut core::ffi::c_void) =
@@ -73,7 +71,7 @@ impl CoreController for TestHal {
     #[inline(always)]
     fn on_idle() {}
 
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
         let rval = unsafe { Self::kernel_syscall_handler(id, arg0, arg1, arg2) };
         // Faithful tail-chain: a syscall that pended a reschedule has it
         // applied before control returns to the caller (as PendSV
@@ -89,7 +87,7 @@ impl CoreController for TestHal {
         hal().current_context.load(Ordering::SeqCst)
     }
 
-    fn set_current_thread_context(context: *const Self::Context) {
+    unsafe fn set_current_thread_context(context: *const Self::Context) {
         hal()
             .current_context
             .store(context as *mut _, Ordering::SeqCst);

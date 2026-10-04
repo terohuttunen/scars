@@ -466,7 +466,7 @@ impl CoreController for RISCV32 {
         Self::pend_service_call()
     }
 
-    fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+    unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
         unsafe { _start_first_thread(idle_context as *mut _) }
     }
 
@@ -494,7 +494,7 @@ impl CoreController for RISCV32 {
         unsafe { riscv::asm::wfi() };
     }
 
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
         let rval: usize;
         unsafe {
             asm!(
@@ -513,7 +513,7 @@ impl CoreController for RISCV32 {
         unsafe { &*CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) }
     }
 
-    fn set_current_thread_context(context: *const Self::Context) {
+    unsafe fn set_current_thread_context(context: *const Self::Context) {
         CURRENT_THREAD_CONTEXT.store(context as *mut _, Ordering::SeqCst);
     }
 

@@ -14,7 +14,8 @@ type Hal = khal::HAL;
 #[test_case]
 fn reset_clears_peripheral_state() {
     // Dirty some state, then confirm reset returns the clean defaults.
-    <Hal as InterruptController>::set_interrupt_threshold(Some(5));
+    // SAFETY: the tests run in the idle context, which holds no ceiling.
+    unsafe { <Hal as InterruptController>::set_interrupt_threshold(Some(5)) };
     khal::pend_interrupt(7);
     khal::reset();
 
@@ -30,7 +31,8 @@ fn reset_clears_peripheral_state() {
 #[test_case]
 fn pending_priority_and_enable_are_observable() {
     khal::reset();
-    <Hal as InterruptController>::set_interrupt_priority(3, 5);
+    // SAFETY: no handler is attached to line 3.
+    unsafe { <Hal as InterruptController>::set_interrupt_priority(3, 5) };
     <Hal as InterruptController>::enable_interrupt(3);
     khal::pend_interrupt(3);
 
@@ -46,13 +48,15 @@ fn pending_priority_and_enable_are_observable() {
 #[test_case]
 fn threshold_round_trips() {
     khal::reset();
-    <Hal as InterruptController>::set_interrupt_threshold(Some(4));
+    // SAFETY: the tests run in the idle context, which holds no ceiling.
+    unsafe { <Hal as InterruptController>::set_interrupt_threshold(Some(4)) };
     assert_eq!(
         <Hal as InterruptController>::get_interrupt_threshold(),
         Some(4)
     );
     assert_eq!(khal::state().threshold, Some(4));
-    <Hal as InterruptController>::set_interrupt_threshold(None);
+    // SAFETY: as above.
+    unsafe { <Hal as InterruptController>::set_interrupt_threshold(None) };
     assert_eq!(
         <Hal as InterruptController>::get_interrupt_threshold(),
         None

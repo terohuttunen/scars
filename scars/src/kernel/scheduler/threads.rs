@@ -341,7 +341,10 @@ impl RawScheduler {
             tracing::system_idle();
         }
 
-        set_current_thread_context(new.context.as_ptr());
+        // SAFETY: `new` is a `'static` thread, whose context stays in
+        // place while it is current; `pkey` holds this core's preempt
+        // lock.
+        unsafe { set_current_thread_context(new.context.as_ptr()) };
         let old = core::mem::replace(self.current_thread_mut(), new);
 
         tracing::thread_exec_end(old.as_thread_ref());

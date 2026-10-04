@@ -54,37 +54,58 @@ fn check_wait_context() {
 #[cfg(feature = "multithreading")]
 pub fn thread_yield() {
     check_wait_context();
-    let _ = syscall(SYSCALL_ID_YIELD, 0, 0, 0);
+    // SAFETY: `SYSCALL_ID_YIELD` takes no argument.
+    let _ = unsafe { syscall(SYSCALL_ID_YIELD, 0, 0, 0) };
 }
 
 /// Wait for the events `wait_events` names. Thread only, with
 /// interrupts enabled and the threshold unmasked; raises
 /// `InterruptHandlerViolation` from an interrupt handler and
 /// `BlockingForbidden` otherwise.
+///
+/// # Safety
+/// `wait_events` points at a live `WaitEvents` that nothing else
+/// references until the call returns.
 #[cfg(feature = "multithreading")]
-pub(crate) fn thread_wait_event(wait_events: *mut crate::WaitEvents) {
+pub(crate) unsafe fn thread_wait_event(wait_events: *mut crate::WaitEvents) {
     check_wait_context();
-    syscall(SYSCALL_ID_WAIT_EVENT as usize, wait_events as usize, 0, 0);
+    // SAFETY: the wait id takes the `WaitEvents` alone, which the
+    // caller's contract keeps live for the call.
+    unsafe { syscall(SYSCALL_ID_WAIT_EVENT as usize, wait_events as usize, 0, 0) };
 }
 
 /// Test the wait without suspending, whatever the context's options
 /// say. Checks its caller as `thread_wait_event` does.
+///
+/// # Safety
+/// As [`thread_wait_event`].
 #[cfg(feature = "multithreading")]
-pub(crate) fn thread_try_wait_event(wait_events: *mut crate::WaitEvents) {
+pub(crate) unsafe fn thread_try_wait_event(wait_events: *mut crate::WaitEvents) {
     check_wait_context();
-    syscall(SYSCALL_ID_TRY_WAIT_EVENT, wait_events as usize, 0, 0);
+    // SAFETY: as in `thread_wait_event`.
+    unsafe { syscall(SYSCALL_ID_TRY_WAIT_EVENT, wait_events as usize, 0, 0) };
 }
 
 /// `thread_wait_event`, bounded by `deadline`.
+///
+/// # Safety
+/// As [`thread_wait_event`].
 #[cfg(feature = "multithreading")]
-pub(crate) fn thread_wait_event_until(wait_events: *mut crate::WaitEvents, deadline: Instant) {
+pub(crate) unsafe fn thread_wait_event_until(
+    wait_events: *mut crate::WaitEvents,
+    deadline: Instant,
+) {
     check_wait_context();
-    syscall(
-        SYSCALL_ID_WAIT_EVENT_UNTIL,
-        wait_events as usize,
-        (deadline.tick >> 32) as usize,
-        deadline.tick as u32 as usize,
-    );
+    // SAFETY: the bounded wait id takes the `WaitEvents`, live as in
+    // `thread_wait_event`, and the deadline's two halves.
+    unsafe {
+        syscall(
+            SYSCALL_ID_WAIT_EVENT_UNTIL,
+            wait_events as usize,
+            (deadline.tick >> 32) as usize,
+            deadline.tick as u32 as usize,
+        )
+    };
 }
 
 /// Block the calling thread for `duration`; see `delay_until`. A
@@ -102,12 +123,15 @@ pub fn delay(duration: Duration) {
 #[cfg(feature = "multithreading")]
 pub fn delay_until(time: Instant) {
     check_wait_context();
-    let _ = syscall(
-        SYSCALL_ID_DELAY_UNTIL,
-        (time.tick >> 32) as usize,
-        time.tick as u32 as usize,
-        0,
-    );
+    // SAFETY: the delay id takes the deadline's two halves.
+    let _ = unsafe {
+        syscall(
+            SYSCALL_ID_DELAY_UNTIL,
+            (time.tick >> 32) as usize,
+            time.tick as u32 as usize,
+            0,
+        )
+    };
 }
 
 struct FaultWrapper<'a> {
@@ -127,12 +151,16 @@ pub fn runtime_error(error: &dyn Fault) -> ! {
     }
 
     let wrapper = FaultWrapper { error };
-    let _ = syscall(
-        SYSCALL_ID_RUNTIME_ERROR,
-        &wrapper as *const _ as usize,
-        0,
-        0,
-    );
+    // SAFETY: the runtime-error id takes the `FaultWrapper`, which lives
+    // in this frame; the call does not return to it.
+    let _ = unsafe {
+        syscall(
+            SYSCALL_ID_RUNTIME_ERROR,
+            &wrapper as *const _ as usize,
+            0,
+            0,
+        )
+    };
     unreachable!();
 }
 

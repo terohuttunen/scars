@@ -87,7 +87,7 @@
 //!
 //! 3. First thread execution:
 //!    ```rust
-//!    fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+//!    unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
 //!        // Initialize thread context
 //!        // Set up stack and registers
 //!        // Start execution
@@ -202,15 +202,15 @@
 //!         0
 //!     }
 //!
-//!     fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+//!     unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
 //!         0
 //!     }
 //!
-//!     fn claim_interrupt() -> Self::InterruptClaim {
+//!     unsafe fn claim_interrupt() -> Self::InterruptClaim {
 //!         InterruptClaim { interrupt_number: 0 }
 //!     }
 //!
-//!     fn complete_interrupt(claim: Self::InterruptClaim) {
+//!     unsafe fn complete_interrupt(claim: Self::InterruptClaim) {
 //!     }
 //!
 //!     fn enable_interrupt(interrupt_number: u16) {
@@ -223,7 +223,7 @@
 //!         0
 //!     }
 //!
-//!     fn set_interrupt_threshold(threshold: u8) {
+//!     unsafe fn set_interrupt_threshold(threshold: u8) {
 //!     }
 //!
 //!     fn interrupt_status() -> bool {
@@ -261,7 +261,7 @@
 //!
 //!     fn pend_service_call_on(_core: u8) {}
 //!
-//!     fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+//!     unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
 //!         loop {}
 //!     }
 //!
@@ -283,7 +283,7 @@
 //!     fn on_idle() {
 //!     }
 //!
-//!     fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
+//!     unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
 //!         0
 //!     }
 //!
@@ -291,7 +291,7 @@
 //!         core::ptr::null()
 //!     }
 //!
-//!     fn set_current_thread_context(context: *const Self::Context) {
+//!     unsafe fn set_current_thread_context(context: *const Self::Context) {
 //!     }
 //! }
 //!
@@ -383,7 +383,13 @@ pub trait InterruptController: Sync {
     /// # Returns
     ///
     /// The previous priority level of the interrupt as a `u8`.
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8;
+    ///
+    /// # Safety
+    ///
+    /// The line has no attached handler, or `prio` is the priority of
+    /// the handler attached to it: a ceiling excludes the handlers at or
+    /// below it by their priorities.
+    unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8;
 
     /// Claims the highest priority pending interrupt.
     ///
@@ -394,20 +400,30 @@ pub trait InterruptController: Sync {
     /// # Example
     ///
     /// ```rust
-    /// let claim = hal.claim_interrupt();
+    /// let claim = unsafe { hal.claim_interrupt() };
     /// // handle the interrupt
-    /// hal.complete_interrupt(claim);
+    /// unsafe { hal.complete_interrupt(claim) };
     /// ```
     ///
     /// The claim object contains the interrupt number of the claimed interrupt.
-    fn claim_interrupt() -> Self::InterruptClaim;
+    ///
+    /// # Safety
+    ///
+    /// Called once per interrupt taken, at the entry of its dispatch; the
+    /// claim passes to [`complete_interrupt`] at the end of that dispatch.
+    unsafe fn claim_interrupt() -> Self::InterruptClaim;
 
     /// Completes the interrupt handling for the specified claim.
     ///
     /// # Arguments
     ///
     /// * `claim` - The claim object returned by [`claim_interrupt`].
-    fn complete_interrupt(claim: Self::InterruptClaim);
+    ///
+    /// # Safety
+    ///
+    /// `claim` is the claim of the dispatch this call ends: the last one
+    /// taken on this core and not yet completed.
+    unsafe fn complete_interrupt(claim: Self::InterruptClaim);
 
     /// Enables the specified interrupt.
     ///
@@ -436,7 +452,13 @@ pub trait InterruptController: Sync {
     /// `None` blocks no interrupt. The service call and the kernel
     /// alarm run at the lowest priority, so every `Some` blocks them
     /// too.
-    fn set_interrupt_threshold(threshold: Option<u8>);
+    ///
+    /// # Safety
+    ///
+    /// `threshold` is no lower than the interrupt ceiling held by the
+    /// context that runs on this core when the call returns: a lower one
+    /// services handlers that ceiling excludes.
+    unsafe fn set_interrupt_threshold(threshold: Option<u8>);
 
     /// Returns the current interrupt status.
     ///
@@ -639,7 +661,13 @@ pub trait CoreController: Sync {
     /// # Returns
     ///
     /// This function never returns.
-    fn start_first_thread(idle_context: *mut Self::Context) -> !;
+    ///
+    /// # Safety
+    ///
+    /// `idle_context` points at the idle thread's context, initialized by
+    /// [`ContextInfo::init`] and valid for the rest of the program. Called
+    /// once per core, by its startup, after the kernel's initialization.
+    unsafe fn start_first_thread(idle_context: *mut Self::Context) -> !;
 
     /// Called when the kernel is aborted.
     ///
@@ -688,7 +716,13 @@ pub trait CoreController: Sync {
     /// # Returns
     ///
     /// The return value of the system call.
-    fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize;
+    ///
+    /// # Safety
+    ///
+    /// The arguments are the ones the kernel's syscall handler takes for
+    /// `id`: a pointer argument points at a live value of the type `id`
+    /// names, which nothing else accesses until the call returns.
+    unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize;
 
     fn current_thread_context() -> *const Self::Context;
 
@@ -697,7 +731,12 @@ pub trait CoreController: Sync {
     /// # Arguments
     ///
     /// * `context` - The context of the current thread.
-    fn set_current_thread_context(context: *const Self::Context);
+    ///
+    /// # Safety
+    ///
+    /// `context` points at the context of the thread that runs on this
+    /// core from the call on, valid while that thread is current.
+    unsafe fn set_current_thread_context(context: *const Self::Context);
 
     /// Pend a service call for deferred kernel operations.
     ///

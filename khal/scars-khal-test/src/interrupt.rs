@@ -67,7 +67,7 @@ impl InterruptController for TestHal {
         hal().priority[interrupt_number as usize].load(Ordering::SeqCst)
     }
 
-    fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
+    unsafe fn set_interrupt_priority(interrupt_number: u16, prio: u8) -> u8 {
         hal().priority[interrupt_number as usize].swap(prio, Ordering::SeqCst)
     }
 
@@ -77,14 +77,14 @@ impl InterruptController for TestHal {
     }
 
     #[inline(always)]
-    fn set_interrupt_threshold(threshold: Option<u8>) {
+    unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
         hal().threshold.store(
             threshold.map_or(0, |threshold| threshold + 1),
             Ordering::SeqCst,
         );
     }
 
-    fn claim_interrupt() -> InterruptClaim {
+    unsafe fn claim_interrupt() -> InterruptClaim {
         let interrupt_number = find_runnable().expect("claim_interrupt with no runnable IRQ");
         let ic = hal();
         ic.pending
@@ -97,7 +97,7 @@ impl InterruptController for TestHal {
         }
     }
 
-    fn complete_interrupt(claim: InterruptClaim) {
+    unsafe fn complete_interrupt(claim: InterruptClaim) {
         hal()
             .threshold
             .store(claim.restore_threshold, Ordering::SeqCst);
