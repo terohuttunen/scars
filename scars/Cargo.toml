@@ -353,6 +353,10 @@ name = "fault_attach_twice"
 harness = false
 
 [[test]]
+name = "fault_attach_kernel_line"
+harness = false
+
+[[test]]
 name = "fault_sleep_foreign_waker"
 harness = false
 required-features = ["async"]

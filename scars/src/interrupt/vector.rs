@@ -1,6 +1,6 @@
 use super::{InterruptNumber, MAX_INTERRUPT_NUMBER, RawInterruptHandler, in_interrupt};
 use crate::cell::LockedCell;
-use crate::kernel::hal::{CoreId, NUM_CORES};
+use crate::kernel::hal::{CoreId, KERNEL_INTERRUPTS, NUM_CORES};
 use crate::sync::lock::interrupt_lock::{CoreInterruptLock, CoreInterruptLockKey};
 
 /// The interrupt vectors of every core, one table per core. `get` and
@@ -31,11 +31,16 @@ impl VectorTable {
         self.0[key.core.as_usize()].as_array_of_cells()[number as usize].get(key)
     }
 
-    /// Raises `InterruptHandlerViolation` from interrupt context, and
-    /// `InterruptAlreadyAttached` if the entry for `number` is not empty.
+    /// Raises `InterruptHandlerViolation` from interrupt context,
+    /// `KernelInterrupt` if `number` is one of the khal's
+    /// `KERNEL_INTERRUPTS`, and `InterruptAlreadyAttached` if the entry for
+    /// `number` is not empty.
     fn set(&self, number: InterruptNumber, key: CoreInterruptLockKey<'_>, vector: InterruptVector) {
         if in_interrupt() {
             crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+        }
+        if KERNEL_INTERRUPTS.contains(&number) {
+            crate::runtime_error!(RuntimeError::KernelInterrupt { number });
         }
         let entry = &self.0[key.core.as_usize()].as_array_of_cells()[number as usize];
         // Under the interrupt lock `key` proves held: another `set` of
@@ -81,8 +86,10 @@ pub(crate) unsafe fn get_dispatched_vector(number: InterruptNumber) -> Interrupt
 }
 
 /// Set the interrupt vector for `number` on the core named by `key`.
-/// Raises `InterruptHandlerViolation` from interrupt context, and
-/// `InterruptAlreadyAttached` if `number` has a vector on that core.
+/// Raises `InterruptHandlerViolation` from interrupt context,
+/// `KernelInterrupt` if `number` is one of the khal's
+/// `KERNEL_INTERRUPTS`, and `InterruptAlreadyAttached` if `number` has a
+/// vector on that core.
 pub(crate) fn set_interrupt_vector(
     number: InterruptNumber,
     key: CoreInterruptLockKey<'_>,

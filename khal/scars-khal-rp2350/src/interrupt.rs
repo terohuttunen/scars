@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32};
 use scars_arch_cortex_m::nvic;
 use scars_khal::{CoreController, GetInterruptNumber, InterruptController};
 
-use crate::{PRIO_BITS, RP2350, sio_cpuid};
+use crate::{PRIO_BITS, RP2350, pac, sio_cpuid};
 
 pub struct InterruptClaim {
     interrupt_number: u8,
@@ -24,6 +24,12 @@ impl GetInterruptNumber for InterruptClaim {
 impl InterruptController for RP2350 {
     const MAX_INTERRUPT_PRIORITY: usize = nvic::Nvic::<PRIO_BITS>::MAX_INTERRUPT_PRIORITY as usize;
     const MAX_INTERRUPT_NUMBER: usize = MAX_INTERRUPT_NUMBER;
+    /// The kernel alarm's line of each core and the cross-core doorbell.
+    const KERNEL_INTERRUPTS: &'static [u16] = &[
+        pac::Interrupt::TIMER0_IRQ_0 as u16,
+        pac::Interrupt::TIMER0_IRQ_1 as u16,
+        pac::Interrupt::SIO_IRQ_BELL as u16,
+    ];
     type InterruptClaim = InterruptClaim;
 
     #[inline]

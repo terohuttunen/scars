@@ -62,7 +62,7 @@
 //! #[define_opaque(TickF, ReaderF)]
 //! fn init() {
 //!     // At the ceiling: the section excludes the reader's section.
-//!     TICK.init(Interrupt::TIM2 as u16)
+//!     TICK.init(Interrupt::TIM3 as u16)
 //!         .attach(|| CeilingLock::<CEILING>::with(|key| SAMPLES.set(key, SAMPLES.get(key) + 1)))
 //!         .enable();
 //!

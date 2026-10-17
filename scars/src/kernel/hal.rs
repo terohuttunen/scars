@@ -30,6 +30,8 @@ pub type HardwareFault = <kernel_hal::HAL as CoreController>::HardwareError;
 #[allow(dead_code)]
 pub const MAX_INTERRUPT_NUMBER: usize =
     <kernel_hal::HAL as InterruptController>::MAX_INTERRUPT_NUMBER;
+pub(crate) const KERNEL_INTERRUPTS: &[u16] =
+    <kernel_hal::HAL as InterruptController>::KERNEL_INTERRUPTS;
 #[allow(dead_code)]
 pub const MAX_INTERRUPT_PRIORITY: usize =
     <kernel_hal::HAL as InterruptController>::MAX_INTERRUPT_PRIORITY;

@@ -184,6 +184,7 @@ pub fn pend_interrupt(n: u16) {
 impl InterruptController for Simulator {
     const MAX_INTERRUPT_PRIORITY: usize = 7;
     const MAX_INTERRUPT_NUMBER: usize = 31;
+    const KERNEL_INTERRUPTS: &'static [u16] = &[];
     type InterruptClaim = InterruptClaim;
 
     fn get_interrupt_priority(interrupt_number: u16) -> u8 {

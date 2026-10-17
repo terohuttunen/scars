@@ -347,8 +347,10 @@ impl RawInterruptHandler {
 
     /// Set the interrupt's vector, with this handler as the vector's
     /// context, and its priority. Raises `InterruptHandlerViolation` from
-    /// interrupt context, and `InterruptAlreadyAttached` if the line has
-    /// a vector on `CORE`; either leaves the line's priority unchanged.
+    /// interrupt context, `KernelInterrupt` if the line is one of the
+    /// khal's `KERNEL_INTERRUPTS`, and `InterruptAlreadyAttached` if the
+    /// line has a vector on `CORE`; each leaves the line's priority
+    /// unchanged.
     ///
     /// # Safety
     /// `handler_ptr` must be the wrapper for the closure type at

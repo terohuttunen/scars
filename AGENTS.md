@@ -147,6 +147,10 @@ channel, so `test` and `bench` skip the board.
    code, at the bottom of SRAM and RAM above it. The STM32F4 khal ships
    it as `memory-<chip>-ram.x`; the STM32H7 khal generates it. A board on
    such a khal sets `ram = true` (see RAM images).
+7. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every
+   interrupt number it dispatches to the kernel itself: the alarm's line,
+   a cross-core doorbell. Attaching a handler to one raises
+   `RuntimeError::KernelInterrupt`.
 
 ### Adding an example
 

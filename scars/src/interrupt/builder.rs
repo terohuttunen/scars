@@ -110,8 +110,9 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S>
     /// vector and priority. The interrupt stays disabled until
     /// [`InterruptHandlerHandle::enable`]. Thread context and `init`
     /// only: raises `InterruptHandlerViolation` from an interrupt or event
-    /// handler. Raises `InterruptAlreadyAttached` if another handler is
-    /// attached to the interrupt on `CORE`.
+    /// handler. Raises `KernelInterrupt` if the interrupt is one the khal
+    /// dispatches to the kernel itself, and `InterruptAlreadyAttached` if
+    /// another handler is attached to the interrupt on `CORE`.
     pub fn attach(self, closure: F) -> InterruptHandlerHandle<PRIO, CORE> {
         self.closure.write(closure);
         // SAFETY: `closure_wrapper` is the wrapper for `F`, and the

@@ -196,6 +196,7 @@
 //! impl InterruptController for MyHardware {
 //!     const MAX_INTERRUPT_PRIORITY: usize = 7;
 //!     const MAX_INTERRUPT_NUMBER: usize = 32;
+//!     const KERNEL_INTERRUPTS: &'static [u16] = &[];
 //!     type InterruptClaim = InterruptClaim;
 //!
 //!     fn get_interrupt_priority(interrupt_number: u16) -> u8 {
@@ -359,6 +360,12 @@ pub trait InterruptController: Sync {
     /// This constant defines the highest possible interrupt number.
     /// This has effect on the sizes of internal kernel data structures.
     const MAX_INTERRUPT_NUMBER: usize;
+
+    /// The interrupt numbers the khal dispatches to the kernel itself, on
+    /// any core: the kernel alarm's line, a cross-core doorbell. Each
+    /// stays at the priority the khal gives it, and the kernel attaches
+    /// no interrupt handler to it.
+    const KERNEL_INTERRUPTS: &'static [u16];
 
     type InterruptClaim: GetInterruptNumber;
 

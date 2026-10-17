@@ -12,8 +12,9 @@ use scars::prelude::*;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
 
-/// An interrupt number every khal accepts.
-const LINE: u16 = 1;
+/// An interrupt number every khal accepts and none takes for the
+/// kernel.
+const LINE: u16 = 2;
 
 type FirstF = impl InterruptHandlerFn;
 type SecondF = impl InterruptHandlerFn;

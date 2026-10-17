@@ -241,8 +241,8 @@ impl HardwareAbstractionLayer for STM32H7 {
             };
 
             (*hal).setup_clock();
-            // SAFETY: TIM2 is the kernel alarm's line, which no handler is
-            // attached to.
+            // SAFETY: TIM2 is the kernel alarm's line, in
+            // `KERNEL_INTERRUPTS`, which no handler is attached to.
             <Self as InterruptController>::set_interrupt_priority(pac::Interrupt::TIM2 as u16, 0);
         }
     }
@@ -263,6 +263,8 @@ impl GetInterruptNumber for InterruptClaim {
 impl InterruptController for STM32H7 {
     const MAX_INTERRUPT_PRIORITY: usize = nvic::Nvic::<PRIO_BITS>::MAX_INTERRUPT_PRIORITY as usize;
     const MAX_INTERRUPT_NUMBER: usize = MAX_INTERRUPT_NUMBER;
+    /// TIM2, the kernel alarm's line.
+    const KERNEL_INTERRUPTS: &'static [u16] = &[pac::Interrupt::TIM2 as u16];
     type InterruptClaim = InterruptClaim;
 
     #[inline]

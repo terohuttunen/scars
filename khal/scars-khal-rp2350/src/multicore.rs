@@ -187,7 +187,7 @@ unsafe extern "C" fn core1_entry() -> ! {
     nvic::enable(pac::Interrupt::SIO_IRQ_BELL as u16);
     nvic::enable(pac::Interrupt::TIMER0_IRQ_1 as u16);
     // SAFETY: the doorbell and this core's alarm are the khal's own
-    // lines; no handler is attached to them.
+    // lines, in `KERNEL_INTERRUPTS`, which no handler is attached to.
     unsafe {
         <RP2350 as InterruptController>::set_interrupt_priority(
             pac::Interrupt::SIO_IRQ_BELL as u16,

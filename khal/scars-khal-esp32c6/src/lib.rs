@@ -110,8 +110,8 @@ impl HardwareAbstractionLayer for Esp32C6 {
             // masks: the kernel alarm runs at the lowest priority, and
             // its trap preempts no handler.
             Self::map_source(SYSTIMER_TARGET0_SOURCE, ALARM_CPU_INT);
-            // SAFETY: the alarm's CPU line, which no handler is attached
-            // to.
+            // SAFETY: the alarm's CPU line, in `KERNEL_INTERRUPTS`, which no
+            // handler is attached to.
             Self::set_interrupt_priority(ALARM_CPU_INT, 0);
             Self::enable_interrupt(ALARM_CPU_INT);
         }
@@ -367,6 +367,8 @@ impl InterruptController for Esp32C6 {
     /// line through [`Esp32C6::map_source`]. Lines 0, 3, 4 and 7 are the
     /// core-local interrupts, for which the controller calls panic.
     const MAX_INTERRUPT_NUMBER: usize = 31;
+    /// The kernel alarm's line.
+    const KERNEL_INTERRUPTS: &'static [u16] = &[ALARM_CPU_INT];
     type InterruptClaim = InterruptClaim;
 
     #[inline(always)]

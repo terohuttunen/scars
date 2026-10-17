@@ -65,6 +65,12 @@ pub enum RuntimeError {
     #[fault("Interrupt {number} already has a handler attached")]
     InterruptAlreadyAttached { number: u16 },
 
+    /// Attempt to attach an interrupt handler to a line the khal
+    /// dispatches to the kernel itself, one of
+    /// `InterruptController::KERNEL_INTERRUPTS`.
+    #[fault("Interrupt {number} is the kernel's")]
+    KernelInterrupt { number: u16 },
+
     /// Attempt to block while holding the preempt lock, or to wait,
     /// delay or yield with interrupts disabled or an interrupt ceiling
     /// held. The preempt lock holds off the service call that commits a

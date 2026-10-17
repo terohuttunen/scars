@@ -70,6 +70,7 @@ impl GetInterruptNumber for InterruptClaim {
 impl InterruptController for E310x {
     const MAX_INTERRUPT_PRIORITY: usize = 6;
     const MAX_INTERRUPT_NUMBER: usize = 52;
+    const KERNEL_INTERRUPTS: &'static [u16] = &[];
     type InterruptClaim = InterruptClaim;
 
     /// A scars priority `p` is PLIC priority `p + 1`: PLIC priority 0
