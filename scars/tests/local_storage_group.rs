@@ -1,11 +1,10 @@
-//! Two event handlers and an executor share a storage group: the
-//! executor and one handler join by the group static, the other handler
-//! by the first handler's handle. The handlers name the executor with
-//! `with_executor`. The task is spawned through the executor's handle.
-//! Each handler forwards an event to the executor through
-//! `LocalExecutor::borrow()`, and the task takes them in turn. A cell the
-//! first handler's builder linked is read by the second handler and by
-//! the task through the running context.
+//! Two event handlers and an executor share a storage group. The group's
+//! builder links a cell; the executor and both handlers join the built
+//! group, and the handlers name the executor with `with_executor`. The
+//! task is spawned through the executor's handle. Each handler forwards
+//! an event to the executor through `LocalExecutor::borrow()`, and the
+//! task takes them in turn. The group's cell is read by the second
+//! handler and by the task through the running context.
 #![no_std]
 #![no_main]
 #![feature(type_alias_impl_trait)]
@@ -37,17 +36,17 @@ static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
 #[scars::init]
 #[define_opaque(FirstF, SecondF, TaskF)]
 fn init() {
-    let executor = EXECUTOR.init().share_storage_with(&IO).build();
+    let io = IO.init().with_const_local(&TAG).build();
+    let executor = EXECUTOR.init().share_storage_with(io).build();
 
     let first = FIRST_HANDLER
         .init()
-        .with_const_local(&TAG)
-        .share_storage_with(&IO)
+        .share_storage_with(io)
         .with_executor(&executor)
         .attach(|| LocalExecutor::borrow().send_events(FIRST));
     let second = SECOND_HANDLER
         .init()
-        .share_storage_with(&first)
+        .share_storage_with(io)
         .with_executor(&executor)
         .attach(|| {
             assert_eq!(LocalStorage::get::<Tag>(), Some(Tag(42)));

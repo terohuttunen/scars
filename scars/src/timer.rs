@@ -26,7 +26,7 @@
 //! Closures run in the handler's interrupt context at `PRIO`, mutually
 //! exclusive with each other and with the set's own bookkeeping, and may
 //! not block. They see the handler's local storage: the builder links
-//! cells into it and joins storage groups, as a handler's builder does.
+//! cells into it or joins a storage group, as a handler's builder does.
 //!
 //! ```rust,ignore
 //! type TimersF = impl TimerTuple;
@@ -49,13 +49,16 @@ use crate::cell::LockedCell;
 use crate::events::{Events, raw::RawEventHandler, sender::EventReceiver};
 use crate::kernel::hal::{self, CoreId};
 use crate::kernel::scheduler::EventTimer;
-use crate::local::{ConstLocalCell, LocalCell, SharedStorageProvider};
+use crate::local::{
+    ConstLocalCell, Joined, Linked, LocalCell, OwnStorage, SharedStorage, Unlinked,
+};
 use crate::priority::Priority;
 use crate::sync::CoreInterruptLock;
 use crate::task::EventHandlerExecutorHandle;
 use crate::time::Instant;
 use crate::tuple::for_each_arity;
 use core::cell::UnsafeCell;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
 use static_cell::ConstStaticCell;
@@ -266,7 +269,10 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
         let raw = self.raw.take();
         // SAFETY: the set stays in its static cell.
         unsafe { raw.init() };
-        TimerSetBuilder { raw }
+        TimerSetBuilder {
+            raw,
+            _storage: PhantomData,
+        }
     }
 }
 
@@ -288,50 +294,71 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSet<PRIO, F
 #[cfg(doctest)]
 struct NewRejectsPrio;
 
-/// Configures a [`TimerSet`] between `init` and `attach`.
+/// Configures a [`TimerSet`] between `init` and `attach`. `S` is the
+/// storage state: the builder links cells into the set's storage or
+/// joins a storage group, never both.
 #[must_use = "a claimed set has no timers until `attach`"]
 pub struct TimerSetBuilder<
     const PRIO: Priority,
     Fns: TimerTuple,
     const CORE: CoreId = { CoreId::DEFAULT },
+    S = Unlinked,
 > {
     raw: &'static mut RawTimerSet<Fns>,
+    _storage: PhantomData<S>,
 }
 
 impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<PRIO, Fns, CORE> {
-    /// Initialize `cell` with `init` and link it into the set's storage
-    /// group. Panics if the group holds an entry of type `T`. `init`
-    /// runs in the calling context and its value moves to the handler's.
+    /// Join `group`: the set's closures resolve every entry through the
+    /// group's list. See [`crate::local`].
+    pub fn share_storage_with(
+        self,
+        group: SharedStorage<PRIO, CORE>,
+    ) -> TimerSetBuilder<PRIO, Fns, CORE, Joined> {
+        self.raw.handler.local_storage().join(group.storage());
+        self.into_state()
+    }
+}
+
+impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId, S: OwnStorage>
+    TimerSetBuilder<PRIO, Fns, CORE, S>
+{
+    /// Initialize `cell` with `init` and link it into the set's storage.
+    /// Panics if the storage holds an entry of type `T`. `init` runs in
+    /// the calling context and its value moves to the handler's.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
-    ) -> Self {
+    ) -> TimerSetBuilder<PRIO, Fns, CORE, Linked> {
         self.raw
             .handler
             .local_storage()
             .head()
             .put_init_with(cell, init);
-        self
+        self.into_state()
     }
 
-    /// Take `cell` and link it into the set's storage group. Panics if
-    /// the group holds an entry of type `T`.
-    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+    /// Take `cell` and link it into the set's storage. Panics if the
+    /// storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(
+        self,
+        cell: &'static ConstLocalCell<T>,
+    ) -> TimerSetBuilder<PRIO, Fns, CORE, Linked> {
         self.raw.handler.local_storage().head().put_take(cell);
-        self
+        self.into_state()
     }
+}
 
-    /// Join `provider`'s storage group: the entries of the set's group
-    /// and of `provider`'s merge into one namespace, which every member
-    /// of either resolves to from then on. Panics if both groups hold an
-    /// entry of the same type. See [`crate::local`].
-    pub fn share_storage_with<S: SharedStorageProvider<PRIO, CORE>>(self, provider: S) -> Self {
-        self.raw
-            .handler
-            .local_storage()
-            .share_with(provider.shared_storage().storage());
-        self
+impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId, S>
+    TimerSetBuilder<PRIO, Fns, CORE, S>
+{
+    /// The builder in storage state `T`.
+    fn into_state<T>(self) -> TimerSetBuilder<PRIO, Fns, CORE, T> {
+        TimerSetBuilder {
+            raw: self.raw,
+            _storage: PhantomData,
+        }
     }
 
     /// Make `executor` the one that
@@ -378,6 +405,47 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<
 /// ```
 #[cfg(doctest)]
 struct WithLocalTakesSend;
+
+/// `TimerSetBuilder` links cells into its own storage or joins a storage
+/// group, never both.
+///
+/// ```compile_fail,E0599
+/// #![no_std]
+///
+/// use scars::local::{ConstLocalCell, SharedStorage};
+/// use scars::time::Instant;
+/// use scars::timer::TimerSetBuilder;
+/// use scars::{CoreId, Priority};
+///
+/// static CELL: ConstLocalCell<u32> = ConstLocalCell::new(0);
+///
+/// fn build(
+///     builder: TimerSetBuilder<{ Priority::interrupt(1) }, (fn(Instant) -> Option<Instant>,)>,
+///     group: SharedStorage<{ Priority::interrupt(1) }, { CoreId::DEFAULT }>,
+/// ) {
+///     let _ = builder.with_const_local(&CELL).share_storage_with(group);
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// #![no_std]
+///
+/// use scars::local::{ConstLocalCell, SharedStorage};
+/// use scars::time::Instant;
+/// use scars::timer::TimerSetBuilder;
+/// use scars::{CoreId, Priority};
+///
+/// static CELL: ConstLocalCell<u32> = ConstLocalCell::new(0);
+///
+/// fn build(
+///     builder: TimerSetBuilder<{ Priority::interrupt(1) }, (fn(Instant) -> Option<Instant>,)>,
+///     group: SharedStorage<{ Priority::interrupt(1) }, { CoreId::DEFAULT }>,
+/// ) {
+///     let _ = builder.share_storage_with(group).with_const_local(&CELL);
+/// }
+/// ```
+#[cfg(doctest)]
+struct LinksOrJoins;
 
 /// Handler body: a [`dispatch_pass`] over the set's slots, running the
 /// closures from `fns`.
@@ -655,12 +723,12 @@ mod tests {
     type ReachF = impl TimerTuple;
 
     /// A set that named an executor with `with_executor` reaches it from
-    /// a timer closure through `LocalExecutor::borrow`, and a cell the
-    /// set's builder linked through `LocalStorage`.
+    /// a timer closure through `LocalExecutor::borrow`, and a cell of the
+    /// group it joined through `LocalStorage`.
     #[test_case]
     #[define_opaque(ReachF)]
     fn a_closure_reaches_the_group_of_the_set() {
-        use crate::local::{ConstLocalCell, LocalExecutor, LocalStorage};
+        use crate::local::{ConstLocalCell, LocalExecutor, LocalStorage, StorageGroup};
         use crate::task::EventHandlerExecutor;
 
         #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -670,12 +738,14 @@ mod tests {
         static SEEN: AtomicU32 = AtomicU32::new(0);
         static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
         static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
+        static GROUP: StorageGroup<PRIO> = StorageGroup::new();
         static SET: TimerSet<PRIO, ReachF> = TimerSet::new();
 
+        let group = GROUP.init().with_const_local(&TAG).build();
         let executor = EXECUTOR.init().build();
         let (timer,) = SET
             .init()
-            .with_const_local(&TAG)
+            .share_storage_with(group)
             .with_executor(&executor)
             .attach((|_| {
                 SEEN.store(LocalStorage::get::<Tag>().unwrap().0, Ordering::SeqCst);

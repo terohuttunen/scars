@@ -15,10 +15,10 @@ use crate::events::{EXECUTOR_WAKEUP_EVENT, Events, raw::RawEventHandler, sender:
 use crate::kernel::hal::CoreId;
 use crate::kernel::scheduler::EventTimer;
 use crate::local::{
-    ConstLocalCell, LocalCell, LocalStorage, SharedStorage, SharedStorageProvider,
-    StorageGroupMember,
+    ConstLocalCell, Joined, Linked, LocalCell, LocalStorage, OwnStorage, SharedStorage, Unlinked,
 };
 use core::future::Future;
+use core::marker::PhantomData;
 use core::pin::Pin;
 use static_cell::ConstStaticCell;
 
@@ -285,54 +285,76 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutor<PRIO, CORE> 
 #[cfg(doctest)]
 struct NewRejectsPrio;
 
-/// Configures an [`EventHandlerExecutor`] between `init` and `build`.
+/// Configures an [`EventHandlerExecutor`] between `init` and `build`. `S`
+/// is the storage state: the builder links cells into the executor's
+/// storage or joins a storage group, never both.
 #[must_use = "a claimed executor is reached through the handle `build` returns"]
 pub struct EventHandlerExecutorBuilder<
     const PRIO: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
+    S = Unlinked,
 > {
     raw: &'static RawEventHandlerExecutor,
+    _storage: PhantomData<S>,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO, CORE> {
     pub(crate) fn new(raw: &'static RawEventHandlerExecutor) -> Self {
-        Self { raw }
+        Self {
+            raw,
+            _storage: PhantomData,
+        }
     }
 
+    /// Join `group`: the executor and its tasks resolve every
+    /// entry through the group's list. See [`crate::local`].
+    pub fn share_storage_with(
+        self,
+        group: SharedStorage<PRIO, CORE>,
+    ) -> EventHandlerExecutorBuilder<PRIO, CORE, Joined> {
+        self.raw.event_handler.local_storage.join(group.storage());
+        self.into_state()
+    }
+}
+
+impl<const PRIO: Priority, const CORE: CoreId, S: OwnStorage>
+    EventHandlerExecutorBuilder<PRIO, CORE, S>
+{
     /// Initialize `cell` with `init` and link it into the executor's
-    /// storage group. Panics if the group holds an entry of type `T`.
+    /// storage. Panics if the storage holds an entry of type `T`.
     /// `init` runs in the calling context and its value moves to the
     /// executor's.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
-    ) -> Self {
+    ) -> EventHandlerExecutorBuilder<PRIO, CORE, Linked> {
         self.raw
             .event_handler
             .local_storage
             .head()
             .put_init_with(cell, init);
-        self
+        self.into_state()
     }
 
-    /// Take `cell` and link it into the executor's storage group. Panics
-    /// if the group holds an entry of type `T`.
-    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+    /// Take `cell` and link it into the executor's storage. Panics if
+    /// the storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(
+        self,
+        cell: &'static ConstLocalCell<T>,
+    ) -> EventHandlerExecutorBuilder<PRIO, CORE, Linked> {
         self.raw.event_handler.local_storage.head().put_take(cell);
-        self
+        self.into_state()
     }
+}
 
-    /// Join `provider`'s storage group: the entries of the executor's
-    /// group and of `provider`'s merge into one namespace, which every
-    /// member of either resolves to from then on. Panics if both groups
-    /// hold an entry of the same type. See [`crate::local`].
-    pub fn share_storage_with<S: SharedStorageProvider<PRIO, CORE>>(self, provider: S) -> Self {
-        self.raw
-            .event_handler
-            .local_storage
-            .share_with(provider.shared_storage().storage());
-        self
+impl<const PRIO: Priority, const CORE: CoreId, S> EventHandlerExecutorBuilder<PRIO, CORE, S> {
+    /// The builder in storage state `T`.
+    fn into_state<T>(self) -> EventHandlerExecutorBuilder<PRIO, CORE, T> {
+        EventHandlerExecutorBuilder {
+            raw: self.raw,
+            _storage: PhantomData,
+        }
     }
 
     /// Return the executor's handle.
@@ -367,6 +389,45 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO,
 /// ```
 #[cfg(doctest)]
 struct WithLocalTakesSend;
+
+/// `EventHandlerExecutorBuilder` links cells into its own storage or joins
+/// a storage group, never both.
+///
+/// ```compile_fail,E0599
+/// #![no_std]
+///
+/// use scars::local::{ConstLocalCell, SharedStorage};
+/// use scars::task::EventHandlerExecutorBuilder;
+/// use scars::{CoreId, Priority};
+///
+/// static CELL: ConstLocalCell<u32> = ConstLocalCell::new(0);
+///
+/// fn build(
+///     builder: EventHandlerExecutorBuilder<{ Priority::interrupt(1) }>,
+///     group: SharedStorage<{ Priority::interrupt(1) }, { CoreId::DEFAULT }>,
+/// ) {
+///     let _ = builder.with_const_local(&CELL).share_storage_with(group);
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// #![no_std]
+///
+/// use scars::local::{ConstLocalCell, SharedStorage};
+/// use scars::task::EventHandlerExecutorBuilder;
+/// use scars::{CoreId, Priority};
+///
+/// static CELL: ConstLocalCell<u32> = ConstLocalCell::new(0);
+///
+/// fn build(
+///     builder: EventHandlerExecutorBuilder<{ Priority::interrupt(1) }>,
+///     group: SharedStorage<{ Priority::interrupt(1) }, { CoreId::DEFAULT }>,
+/// ) {
+///     let _ = builder.share_storage_with(group).with_const_local(&CELL);
+/// }
+/// ```
+#[cfg(doctest)]
+struct LinksOrJoins;
 
 /// Owner of a built [`EventHandlerExecutor`].
 pub struct EventHandlerExecutorHandle<
@@ -444,16 +505,6 @@ impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorHandle<PRIO, 
 /// ```
 #[cfg(doctest)]
 struct SpawnTakesSendOutput;
-
-// SAFETY: the executor runs at `PRIO` on `CORE`; every builder that joins
-// its group carries the same parameters.
-unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
-    for &EventHandlerExecutorHandle<PRIO, CORE>
-{
-    fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        SharedStorage::from_storage(self.raw().local_storage())
-    }
-}
 
 #[cfg(all(test, feature = "khal-test"))]
 mod tests {

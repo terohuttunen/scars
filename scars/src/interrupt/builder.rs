@@ -6,23 +6,28 @@
 use super::{InterruptHandler, InterruptHandlerFn, InterruptNumber, RawInterruptHandler};
 use crate::kernel::hal::CoreId;
 use crate::local::{
-    ConstLocalCell, LocalCell, SharedStorage, SharedStorageProvider, StorageGroupMember,
+    ConstLocalCell, Joined, Linked, LocalCell, OwnStorage, SharedStorage, Unlinked,
 };
 use crate::priority::Priority;
 use crate::sync::lock::interrupt_lock::InterruptLock;
 use crate::task::EventHandlerExecutorHandle;
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-/// Configures an [`InterruptHandler`] between `init` and `attach`.
+/// Configures an [`InterruptHandler`] between `init` and `attach`. `S`
+/// is the storage state: the builder links cells into the handler's
+/// storage or joins a storage group, never both.
 #[must_use = "a claimed handler runs nothing until `attach`"]
 pub struct InterruptBuilder<
     const PRIO: Priority,
     F: InterruptHandlerFn,
     const CORE: CoreId = { CoreId::DEFAULT },
+    S = Unlinked,
 > {
     handler: &'static RawInterruptHandler,
     closure: &'static mut MaybeUninit<F>,
+    _storage: PhantomData<S>,
 }
 
 impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
@@ -32,38 +37,61 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
         handler: &'static RawInterruptHandler,
         closure: &'static mut MaybeUninit<F>,
     ) -> Self {
-        Self { handler, closure }
+        Self {
+            handler,
+            closure,
+            _storage: PhantomData,
+        }
     }
 
+    /// Join `group`: the handler resolves every entry through the
+    /// group's list. See [`crate::local`].
+    pub fn share_storage_with(
+        self,
+        group: SharedStorage<PRIO, CORE>,
+    ) -> InterruptBuilder<PRIO, F, CORE, Joined> {
+        self.handler.local_storage.join(group.storage());
+        self.into_state()
+    }
+}
+
+impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S: OwnStorage>
+    InterruptBuilder<PRIO, F, CORE, S>
+{
     /// Initialize `cell` with `init` and link it into this handler's
-    /// storage group. Panics if the group holds an entry of type `T`.
+    /// storage. Panics if the storage holds an entry of type `T`.
     /// `init` runs in the calling context and its value moves to the
     /// handler's.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
         init: impl FnOnce() -> T,
-    ) -> Self {
+    ) -> InterruptBuilder<PRIO, F, CORE, Linked> {
         self.handler.local_storage.head().put_init_with(cell, init);
-        self
+        self.into_state()
     }
 
-    /// Take `cell` and link it into this handler's storage group. Panics
-    /// if the group holds an entry of type `T`.
-    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+    /// Take `cell` and link it into this handler's storage. Panics if the
+    /// storage holds an entry of type `T`.
+    pub fn with_const_local<T: 'static>(
+        self,
+        cell: &'static ConstLocalCell<T>,
+    ) -> InterruptBuilder<PRIO, F, CORE, Linked> {
         self.handler.local_storage.head().put_take(cell);
-        self
+        self.into_state()
     }
+}
 
-    /// Join `provider`'s storage group: the entries of this handler's
-    /// group and of `provider`'s merge into one namespace, which every
-    /// member of either resolves to from then on. Panics if both groups
-    /// hold an entry of the same type. See [`crate::local`].
-    pub fn share_storage_with<S: SharedStorageProvider<PRIO, CORE>>(self, provider: S) -> Self {
-        self.handler
-            .local_storage
-            .share_with(provider.shared_storage().storage());
-        self
+impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S>
+    InterruptBuilder<PRIO, F, CORE, S>
+{
+    /// The builder in storage state `T`.
+    fn into_state<T>(self) -> InterruptBuilder<PRIO, F, CORE, T> {
+        InterruptBuilder {
+            handler: self.handler,
+            closure: self.closure,
+            _storage: PhantomData,
+        }
     }
 
     /// Make `executor` the one that
@@ -132,6 +160,45 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId>
 #[cfg(doctest)]
 struct WithLocalTakesSend;
 
+/// `InterruptBuilder` links cells into its own storage or joins a storage
+/// group, never both.
+///
+/// ```compile_fail,E0599
+/// #![no_std]
+///
+/// use scars::local::{ConstLocalCell, SharedStorage};
+/// use scars::interrupt::InterruptBuilder;
+/// use scars::{CoreId, Priority};
+///
+/// static CELL: ConstLocalCell<u32> = ConstLocalCell::new(0);
+///
+/// fn build(
+///     builder: InterruptBuilder<{ Priority::interrupt(1) }, fn()>,
+///     group: SharedStorage<{ Priority::interrupt(1) }, { CoreId::DEFAULT }>,
+/// ) {
+///     let _ = builder.with_const_local(&CELL).share_storage_with(group);
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// #![no_std]
+///
+/// use scars::local::{ConstLocalCell, SharedStorage};
+/// use scars::interrupt::InterruptBuilder;
+/// use scars::{CoreId, Priority};
+///
+/// static CELL: ConstLocalCell<u32> = ConstLocalCell::new(0);
+///
+/// fn build(
+///     builder: InterruptBuilder<{ Priority::interrupt(1) }, fn()>,
+///     group: SharedStorage<{ Priority::interrupt(1) }, { CoreId::DEFAULT }>,
+/// ) {
+///     let _ = builder.share_storage_with(group).with_const_local(&CELL);
+/// }
+/// ```
+#[cfg(doctest)]
+struct LinksOrJoins;
+
 /// Owner of an attached [`InterruptHandler`].
 pub struct InterruptHandlerHandle<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
     handler: &'static RawInterruptHandler,
@@ -175,15 +242,5 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
     /// Get the base priority
     pub fn base_priority(&self) -> Priority {
         self.raw().base_priority()
-    }
-}
-
-// SAFETY: the handler runs at `PRIO` on `CORE`; every builder that joins
-// its group carries the same parameters.
-unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
-    for &InterruptHandlerHandle<PRIO, CORE>
-{
-    fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        SharedStorage::from_storage(&self.raw().local_storage)
     }
 }

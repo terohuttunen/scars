@@ -7,25 +7,23 @@ use crate::kernel::hal::CoreId;
 use crate::kernel::{Scheduler, scheduler::ExecutionContext};
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use core::any::TypeId;
+use static_cell::ConstStaticCell;
 
-/// A context's local storage: a member of a storage group.
+/// A context's local storage: its own list, or a redirect to the list of
+/// a [`StorageGroup`].
 ///
-/// Every storage starts as the sole member of its own group and holds
-/// that group's list. `share_with` merges two groups: the entries of one
-/// move into the list of the other, and the emptied storage redirects to
-/// the one that kept them. `head` follows the redirects to the group's
-/// root, so every member resolves to the one list that holds every entry
-/// the group's members ever linked. Groups only merge; a storage is
-/// never split off again.
+/// A builder that joins a group stores the redirect with `join` before
+/// its context first runs, and links no entry of its own: every member
+/// of the group resolves to the group's one list. A group's storage
+/// never redirects.
 pub struct LocalStorage {
-    /// The group's list while this storage is its root; empty once it
-    /// redirects.
+    /// The storage's list; empty while the storage redirects.
     owned: StorageListHead,
-    /// Next storage towards the group's root; null at the root. Written
-    /// by `share_with` during `init`; read by the member contexts, which
-    /// run on the group's core. `Relaxed` suffices: on that core the
-    /// store precedes the reads in program order, and for a group on
-    /// another core the start of that core orders the store before them.
+    /// The group whose list this storage resolves to; null for a storage
+    /// that resolves to its own. Written by `join` before the storage's
+    /// context first runs; read by that context. `Relaxed` suffices: the
+    /// context first runs after its builder's final call makes it
+    /// reachable, which orders the store before the reads.
     redirect: AtomicPtr<LocalStorage>,
 }
 
@@ -37,24 +35,21 @@ impl LocalStorage {
         }
     }
 
-    /// The group's root: the member that holds the group's list. Bound
-    /// by the length of the redirect chain, one hop per merge in which
-    /// this member's root gave up its list.
+    /// The storage that holds this storage's list: the group it joined,
+    /// or itself.
     #[inline(never)]
     fn root(&self) -> &LocalStorage {
-        let mut storage = self;
-        loop {
-            let next = storage.redirect.load(Ordering::Relaxed);
-            if next.is_null() {
-                return storage;
-            }
-            // SAFETY: `share_with` stores a redirect from a
+        let group = self.redirect.load(Ordering::Relaxed);
+        if group.is_null() {
+            self
+        } else {
+            // SAFETY: `join` stores a redirect from a
             // `&'static LocalStorage`.
-            storage = unsafe { &*next };
+            unsafe { &*group }
         }
     }
 
-    /// The group's list.
+    /// The list this storage resolves to.
     ///
     /// Crate-internal: user code reaches the namespace through
     /// [`LocalStorage`]'s static-dispatch methods (`get` / `with` /
@@ -66,25 +61,15 @@ impl LocalStorage {
         &self.root().owned
     }
 
-    /// Merge this storage's group into `target`'s group. Every entry of
-    /// this group moves to `target`'s group; afterwards the members of
-    /// both resolve to one list. A no-op when the two are already in the
-    /// same group. Panics if the two groups hold an entry of the same
-    /// type. O(n) in the entries of this group.
-    ///
-    /// Init only: the merge is unsynchronized against the group's
-    /// contexts.
-    pub(crate) fn share_with(&self, target: &'static LocalStorage) {
-        let from = self.root();
-        let to = target.root();
-        if core::ptr::eq(from, to) {
-            return;
-        }
-        while let Some(node) = from.owned.pop_front() {
-            to.owned.push_node(node);
-        }
-        from.redirect.store(
-            to as *const LocalStorage as *mut LocalStorage,
+    /// Resolve this storage to `group`'s list from now on. `group` is a
+    /// [`StorageGroup`]'s, and this storage holds no entry: an
+    /// [`Unlinked`] builder alone joins. The storage's context does not
+    /// run before its builder's final call, so no reader observes the
+    /// store before it lands.
+    pub(crate) fn join(&self, group: &'static LocalStorage) {
+        debug_assert!(self.owned.is_empty());
+        self.redirect.store(
+            group as *const LocalStorage as *mut LocalStorage,
             Ordering::Relaxed,
         );
     }
@@ -246,65 +231,47 @@ impl LocalStorage {
     }
 }
 
-/// Token for a storage group at interrupt priority `PRIO` on core
-/// `CORE`, produced by a [`SharedStorageProvider`] for the builder
-/// joining the group. Both bounds matter: a group's members must run
-/// mutually exclusively, which is the case for handlers at the same
-/// priority pinned to the same core.
+/// A built [`StorageGroup`] at interrupt priority `PRIO` on core `CORE`,
+/// returned by [`StorageGroupBuilder::build`]. A builder of a context at
+/// that priority on that core joins the group with it, in
+/// `share_storage_with`. The members run mutually exclusively, as the
+/// contexts at one priority on one core do.
 #[derive(Copy, Clone)]
 pub struct SharedStorage<const PRIO: Priority, const CORE: CoreId> {
     storage: &'static LocalStorage,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> SharedStorage<PRIO, CORE> {
-    /// Wrap `storage`; a [`StorageGroupMember`] vouches for `PRIO` and
-    /// `CORE`.
-    pub(crate) const fn from_storage(storage: &'static LocalStorage) -> Self {
-        Self { storage }
-    }
-
     pub(crate) const fn storage(&self) -> &'static LocalStorage {
         self.storage
     }
 }
 
-/// The crate-internal half of [`SharedStorageProvider`]: the builders
-/// alone obtain a group's token.
-///
-/// # Safety
-/// Every context reaching the storage of the returned token runs at
-/// priority `PRIO` on core `CORE`.
-pub(crate) unsafe trait StorageGroupMember<const PRIO: Priority, const CORE: CoreId> {
-    fn shared_storage(&self) -> SharedStorage<PRIO, CORE>;
-}
+// SAFETY: the token reaches the group's storage only through a builder's
+// `join`, which stores its address as the joining storage's redirect. The
+// list behind it is reached by the group's members alone, which run at
+// `PRIO` on `CORE`.
+unsafe impl<const PRIO: Priority, const CORE: CoreId> Send for SharedStorage<PRIO, CORE> {}
+unsafe impl<const PRIO: Priority, const CORE: CoreId> Sync for SharedStorage<PRIO, CORE> {}
 
-/// Source of a [`SharedStorage`] for same-priority, same-core storage
-/// sharing, accepted by a builder's `share_storage_with`. Implemented
-/// for references to the handles of interrupt handlers, event handlers
-/// and event handler executors, and for `&'static` [`StorageGroup`].
-#[allow(private_bounds)]
-pub trait SharedStorageProvider<const PRIO: Priority, const CORE: CoreId>:
-    StorageGroupMember<PRIO, CORE>
-{
-}
-
-impl<const PRIO: Priority, const CORE: CoreId, T: StorageGroupMember<PRIO, CORE>>
-    SharedStorageProvider<PRIO, CORE> for T
-{
-}
-
-/// A storage group with no context of its own, for handlers at
-/// interrupt priority `PRIO` on core `CORE` to join. Declared as a
-/// `static` and passed by reference to a builder's `share_storage_with`.
+/// One local-storage list shared by the contexts at interrupt priority
+/// `PRIO` on core `CORE` that join it: interrupt handlers, event
+/// handlers, event handler executors and timer sets.
+/// [`init`](Self::init) claims the group and returns its builder, which
+/// links the entries; [`build`](StorageGroupBuilder::build) returns the
+/// [`SharedStorage`] the members join with. No builder links into the
+/// list after `build`, so a member's context reads it while others
+/// join, from any core.
 ///
 /// ```ignore
 /// static IO: StorageGroup<{ Priority::interrupt(1) }> = StorageGroup::new();
 ///
-/// let executor = EXECUTOR.init().share_storage_with(&IO).build();
-/// let exti0 = EXTI0.init(irq).share_storage_with(&IO).attach(|| { .. });
+/// let io = IO.init().with_const_local(&STATS).build();
+/// let executor = EXECUTOR.init().share_storage_with(io).build();
+/// let exti0 = EXTI0.init(irq).share_storage_with(io).attach(|| { .. });
 /// ```
 pub struct StorageGroup<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
-    storage: LocalStorage,
+    storage: ConstStaticCell<LocalStorage>,
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
@@ -319,7 +286,14 @@ impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
     pub const fn new() -> Self {
         let () = Self::PRIO_IS_INTERRUPT;
         Self {
-            storage: LocalStorage::new(),
+            storage: ConstStaticCell::new(LocalStorage::new()),
+        }
+    }
+
+    /// Claim the group and return its builder. Panics on a second call.
+    pub fn init(&'static self) -> StorageGroupBuilder<PRIO, CORE> {
+        StorageGroupBuilder {
+            storage: self.storage.take(),
         }
     }
 }
@@ -341,20 +315,73 @@ impl<const PRIO: Priority, const CORE: CoreId> StorageGroup<PRIO, CORE> {
 #[cfg(doctest)]
 struct NewRejectsPrio;
 
-// SAFETY: the storage is reached only by the group's members, which run
-// mutually exclusively at `PRIO` on `CORE`, and by `share_with` during
-// `init`.
+// SAFETY: `init` claims the storage once. Its builder links the entries
+// before any member reaches the storage; after `build`, the members alone
+// reach it, and they run mutually exclusively at `PRIO` on `CORE`.
 unsafe impl<const PRIO: Priority, const CORE: CoreId> Sync for StorageGroup<PRIO, CORE> {}
 
-// SAFETY: the group is typed by `PRIO` and `CORE`; every builder that
-// joins it carries the same parameters.
-unsafe impl<const PRIO: Priority, const CORE: CoreId> StorageGroupMember<PRIO, CORE>
-    for &'static StorageGroup<PRIO, CORE>
-{
-    fn shared_storage(&self) -> SharedStorage<PRIO, CORE> {
-        SharedStorage::from_storage(&self.storage)
+/// Links the entries of a [`StorageGroup`] between `init` and `build`.
+/// No member reaches the group before `build`.
+#[must_use = "a group is joined through the token `build` returns"]
+pub struct StorageGroupBuilder<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {
+    storage: &'static LocalStorage,
+}
+
+impl<const PRIO: Priority, const CORE: CoreId> StorageGroupBuilder<PRIO, CORE> {
+    /// Initialize `cell` with `init` and link it into the group. Panics
+    /// if the group holds an entry of type `T`. `init` runs in the
+    /// calling context and its value moves to the members'.
+    pub fn with_local<T: Send + 'static>(
+        self,
+        cell: &'static LocalCell<T>,
+        init: impl FnOnce() -> T,
+    ) -> Self {
+        self.storage.head().put_init_with(cell, init);
+        self
+    }
+
+    /// Take `cell` and link it into the group. Panics if the group holds
+    /// an entry of type `T`.
+    pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
+        self.storage.head().put_take(cell);
+        self
+    }
+
+    /// Return the token the group's members join with. No builder links
+    /// into the group from here on.
+    pub fn build(self) -> SharedStorage<PRIO, CORE> {
+        SharedStorage {
+            storage: self.storage,
+        }
     }
 }
+
+/// Storage state of a builder that has linked no cell and joined no
+/// group: it may do either.
+pub struct Unlinked;
+
+/// Storage state of a builder that linked a cell into its own storage
+/// with `with_local` or `with_const_local`: it links more, and joins no
+/// group.
+pub struct Linked;
+
+/// Storage state of a builder that joined a [`StorageGroup`] with
+/// `share_storage_with`: its context resolves every entry through the
+/// group's list, and the builder links no cell.
+pub struct Joined;
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// The storage states in which a builder links cells into its own
+/// storage: [`Unlinked`] and [`Linked`]. Implemented by those alone.
+pub trait OwnStorage: sealed::Sealed {}
+
+impl sealed::Sealed for Unlinked {}
+impl sealed::Sealed for Linked {}
+impl OwnStorage for Unlinked {}
+impl OwnStorage for Linked {}
 
 #[cfg(test)]
 mod tests {
@@ -427,8 +454,8 @@ mod tests {
         assert!(LocalStorage::remove::<AUMissing>().is_none());
     }
 
-    // Storage groups, exercised on `StorageGroup` statics so no handler
-    // is involved.
+    // Storage groups, exercised on `StorageGroup` statics and bare
+    // `LocalStorage`s so no handler is involved.
 
     const PRIO: Priority = Priority::interrupt(1);
 
@@ -436,87 +463,40 @@ mod tests {
     struct GA(u32);
     #[derive(Copy, Clone, Debug, PartialEq, Eq)]
     struct GB(u32);
-    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-    struct GC(u32);
 
     #[test_case]
-    fn joining_merges_the_entries_of_both_groups() {
-        static A: StorageGroup<PRIO> = StorageGroup::new();
-        static B: StorageGroup<PRIO> = StorageGroup::new();
-        static A_CELL: ConstLocalCell<GA> = ConstLocalCell::new(GA(1));
-        static B_CELL: ConstLocalCell<GB> = ConstLocalCell::new(GB(2));
+    fn a_joined_storage_resolves_to_the_group() {
+        static GROUP: StorageGroup<PRIO> = StorageGroup::new();
+        static SHARED: ConstLocalCell<GA> = ConstLocalCell::new(GA(1));
+        static LATER: ConstLocalCell<GB> = ConstLocalCell::new(GB(2));
 
-        A.storage.head().put_take(&A_CELL);
-        B.storage.head().put_take(&B_CELL);
-        A.storage.share_with(&B.storage);
+        let group = GROUP.init().with_const_local(&SHARED).build();
+        let a = LocalStorage::new();
+        let b = LocalStorage::new();
+        a.join(group.storage());
+        b.join(group.storage());
 
-        for storage in [&A.storage, &B.storage] {
+        for storage in [&a, &b] {
+            assert!(core::ptr::eq(storage.head(), group.storage().head()));
             assert_eq!(storage.head().get::<GA>(), Some(GA(1)));
-            assert_eq!(storage.head().get::<GB>(), Some(GB(2)));
-        }
-        assert!(core::ptr::eq(A.storage.head(), B.storage.head()));
-    }
-
-    #[test_case]
-    fn a_root_that_joins_later_brings_its_members() {
-        static A: StorageGroup<PRIO> = StorageGroup::new();
-        static B: StorageGroup<PRIO> = StorageGroup::new();
-        static C: StorageGroup<PRIO> = StorageGroup::new();
-        static A_CELL: ConstLocalCell<GA> = ConstLocalCell::new(GA(1));
-        static B_CELL: ConstLocalCell<GB> = ConstLocalCell::new(GB(2));
-        static C_CELL: ConstLocalCell<GC> = ConstLocalCell::new(GC(3));
-
-        // B joins A, then A joins C: B resolves through A to C.
-        B.storage.share_with(&A.storage);
-        B.storage.head().put_take(&B_CELL);
-        A.storage.head().put_take(&A_CELL);
-        A.storage.share_with(&C.storage);
-        C.storage.head().put_take(&C_CELL);
-
-        for storage in [&A.storage, &B.storage, &C.storage] {
-            assert!(core::ptr::eq(storage.head(), &C.storage.owned));
-            assert_eq!(storage.head().get::<GA>(), Some(GA(1)));
-            assert_eq!(storage.head().get::<GB>(), Some(GB(2)));
-            assert_eq!(storage.head().get::<GC>(), Some(GC(3)));
         }
 
-        // A later put through any member lands in the one list.
-        assert_eq!(B.storage.head().set::<GC>(GC(30)), Ok(()));
-        assert_eq!(C.storage.head().get::<GC>(), Some(GC(30)));
-        assert!(A.storage.head().remove::<GB>().is_some());
-        assert!(!C.storage.head().contains::<GB>());
+        // A put through one member lands in the group's list.
+        a.head().put_take(&LATER);
+        assert_eq!(b.head().get::<GB>(), Some(GB(2)));
     }
 
     #[test_case]
-    fn joining_the_same_group_again_is_a_no_op() {
-        static A: StorageGroup<PRIO> = StorageGroup::new();
-        static B: StorageGroup<PRIO> = StorageGroup::new();
-        static A_CELL: ConstLocalCell<GA> = ConstLocalCell::new(GA(1));
+    fn a_storage_that_joined_none_keeps_its_own_list() {
+        static GROUP: StorageGroup<PRIO> = StorageGroup::new();
+        static OWN: ConstLocalCell<GA> = ConstLocalCell::new(GA(1));
 
-        A.storage.head().put_take(&A_CELL);
-        A.storage.share_with(&B.storage);
-        A.storage.share_with(&B.storage);
-        B.storage.share_with(&A.storage);
+        let group = GROUP.init().build();
+        let a = LocalStorage::new();
+        a.head().put_take(&OWN);
 
-        assert!(core::ptr::eq(A.storage.head(), &B.storage.owned));
-        assert_eq!(B.storage.head().get::<GA>(), Some(GA(1)));
-        assert!(B.storage.redirect.load(Ordering::Relaxed).is_null());
-    }
-
-    #[test_case]
-    fn a_borrowed_entry_moves_with_the_merge() {
-        static A: StorageGroup<PRIO> = StorageGroup::new();
-        static B: StorageGroup<PRIO> = StorageGroup::new();
-        static A_CELL: ConstLocalCell<GA> = ConstLocalCell::new(GA(1));
-
-        A.storage.head().put_take(&A_CELL);
-        let guard = A.storage.head().borrow::<GA>().unwrap();
-        A.storage.share_with(&B.storage);
-
-        assert_eq!(*guard, GA(1));
-        assert_eq!(B.storage.head().get::<GA>(), Some(GA(1)));
-        drop(guard);
-        assert_eq!(B.storage.head().with_mut::<GA, _>(|v| v.0 = 11), Some(()));
-        assert_eq!(A.storage.head().get::<GA>(), Some(GA(11)));
+        assert!(core::ptr::eq(a.head(), &a.owned));
+        assert_eq!(a.head().get::<GA>(), Some(GA(1)));
+        assert!(!group.storage().head().contains::<GA>());
     }
 }

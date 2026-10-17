@@ -12,7 +12,7 @@ use crate::interrupt::RawInterruptHandler;
 /// Sets `interrupt.current_event_handler` to the running event handler
 /// for the duration of `f`, then restores the previous value. Local
 /// storage dispatch on this interrupt picks the event handler's
-/// `LocalStorage` (which may itself redirect via `share_with`) while
+/// `LocalStorage` (which may itself redirect to a storage group) while
 /// the handler runs, and the interrupt's effective priority has the
 /// event handler's priority as its base. Same-priority handlers are
 /// mutually exclusive, so the set/restore pair is safe.

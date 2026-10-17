@@ -194,11 +194,17 @@ family directory.
 **Local storage (`scars/src/local/`)**
 - `LocalStorage`: Type-keyed namespace of the running context (thread, interrupt
   handler, event handler); entries carry a borrow flag (shared or exclusive borrows)
-- Storage groups: A builder's `share_storage_with(&provider)` merges the two groups'
-  entries into one list, provider being a same-priority handle or a `StorageGroup`
-  static. Storage carries data only: joining a group does not name an executor
+- Storage groups: A `StorageGroup` static is built first (`init()` returns its builder,
+  whose `with_local` / `with_const_local` link the group's cells, and `build()` returns
+  the `SharedStorage` token); a builder's `share_storage_with(token)` then joins it, and
+  the context resolves every entry through the group's list. No builder links into a
+  group after `build`. Storage carries data only: joining a group does not name an
+  executor
 - Every builder (thread, interrupt, event handler, executor, timer set) links cells
-  into its namespace during `init` with `with_local` / `with_const_local`
+  into its namespace during `init` with `with_local` / `with_const_local`; the
+  interrupt handler, event handler, event handler executor and timer set builders
+  link cells or join a group, never both, which the builder's storage state
+  (`Unlinked`, `Linked`, `Joined`) enforces
 
 **Threading (`scars/src/thread/`)**
 - Thread lifecycle management with static allocation
