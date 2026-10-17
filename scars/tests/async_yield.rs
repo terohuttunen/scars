@@ -43,7 +43,7 @@ fn worker(id: u32) -> WorkerF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(POOL.alloc().unwrap().attach(|| worker(0)));
     let _ = executor.spawn(POOL.alloc().unwrap().attach(|| worker(1)));
     executor.send_events(WAKE);

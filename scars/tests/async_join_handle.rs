@@ -49,7 +49,7 @@ fn joiner(worker_handle: JoinHandle<u32>) -> JoinerF {
 #[scars::init]
 #[define_opaque(WatchdogF)]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let worker_handle = executor.spawn(WORKER_POOL.alloc().unwrap().attach(worker));
     let _ = executor.spawn(
         JOINER_POOL

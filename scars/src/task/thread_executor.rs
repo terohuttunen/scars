@@ -1,8 +1,9 @@
 //! Executor polled by a thread.
 //!
 //! A [`ThreadExecutor`] is a static claimed by the thread that polls it:
-//! [`init`](ThreadExecutor::init) binds it to the calling thread, and the
-//! builder and handle it yields are `!Send`, so they stay there. The
+//! [`init`](ThreadExecutor::init) binds it to the calling thread, which
+//! then resolves it through [`LocalExecutor`](crate::local::LocalExecutor),
+//! and the builder and handle it yields are `!Send`, so they stay there. The
 //! thread drives it through [`block_on`](ThreadExecutorHandle::block_on),
 //! which runs poll cycles and waits for `EXECUTOR_WAKEUP_EVENT` between
 //! them. Wakes from other contexts reach the executor as that event.
@@ -11,7 +12,7 @@
 //! static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 //!
 //! // In the polling thread:
-//! let executor = EXECUTOR.init().publish().build();
+//! let executor = EXECUTOR.init().build();
 //! let output = executor.block_on(POOL.alloc().unwrap().attach(|| work()));
 //! ```
 
@@ -21,9 +22,6 @@ use super::raw_task::{RawTask, RawTaskHandle, TaskHandle};
 use crate::Priority;
 use crate::events::{EXECUTOR_WAKEUP_EVENT, EventOptions, WaitEvents};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
-use crate::local::{
-    LocalCell, LocalExecutorHandle, LocalStorage, Publish, PublishCtx, PublishError,
-};
 use crate::thread::ThreadRef;
 use crate::time::Instant;
 use core::future::Future;
@@ -42,9 +40,6 @@ pub struct RawThreadExecutor {
     /// The thread that polls the executor and receives its wakeups; set
     /// by `init`.
     thread: ThreadRef,
-    /// Cell used by [`Publish`] to install this executor's
-    /// [`LocalExecutorHandle`] into the owning thread's namespace.
-    handle_cell: LocalCell<LocalExecutorHandle>,
 }
 
 #[allow(dead_code)]
@@ -53,7 +48,6 @@ impl RawThreadExecutor {
         Self {
             raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             thread: ThreadRef::dangling(),
-            handle_cell: LocalCell::new(),
         }
     }
 
@@ -242,18 +236,6 @@ impl RawThreadExecutor {
 unsafe impl Send for RawThreadExecutor {}
 unsafe impl Sync for RawThreadExecutor {}
 
-impl Publish for RawThreadExecutor {
-    fn try_publish_to(&'static self, ctx: &mut PublishCtx<'_>) -> Result<(), PublishError> {
-        // SAFETY: `ThreadExecutorBuilder::publish` alone runs this, on the
-        // owning thread, which polls the executor (the builder is
-        // `!Send`), into that thread's storage.
-        ctx.put_init(&self.handle_cell, |_| unsafe {
-            LocalExecutorHandle::new(self.handle())
-        })?;
-        Ok(())
-    }
-}
-
 /// Executor polled by the thread that claims it.
 pub struct ThreadExecutor {
     raw: ConstStaticCell<RawThreadExecutor>,
@@ -267,8 +249,11 @@ impl ThreadExecutor {
     }
 
     /// Claim the executor for the calling thread, which is the thread
-    /// that polls it, and return its builder. Thread context only; panics
-    /// from an interrupt handler and on a second call.
+    /// that polls it and resolves it through
+    /// [`LocalExecutor`](crate::local::LocalExecutor), and return its
+    /// builder. Thread context only; panics from an interrupt handler, on
+    /// a second call, and on a thread that claimed another
+    /// `ThreadExecutor`.
     pub fn init(&'static self) -> ThreadExecutorBuilder {
         // SAFETY: `ThreadRef::current` states no contract. It panics
         // outside a thread.
@@ -278,10 +263,14 @@ impl ThreadExecutor {
         // cell, referenced nowhere else; the builder and the handle stay
         // on `thread`, which polls the executor.
         unsafe { RawThreadExecutor::init(this, thread) };
+        // SAFETY: `this` is bound, and every access from here on is
+        // shared.
+        let raw: &'static RawThreadExecutor = unsafe { &*this };
+        // SAFETY: `thread` is the calling thread, a `'static` one, and it
+        // polls the executor.
+        unsafe { thread.as_ref().set_executor(raw.handle()) };
         ThreadExecutorBuilder {
-            // SAFETY: `this` is bound, and every access from here on is
-            // shared.
-            raw: unsafe { &*this },
+            raw,
             _phantom: PhantomData,
         }
     }
@@ -296,14 +285,6 @@ pub struct ThreadExecutorBuilder {
 }
 
 impl ThreadExecutorBuilder {
-    /// Publish the executor's handle into the owning thread's namespace,
-    /// where the thread finds it through
-    /// [`LocalExecutor`](crate::local::LocalExecutor).
-    pub fn publish(self) -> Self {
-        LocalStorage::publish(self.raw);
-        self
-    }
-
     /// Return the executor's handle.
     pub fn build(self) -> ThreadExecutorHandle {
         ThreadExecutorHandle {

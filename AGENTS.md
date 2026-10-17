@@ -176,7 +176,12 @@ family directory.
 - `task_set.rs`: `TaskSet<(F0, …)>`, one cell per element of a tuple of future types,
   claimed by type or by index
 - `executor.rs`, `thread_executor.rs`, `event_handler_executor.rs`: The executors;
-  `ThreadExecutor` is a static claimed by its polling thread (`init().publish().build()`)
+  `ThreadExecutor` is a static claimed by its polling thread (`init().build()`)
+- `LocalExecutor` resolves the running context's executor from its control block: a
+  thread's claimed `ThreadExecutor`, an `EventHandlerExecutor` in its own handler (and
+  so its tasks), and for an interrupt handler, event handler or timer set the event
+  handler executor its builder's `with_executor` named, typed to the same priority
+  and core
 
 **Timers (`scars/src/timer.rs`)**
 - `TimerSet<PRIO, (f0, …)>`: One timer per closure, multiplexed onto one `EventTimer`
@@ -191,7 +196,7 @@ family directory.
   handler, event handler); entries carry a borrow flag (shared or exclusive borrows)
 - Storage groups: A builder's `share_storage_with(&provider)` merges the two groups'
   entries into one list, provider being a same-priority handle or a `StorageGroup`
-  static; `LocalExecutor` resolves the published executor through it
+  static. Storage carries data only: joining a group does not name an executor
 - Every builder (thread, interrupt, event handler, executor, timer set) links cells
   into its namespace during `init` with `with_local` / `with_const_local`
 

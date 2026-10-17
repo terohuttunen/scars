@@ -5,7 +5,8 @@
 //! access to the currently executing context's namespace; methods like
 //! `LocalStorage::get::<T>()` look up `T` in the running context's
 //! storage. [`LocalExecutor`] is the static-dispatch front-end for the
-//! async executor installed in the current context.
+//! async executor of the current context, which the context's control
+//! block names; storage carries data only.
 //!
 //! Handlers at one interrupt priority on one core may share a single
 //! namespace: a storage group. A builder's `share_storage_with` joins

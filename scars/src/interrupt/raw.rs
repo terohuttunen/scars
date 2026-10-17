@@ -17,7 +17,9 @@ use crate::sync::lock::interrupt_lock::InterruptLockKey;
 #[cfg(feature = "raii-locks")]
 use crate::thread::LockListTag;
 
-use crate::sync::atomic::Ordering;
+use crate::sync::atomic::{AtomicPtr, Ordering};
+use crate::task::ExecutorHandle;
+use crate::task::executor::RawExecutor;
 #[cfg(feature = "raii-locks")]
 use core::cell::UnsafeCell;
 use core::cell::{Cell, SyncUnsafeCell};
@@ -60,6 +62,14 @@ pub(crate) struct RawInterruptHandler {
     /// builder's `share_storage_with`.
     pub(crate) local_storage: LocalStorage,
 
+    /// The executor that [`LocalExecutor`](crate::local::LocalExecutor)
+    /// resolves in this handler's own context, outside a running event
+    /// handler; null for none. Written by `set_executor` before the
+    /// handler first runs; read in its context. `Relaxed` suffices: the
+    /// handler first runs after its builder's `attach` sets its vector,
+    /// which orders the store before the reads.
+    executor: AtomicPtr<RawExecutor>,
+
     /// Pointer to the event handler currently executing on this
     /// interrupt (set/cleared by `events::context::event_handler_context`).
     /// Null when no event handler is running. Local storage dispatch on
@@ -82,6 +92,7 @@ impl RawInterruptHandler {
             #[cfg(feature = "raii-locks")]
             owned_locks: UnsafeCell::new(LinkedList::new()),
             local_storage: LocalStorage::new(),
+            executor: AtomicPtr::new(core::ptr::null_mut()),
             current_event_handler: Cell::new(core::ptr::null()),
         }
     }
@@ -151,6 +162,32 @@ impl RawInterruptHandler {
             let eh: &'static RawEventHandler = unsafe { &*eh };
             eh.local_storage()
         }
+    }
+
+    /// Make `executor` the one that `LocalExecutor` resolves in this
+    /// handler's own context.
+    ///
+    /// # Safety
+    /// `executor` runs at this handler's priority on its core, so that
+    /// the two never interleave; and the handler has not run yet.
+    pub(crate) unsafe fn set_executor(&self, executor: ExecutorHandle) {
+        let raw = executor.raw() as *const RawExecutor as *mut RawExecutor;
+        self.executor.store(raw, Ordering::Relaxed);
+    }
+
+    /// The executor that `LocalExecutor` resolves in this interrupt
+    /// context: the running event handler's, or this handler's own.
+    pub(crate) fn current_executor(&self) -> Option<ExecutorHandle> {
+        let event_handler = self.current_event_handler.get();
+        // SAFETY: `current_event_handler` is null or set by
+        // `switch_event_handler` to a `'static` event handler.
+        if let Some(event_handler) = unsafe { event_handler.as_ref() } {
+            return event_handler.executor();
+        }
+        let raw = self.executor.load(Ordering::Relaxed);
+        // SAFETY: `set_executor` stores null or the address of a bound
+        // `&'static RawExecutor`.
+        unsafe { raw.as_ref().map(|raw| ExecutorHandle::from_raw(raw)) }
     }
 
     // Priority and lock management methods

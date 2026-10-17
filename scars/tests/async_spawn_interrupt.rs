@@ -64,7 +64,7 @@ fn sleeper(id: u32) -> SleeperF {
 #[scars::init]
 #[define_opaque(HandlerF, JoinerF, WatchdogF)]
 fn init() {
-    let executor = EXECUTOR.init().publish().build().handle();
+    let executor = EXECUTOR.init().build().handle();
 
     HANDLER
         .init(Interrupt::IRQ0 as u16)

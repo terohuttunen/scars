@@ -36,7 +36,7 @@ fn spawned_task() -> TaskF {
 #[scars::init]
 #[define_opaque(SpawnerF)]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let handle = executor.handle();
 
     SPAWNER

@@ -55,7 +55,7 @@ fn init() {
     static EXTI0_HANDLER: InterruptHandler<EXTI0_INTERRUPT_PRIO, F> = InterruptHandler::new();
     static EXTI0_EXECUTOR: EventHandlerExecutor<EXTI0_INTERRUPT_PRIO> = EventHandlerExecutor::new();
 
-    let executor = EXTI0_EXECUTOR.init().publish().build();
+    let executor = EXTI0_EXECUTOR.init().build();
     let task_handle = EXTI0_POOL.alloc().unwrap().attach(|| async move {
         scars::printkln!("EXTI0 async task spawned");
         loop {
@@ -79,7 +79,7 @@ fn init() {
 
     let exti0 = EXTI0_HANDLER
         .init(Interrupt::EXTI0 as u16)
-        .share_storage_with(&executor)
+        .with_executor(&executor)
         .attach(move || {
             scars::printkln!("EXTI0 interrupt received");
             // Clear EXTI0 interrupt flag (write-1-to-clear)

@@ -35,7 +35,7 @@ fn task() -> TaskF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(POOL.alloc().unwrap().attach(task));
     executor.send_events(WAKE);
 }

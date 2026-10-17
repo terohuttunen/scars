@@ -43,7 +43,7 @@ fn consumer(channel: &'static AsyncChannel<u32, 1>) -> ConsumerF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(PRODUCER_POOL.alloc().unwrap().attach(|| producer(&CHANNEL)));
     let _ = executor.spawn(CONSUMER_POOL.alloc().unwrap().attach(|| consumer(&CHANNEL)));
     executor.send_events(WAKE);

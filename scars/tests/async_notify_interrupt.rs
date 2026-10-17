@@ -112,7 +112,7 @@ fn init() {
         })
         .expect("depositor thread spawn");
 
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(TAKER_POOL.alloc().unwrap().attach(taker));
     let _ = executor.spawn(TAKER_POOL.alloc().unwrap().attach(taker));
     executor.send_events(WAKE);

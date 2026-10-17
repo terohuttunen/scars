@@ -10,7 +10,9 @@ use crate::kernel::scheduler::event_queue::PendingNotifyTag;
 use crate::local::LocalStorage;
 use crate::priority::Priority;
 
-use crate::sync::atomic::Ordering;
+use crate::sync::atomic::{AtomicPtr, Ordering};
+use crate::task::ExecutorHandle;
+use crate::task::executor::RawExecutor;
 use core::pin::Pin;
 
 /// Core event handler structure
@@ -33,6 +35,14 @@ pub struct RawEventHandler {
 
     pub(crate) local_storage: LocalStorage,
 
+    /// The executor that [`LocalExecutor`](crate::local::LocalExecutor)
+    /// resolves in this handler's context; null for none. Written by
+    /// `set_executor` before the handler first runs; read in its context.
+    /// `Relaxed` suffices: the handler first runs after its builder's
+    /// final call makes it reachable, which orders the store before the
+    /// reads.
+    executor: AtomicPtr<RawExecutor>,
+
     pending: PendingEvents,
 }
 
@@ -47,6 +57,7 @@ impl RawEventHandler {
             arg_ptr: core::ptr::null_mut(),
             pending_event_processing_node: AtomicNode::new(),
             local_storage: LocalStorage::new(),
+            executor: AtomicPtr::new(core::ptr::null_mut()),
             pending: PendingEvents::new(),
         }
     }
@@ -72,6 +83,27 @@ impl RawEventHandler {
     pub fn send_events(&'static self, events: Events) {
         self.pending.add_pending_events(events);
         Scheduler::queue_pending_events(Pin::static_ref(self));
+    }
+
+    /// Make `executor` the one that `LocalExecutor` resolves in this
+    /// handler's context.
+    ///
+    /// # Safety
+    /// `executor` polls in this handler's context, or runs at its
+    /// priority on its core, so that the two never interleave; and the
+    /// handler has not run yet.
+    pub(crate) unsafe fn set_executor(&self, executor: ExecutorHandle) {
+        let raw = executor.raw() as *const RawExecutor as *mut RawExecutor;
+        self.executor.store(raw, Ordering::Relaxed);
+    }
+
+    /// The executor that `LocalExecutor` resolves in this handler's
+    /// context, if `set_executor` installed one.
+    pub(crate) fn executor(&self) -> Option<ExecutorHandle> {
+        let raw = self.executor.load(Ordering::Relaxed);
+        // SAFETY: `set_executor` stores null or the address of a bound
+        // `&'static RawExecutor`.
+        unsafe { raw.as_ref().map(|raw| ExecutorHandle::from_raw(raw)) }
     }
 
     /// Get the embedded local storage slot for this event handler.

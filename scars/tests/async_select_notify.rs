@@ -60,7 +60,7 @@ fn notifier() -> NotifierF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(WAITER_POOL.alloc().unwrap().attach(waiter));
     let _ = executor.spawn(NOTIFIER_POOL.alloc().unwrap().attach(notifier));
     executor.send_events(WAKE);

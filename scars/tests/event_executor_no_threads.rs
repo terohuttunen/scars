@@ -28,7 +28,7 @@ static POOL: TaskPool<TaskF, 4> = TaskPool::new();
 #[scars::init]
 #[define_opaque(TaskF)]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let task = POOL.alloc().unwrap().attach(|| async move {
         // Woken by the kick below (proves the executor polls tasks).
         WaitForEvents::new(TRIGGER).await;

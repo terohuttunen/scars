@@ -15,8 +15,8 @@ use crate::events::{EXECUTOR_WAKEUP_EVENT, Events, raw::RawEventHandler, sender:
 use crate::kernel::hal::CoreId;
 use crate::kernel::scheduler::EventTimer;
 use crate::local::{
-    ConstLocalCell, LocalCell, LocalExecutorHandle, LocalStorage, Publish, PublishCtx,
-    PublishError, SharedStorage, SharedStorageProvider, StorageGroupMember,
+    ConstLocalCell, LocalCell, LocalStorage, SharedStorage, SharedStorageProvider,
+    StorageGroupMember,
 };
 use core::future::Future;
 use core::pin::Pin;
@@ -35,9 +35,6 @@ pub struct RawEventHandlerExecutor {
     /// Armed by the handler for the earliest sleep deadline; sends
     /// `EXECUTOR_WAKEUP_EVENT` to `event_handler`.
     event_timer: EventTimer,
-    /// Cell used by [`Publish`] to install this executor's
-    /// [`LocalExecutorHandle`] into its handler's storage group.
-    handle_cell: LocalCell<LocalExecutorHandle>,
 }
 
 impl RawEventHandlerExecutor {
@@ -46,7 +43,6 @@ impl RawEventHandlerExecutor {
             raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
             event_handler: RawEventHandler::new(priority, core, Self::executor_poll_handler),
             event_timer: EventTimer::new(core),
-            handle_cell: LocalCell::new(),
         }
     }
 
@@ -66,6 +62,12 @@ impl RawEventHandlerExecutor {
         // SAFETY: `this` is valid for writes and nothing references the
         // executor; `raw` is built with this type's vtable.
         unsafe { RawExecutor::init(&raw mut (*this).raw, owner) };
+        // SAFETY: `raw` is bound, and stays in the static cell for good.
+        let handle = unsafe { ExecutorHandle::from_raw(&*(&raw const (*this).raw)) };
+        // SAFETY: the executor polls in its own handler's context, which
+        // has not run: nothing raises it before the executor's handle
+        // exists.
+        unsafe { (*this).event_handler.set_executor(handle) };
     }
 
     /// Erased handle to the executor, whose queues `init` has bound.
@@ -223,18 +225,6 @@ impl RawEventHandlerExecutor {
     }
 }
 
-impl Publish for RawEventHandlerExecutor {
-    fn try_publish_to(&'static self, ctx: &mut PublishCtx<'_>) -> Result<(), PublishError> {
-        // SAFETY: `EventHandlerExecutorBuilder::publish` alone runs this,
-        // into the storage group of the executor's handler, which polls
-        // it.
-        ctx.put_init(&self.handle_cell, |_| unsafe {
-            LocalExecutorHandle::new(self.handle())
-        })?;
-        Ok(())
-    }
-}
-
 /// Executor polled from an event handler at interrupt priority `PRIO` on
 /// core `CORE`. `PRIO` must be an interrupt priority up to
 /// `MAX_INTERRUPT_PRIORITY`; asserted by `new`.
@@ -307,14 +297,6 @@ pub struct EventHandlerExecutorBuilder<
 impl<const PRIO: Priority, const CORE: CoreId> EventHandlerExecutorBuilder<PRIO, CORE> {
     pub(crate) fn new(raw: &'static RawEventHandlerExecutor) -> Self {
         Self { raw }
-    }
-
-    /// Publish the executor's handle into its storage group, where the
-    /// group's handlers find it through
-    /// [`LocalExecutor::borrow`](crate::local::LocalExecutor::borrow).
-    pub fn publish(self) -> Self {
-        self.raw.local_storage().head().publish(self.raw);
-        self
     }
 
     /// Initialize `cell` with `init` and link it into the executor's

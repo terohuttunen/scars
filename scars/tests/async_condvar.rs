@@ -48,7 +48,7 @@ fn producer(value: &'static AsyncMutex<u32>, ready: &'static AsyncCondvar) -> Pr
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(
         CONSUMER_POOL
             .alloc()

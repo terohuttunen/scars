@@ -15,6 +15,7 @@ use crate::local::{
     ConstLocalCell, LocalCell, SharedStorage, SharedStorageProvider, StorageGroupMember,
 };
 use crate::priority::Priority;
+use crate::task::EventHandlerExecutorHandle;
 
 use core::mem::MaybeUninit;
 
@@ -68,6 +69,17 @@ impl<const PRIO: Priority, F: EventHandlerFn, const CORE: CoreId>
         self.handler
             .local_storage
             .share_with(provider.shared_storage().storage());
+        self
+    }
+
+    /// Make `executor` the one that
+    /// [`LocalExecutor`](crate::local::LocalExecutor) resolves in the
+    /// handler's context. `executor` runs at `PRIO` on `CORE`, so it never
+    /// interleaves with the handler.
+    pub fn with_executor(self, executor: &EventHandlerExecutorHandle<PRIO, CORE>) -> Self {
+        // SAFETY: the executor runs at `PRIO` on `CORE`, the handler's, and
+        // the handler has not run: no sender exists before `attach`.
+        unsafe { self.handler.set_executor(executor.handle()) };
         self
     }
 

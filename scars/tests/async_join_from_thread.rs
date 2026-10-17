@@ -43,7 +43,7 @@ fn worker() -> WorkerF {
 #[scars::init]
 #[define_opaque(JoinerF, WatchdogF)]
 fn init() {
-    let handle = EXECUTOR.init().publish().build().handle();
+    let handle = EXECUTOR.init().build().handle();
 
     JOINER
         .init(JOINER_STACK.init())

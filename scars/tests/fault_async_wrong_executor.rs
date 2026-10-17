@@ -45,8 +45,8 @@ fn intruder() -> IntruderF {
 fn init() {
     set_fault_hook(|_| scars_test::test_succeed());
 
-    let binder_executor = BINDER_EXECUTOR.init().publish().build();
-    let intruder_executor = INTRUDER_EXECUTOR.init().publish().build().handle();
+    let binder_executor = BINDER_EXECUTOR.init().build();
+    let intruder_executor = INTRUDER_EXECUTOR.init().build().handle();
     let _ = binder_executor.spawn(
         BINDER_POOL
             .alloc()

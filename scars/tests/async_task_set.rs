@@ -49,7 +49,7 @@ fn consumer(channel: &'static AsyncChannel<u32, 1>, producer: TaskSlot<ProducerF
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let producer_slot: TaskSlot<ProducerF> = TASKS.slot_of();
 
     let _ = executor.spawn(TASKS.attach(|| producer(&CHANNEL)).unwrap());

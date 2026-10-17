@@ -57,7 +57,7 @@ fn ctl(worker_handle: JoinHandle<u32>) -> CtlF {
 #[scars::init]
 #[define_opaque(WatchdogF)]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let worker_handle = executor.spawn(WORKER_POOL.alloc().unwrap().attach(worker));
     let _ = executor.spawn(CTL_POOL.alloc().unwrap().attach(move || ctl(worker_handle)));
 

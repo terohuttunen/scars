@@ -52,6 +52,7 @@ use crate::kernel::scheduler::EventTimer;
 use crate::local::{ConstLocalCell, LocalCell, SharedStorageProvider};
 use crate::priority::Priority;
 use crate::sync::CoreInterruptLock;
+use crate::task::EventHandlerExecutorHandle;
 use crate::time::Instant;
 use crate::tuple::for_each_arity;
 use core::cell::UnsafeCell;
@@ -330,6 +331,17 @@ impl<const PRIO: Priority, Fns: TimerTuple, const CORE: CoreId> TimerSetBuilder<
             .handler
             .local_storage()
             .share_with(provider.shared_storage().storage());
+        self
+    }
+
+    /// Make `executor` the one that
+    /// [`LocalExecutor`](crate::local::LocalExecutor) resolves in the
+    /// set's context. `executor` runs at `PRIO` on `CORE`, so it never
+    /// interleaves with the set.
+    pub fn with_executor(self, executor: &EventHandlerExecutorHandle<PRIO, CORE>) -> Self {
+        // SAFETY: the executor runs at `PRIO` on `CORE`, the set's, and the
+        // set's handler has not run: no handle raises it before `attach`.
+        unsafe { self.raw.handler.set_executor(executor.handle()) };
         self
     }
 
@@ -642,7 +654,7 @@ mod tests {
 
     type ReachF = impl TimerTuple;
 
-    /// A set that joined an executor's group reaches the executor from
+    /// A set that named an executor with `with_executor` reaches it from
     /// a timer closure through `LocalExecutor::borrow`, and a cell the
     /// set's builder linked through `LocalStorage`.
     #[test_case]
@@ -660,11 +672,11 @@ mod tests {
         static EXECUTOR: EventHandlerExecutor<PRIO> = EventHandlerExecutor::new();
         static SET: TimerSet<PRIO, ReachF> = TimerSet::new();
 
-        let executor = EXECUTOR.init().publish().build();
+        let executor = EXECUTOR.init().build();
         let (timer,) = SET
             .init()
             .with_const_local(&TAG)
-            .share_storage_with(&executor)
+            .with_executor(&executor)
             .attach((|_| {
                 SEEN.store(LocalStorage::get::<Tag>().unwrap().0, Ordering::SeqCst);
                 LocalExecutor::borrow().send_events(RAISED);

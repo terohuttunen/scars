@@ -300,7 +300,7 @@ impl<const PRIO: Priority, const CORE: CoreId, T: StorageGroupMember<PRIO, CORE>
 /// ```ignore
 /// static IO: StorageGroup<{ Priority::interrupt(1) }> = StorageGroup::new();
 ///
-/// let executor = EXECUTOR.init().share_storage_with(&IO).publish().build();
+/// let executor = EXECUTOR.init().share_storage_with(&IO).build();
 /// let exti0 = EXTI0.init(irq).share_storage_with(&IO).attach(|| { .. });
 /// ```
 pub struct StorageGroup<const PRIO: Priority, const CORE: CoreId = { CoreId::DEFAULT }> {

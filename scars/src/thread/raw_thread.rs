@@ -25,8 +25,10 @@ use crate::sync::CoreInheritanceLock;
 use crate::sync::Protected;
 #[cfg(feature = "raii-locks")]
 use crate::sync::RawCeilingLock;
-use crate::sync::atomic::Ordering;
+use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::sync::{CorePreemptLock, CorePreemptLockKey};
+use crate::task::ExecutorHandle;
+use crate::task::executor::RawExecutor;
 #[cfg(feature = "execution-time")]
 use crate::time::Duration;
 use core::mem::MaybeUninit;
@@ -42,7 +44,6 @@ use {
             ExecStateTag, KernelTimer, KernelTimerHandler, RawPendingWorkEntry, Scheduler,
         },
     },
-    crate::sync::atomic::AtomicPtr,
     crate::time::Instant,
     core::ptr,
 };
@@ -226,6 +227,12 @@ pub(crate) struct RawThread {
 
     pub local_storage: LocalStorage,
 
+    /// The thread executor that [`LocalExecutor`](crate::local::LocalExecutor)
+    /// resolves in this thread's context; null for none. Written once, by
+    /// `set_executor` on this thread; read on it. `Relaxed` suffices: the
+    /// writer and the readers are this thread.
+    executor: AtomicPtr<RawExecutor>,
+
     /// Thread context holds the KHAL defined thread information such as
     /// trap frame on embedded targets, or pthreads thread in simulator.
     /// The context is initialized when the thread is started.
@@ -288,6 +295,7 @@ impl RawThread {
             #[cfg(feature = "execution-time-monitor")]
             monitor_state: LockedCell::new(MonitorState::new()),
             local_storage: LocalStorage::new(),
+            executor: AtomicPtr::new(core::ptr::null_mut()),
             context: MaybeUninit::uninit(),
         }
     }
@@ -900,6 +908,37 @@ impl RawThread {
     #[allow(dead_code)]
     pub fn local_storage(&self) -> &LocalStorage {
         &self.local_storage
+    }
+
+    /// Make `executor` the one that `LocalExecutor` resolves in this
+    /// thread's context. Panics if the thread has one already.
+    ///
+    /// # Safety
+    /// `executor` polls on this thread, which is the calling one.
+    #[cfg_attr(not(feature = "multithreading"), allow(dead_code))]
+    pub(crate) unsafe fn set_executor(&self, executor: ExecutorHandle) {
+        let raw = executor.raw() as *const RawExecutor as *mut RawExecutor;
+        if self
+            .executor
+            .compare_exchange(
+                core::ptr::null_mut(),
+                raw,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            panic!("A thread polls one ThreadExecutor");
+        }
+    }
+
+    /// The executor that `LocalExecutor` resolves in this thread's
+    /// context, if `set_executor` installed one.
+    pub(crate) fn executor(&self) -> Option<ExecutorHandle> {
+        let raw = self.executor.load(Ordering::Relaxed);
+        // SAFETY: `set_executor` stores null or the address of a bound
+        // `&'static RawExecutor`.
+        unsafe { raw.as_ref().map(|raw| ExecutorHandle::from_raw(raw)) }
     }
 }
 

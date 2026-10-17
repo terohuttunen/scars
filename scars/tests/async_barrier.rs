@@ -63,7 +63,7 @@ fn deposit(v: u32) {
 #[scars::init]
 #[define_opaque(NotifierF, TaskF)]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let task = POOL.alloc().unwrap().attach(|| async move {
         // 1. Queued before the deposit.
         assert_eq!(take().await, 5);

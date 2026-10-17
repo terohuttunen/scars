@@ -100,12 +100,12 @@ fn idle(core: CoreId) -> ! {
     }
 }
 
-/// The test thread's body: claims and publishes the thread executor,
-/// then runs the tests.
+/// The test thread's body: claims the thread executor, which
+/// `LocalExecutor` resolves in the tests, and runs the tests.
 #[cfg(all(test, feature = "multithreading"))]
 fn test() -> ! {
     static THREAD_EXECUTOR: ThreadExecutor = ThreadExecutor::new();
-    let _ = THREAD_EXECUTOR.init().publish().build();
+    let _ = THREAD_EXECUTOR.init().build();
     crate::test_main();
     scars_test::test_succeed();
 }

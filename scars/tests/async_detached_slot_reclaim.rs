@@ -48,7 +48,7 @@ fn ctl() -> CtlF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     // Detached: the handle is dropped before the task has been polled.
     let _ = executor.spawn(WORKER_POOL.alloc().unwrap().attach(worker));
     let _ = executor.spawn(CTL_POOL.alloc().unwrap().attach(ctl));

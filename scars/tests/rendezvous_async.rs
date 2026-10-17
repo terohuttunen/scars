@@ -52,7 +52,7 @@ fn init() {
     let (mut thread_entry, mut task_accept) = TO_TASK.split();
     let (mut task_entry, mut thread_accept) = TO_THREAD.split();
 
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let task = POOL.alloc().unwrap().attach(|| async move {
         // 1. The service awaits between the take and the reply.
         task_accept

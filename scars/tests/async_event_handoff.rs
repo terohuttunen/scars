@@ -43,7 +43,7 @@ fn sink(channel: &'static AsyncChannel<u32, 4>) -> SinkF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let _ = executor.spawn(SOURCE_POOL.alloc().unwrap().attach(|| source(&CHANNEL)));
     let _ = executor.spawn(SINK_POOL.alloc().unwrap().attach(|| sink(&CHANNEL)));
     // The external stimulus (an interrupt would call this from its handler).

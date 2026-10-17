@@ -37,7 +37,8 @@ fn inner() -> InnerF {
 #[define_opaque(OuterF)]
 fn outer() -> OuterF {
     async move {
-        // Polled by the published executor: must raise ExecutorReentered.
+        // Polled by the executor `LocalExecutor` resolves: must raise
+        // ExecutorReentered.
         let _ = LocalExecutor::block_on(INNER_POOL.alloc().unwrap().attach(inner));
         scars_test::test_fail()
     }
@@ -51,7 +52,7 @@ fn init() {
     RUNNER
         .init(RUNNER_STACK.init())
         .attach(|| {
-            let executor = EXECUTOR.init().publish().build();
+            let executor = EXECUTOR.init().build();
             let _ = executor.block_on(OUTER_POOL.alloc().unwrap().attach(outer));
             scars_test::test_fail()
         })

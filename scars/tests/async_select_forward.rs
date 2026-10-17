@@ -87,7 +87,7 @@ fn notifier() -> NotifierF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     // The selector queues on SECOND_NOTIFY ahead of the waiter.
     let _ = executor.spawn(SELECTOR_POOL.alloc().unwrap().attach(selector));
     let _ = executor.spawn(WAITER_POOL.alloc().unwrap().attach(waiter));

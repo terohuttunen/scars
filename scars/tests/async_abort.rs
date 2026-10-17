@@ -55,7 +55,7 @@ fn controller(worker_handle: JoinHandle<()>) -> ControllerF {
 
 #[scars::init]
 fn init() {
-    let executor = EXECUTOR.init().publish().build();
+    let executor = EXECUTOR.init().build();
     let worker_handle = executor.spawn(WORKER_POOL.alloc().unwrap().attach(worker));
     let _ = executor.spawn(
         CONTROLLER_POOL
