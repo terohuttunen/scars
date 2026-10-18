@@ -41,17 +41,20 @@
 //! # Event handlers
 //!
 //! An [`EventHandler`] is declared with an interrupt priority up to
-//! `MAX_INTERRUPT_PRIORITY`, asserted at construction. It is equivalent to a hardware interrupt at that priority
-//! apart from how it is raised: it has no interrupt number, and the
-//! scheduler dispatches it from the service call once events are pending
-//! for it. Any context able to send events can raise one.
+//! `MAX_INTERRUPT_PRIORITY`, asserted at construction. It has no
+//! interrupt number: the service call of the core it is bound to runs it
+//! once events are pending for it. Any context able to send events can
+//! raise one.
 //!
-//! Interrupt semantics apply in full. A handler preempts threads and
-//! lower-priority handlers, is preempted by higher-priority handlers, and
-//! is mutually exclusive with handlers of equal priority. The core's
-//! interrupt threshold is raised to the handler's priority for the
-//! duration of the call. A handler must run to completion; waiting for
-//! events or otherwise blocking raises
+//! The service call runs the core's pending handlers one at a time, in
+//! the order they were raised, with the core's interrupt threshold raised
+//! to each handler's priority for its call. A handler preempts threads.
+//! Hardware interrupt handlers above its priority preempt it; those at or
+//! below it wait for its return. The service call runs at the lowest
+//! hardware priority, so a handler starts once every running hardware
+//! handler has returned, and an interrupt ceiling held by a thread delays
+//! it. A handler does not preempt another event handler. A handler must
+//! run to completion; waiting for events or otherwise blocking raises
 //! [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation).
 //!
 //! # Waiting
