@@ -301,15 +301,23 @@ extern "C" fn _scars_stm32f0_tim2_irq() {
     if sr.uif().bit_is_set() {
         // Under the local lock against `read_ticks` on this core, which
         // sees the wrap either pending in `UIF` or counted in
-        // `OVERFLOW_HIGH`.
+        // `OVERFLOW_HIGH`, and against `set_wakeup` from an interrupt
+        // above this one, whose target and CCR1 would otherwise land
+        // between the load of `WAKEUP_TARGET` and the CCR1 write here.
         // SAFETY: paired with the release below, in this handler.
         unsafe { <STM32F0 as InterruptController>::acquire_local_lock() };
         tim2.sr().modify(|_, w| w.uif().clear_bit());
         OVERFLOW_HIGH.fetch_add(1, Ordering::AcqRel);
-        // SAFETY: pairs with the acquisition above.
-        unsafe { <STM32F0 as InterruptController>::release_local_lock() };
         let target = WAKEUP_TARGET.load(Ordering::Acquire);
         arm_compare(target);
+        // A target the clock has reached, its current tick included, may
+        // lie below CNT by the time CCR1 is written: pend the compare for
+        // it.
+        if read_ticks() >= target {
+            tim2.egr().write(|w| w.cc1g().set_bit());
+        }
+        // SAFETY: pairs with the acquisition above.
+        unsafe { <STM32F0 as InterruptController>::release_local_lock() };
     }
 
     if sr.cc1if().bit_is_set() {
