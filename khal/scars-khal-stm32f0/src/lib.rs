@@ -163,7 +163,7 @@ impl InterruptController for STM32F0 {
 
     #[inline]
     unsafe fn set_interrupt_threshold(threshold: Option<u8>) {
-        nvic::Nvic::<PRIO_BITS>::set_threshold(threshold)
+        nvic::Nvic::<PRIO_BITS>::set_threshold(threshold, &LOCAL_LOCK_DEPTH)
     }
 
     unsafe fn claim_interrupt() -> Self::InterruptClaim {

@@ -606,6 +606,23 @@ harness = false
 required-features = ["khal-esp32c6", "multithreading"]
 
 [[test]]
+name = "ceiling_over_released_interrupt_lock"
+harness = false
+required-features = ["khal-stm32f0", "multithreading"]
+
+[[test]]
+name = "ceiling_over_released_interrupt_lock_stm32f4"
+path = "tests/ceiling_over_released_interrupt_lock.rs"
+harness = false
+required-features = ["khal-stm32f4", "multithreading"]
+
+[[test]]
+name = "ceiling_over_released_interrupt_lock_stm32h7"
+path = "tests/ceiling_over_released_interrupt_lock.rs"
+harness = false
+required-features = ["khal-stm32h7", "multithreading"]
+
+[[test]]
 name = "interrupt_mask_guard_order"
 harness = false
 required-features = ["khal-sim", "multithreading"]
