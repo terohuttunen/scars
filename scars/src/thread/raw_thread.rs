@@ -583,11 +583,6 @@ impl RawThread {
         lock: Pin<&CoreInheritanceLock>,
     ) {
         pkey.check_core(self.core);
-        if self.held_ceiling(pkey).is_some() {
-            // Inheritance locks may not be acquired while holding any ceiling locks.
-            crate::runtime_error!(RuntimeError::InheritanceLockNotAllowed);
-        }
-
         self.inheritance_locks().with_pin_key(pkey, |_, list| {
             list.insert_after(lock, |_| false);
         });

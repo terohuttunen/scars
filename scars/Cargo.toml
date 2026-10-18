@@ -748,6 +748,11 @@ harness = false
 required-features = ["multithreading", "raii-locks"]
 
 [[test]]
+name = "fault_inheritance_lock_under_ceiling_contended"
+harness = false
+required-features = ["multithreading", "priority-inheritance", "raii-locks"]
+
+[[test]]
 name = "async_task_slot_reuse"
 harness = false
 required-features = ["async", "multithreading"]
