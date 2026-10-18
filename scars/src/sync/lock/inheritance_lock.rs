@@ -235,12 +235,11 @@ impl Unlock for CoreInheritanceLockGuard {
     }
 }
 
-/// Lock of core `CORE` with single-hop priority inheritance (Basic
-/// Priority Inheritance Protocol).
+/// Lock of core `CORE` with single-hop priority inheritance.
 ///
 /// When a thread blocks on a contended lock, the lock owner's priority is
-/// raised to the blocker's priority for the duration of the hold. The boost
-/// is dropped when the lock is released. Only the immediate owner is boosted;
+/// raised to the blocker's priority. The boost lasts until the owner
+/// releases its last inheritance lock. Only the immediate owner is boosted;
 /// chains of waiting threads are not walked transitively.
 ///
 /// Deadlock prevention is the caller's responsibility. Unlike
