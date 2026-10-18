@@ -50,7 +50,8 @@ impl AsyncCondvar {
     ///
     /// Binds to the guard's executor while unbound. Raises
     /// [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor) if the
-    /// condvar is bound to a different executor, and
+    /// condvar is bound to an executor other than the guard's, or other
+    /// than the one the waiting task runs on, and
     /// [`ForeignWaker`](crate::kernel::RuntimeError::ForeignWaker) for a
     /// poll with a waker other than a running task's, or outside a poll
     /// cycle of that task's executor.
@@ -63,6 +64,9 @@ impl AsyncCondvar {
 
         poll_fn(|cx| {
             let (task, executor) = task_and_executor(cx);
+            // The task parks on its own executor, which `bump` notifies
+            // only when it is the bound one.
+            self.admit(executor.raw());
             if self.generation.load(Ordering::Relaxed) != observed {
                 Poll::Ready(())
             } else {
