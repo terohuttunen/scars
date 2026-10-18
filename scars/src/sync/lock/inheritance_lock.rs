@@ -51,6 +51,11 @@ impl CoreInheritanceLock {
 
         loop {
             let acquired = CorePreemptLock::with(|pkey| {
+                // Ahead of the attempt: a waiter's boost of the idle thread
+                // would queue a thread the scheduler never queues.
+                if Scheduler::is_idle_thread(&current_thread) {
+                    runtime_error!(RuntimeError::IdleThreadInheritanceLock);
+                }
                 // Ahead of the attempt: blocked on a held lock, a thread
                 // holding a ceiling holds the scheduler off every thread at
                 // or below it, the owner included.
@@ -99,8 +104,12 @@ impl CoreInheritanceLock {
         };
 
         // Ownership and the owner's lock list move together, as in
-        // `acquire_lock_unchecked`, whose ceiling check this repeats.
+        // `acquire_lock_unchecked`, whose idle and ceiling checks this
+        // repeats.
         CorePreemptLock::with(|pkey| {
+            if Scheduler::is_idle_thread(&current_thread) {
+                runtime_error!(RuntimeError::IdleThreadInheritanceLock);
+            }
             if current_thread.held_ceiling(pkey).is_some() {
                 runtime_error!(RuntimeError::InheritanceLockNotAllowed);
             }
@@ -262,8 +271,9 @@ impl Unlock for CoreInheritanceLockGuard {
 /// core against `CORE` through a [`CoreToken<CORE>`] and raise
 /// `WrongCore` on another core; [`lock_core`](Self::lock_core) and
 /// [`try_lock_core`](Self::try_lock_core) take that token. Each raises
-/// `InheritanceLockNotAllowed` for a thread holding a ceiling lock or
-/// inside a ceiling section, whether the lock is free or held.
+/// `IdleThreadInheritanceLock` from the idle thread, and so from `init`,
+/// and `InheritanceLockNotAllowed` for a thread holding a ceiling lock
+/// or inside a ceiling section, whether the lock is free or held.
 ///
 /// The lock is `'static`: it is linked into its holder's lock list
 /// until the guard releases it, and a guard may be forgotten.

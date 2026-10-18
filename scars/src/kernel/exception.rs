@@ -83,6 +83,12 @@ pub enum RuntimeError {
     /// Attempt to use ceiling locking in idle task
     IdleThreadCeilingLock,
 
+    /// Attempt to lock an inheritance lock in the idle thread, and so in
+    /// `init`. The idle thread is never queued, so a waiter's boost
+    /// cannot raise it.
+    #[cfg(feature = "priority-inheritance")]
+    IdleThreadInheritanceLock,
+
     /// An async callee dropped an accepted rendezvous call before
     /// replying; its caller waits for a result nothing produces.
     #[cfg(feature = "async")]

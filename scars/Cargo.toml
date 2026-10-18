@@ -478,6 +478,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_idle_inheritance_lock"
+harness = false
+required-features = ["multithreading", "priority-inheritance"]
+
+[[test]]
 name = "fault_idle_delay"
 harness = false
 required-features = ["multithreading"]
