@@ -3,7 +3,7 @@ use darling;
 use darling::FromMeta;
 use darling::ast::NestedMeta;
 use proc_macro::TokenStream;
-use quote::{ToTokens, TokenStreamExt, format_ident, quote};
+use quote::{ToTokens, TokenStreamExt, quote};
 use syn::{
     AttrStyle, Attribute, Signature, Token, Visibility, braced, bracketed,
     parse::{Parse, ParseStream},
@@ -153,130 +153,6 @@ pub fn init(args: TokenStream, item: TokenStream) -> TokenStream {
             let _: fn() = #fn_ident;
             #fn_ident();
         }
-    }
-    .into()
-}
-
-#[derive(Debug, FromMeta)]
-struct TaskArgs {
-    pool_size: syn::Expr,
-}
-
-#[proc_macro_attribute]
-pub fn task(args: TokenStream, item: TokenStream) -> TokenStream {
-    let mut item = parse_macro_input!(item as ItemFn);
-    let attr_args = match NestedMeta::parse_meta_list(args.into()) {
-        Ok(v) => v,
-        Err(e) => {
-            return TokenStream::from(darling::Error::from(e).write_errors());
-        }
-    };
-    let args = match TaskArgs::from_list(&attr_args) {
-        Ok(v) => v,
-        Err(e) => {
-            return TokenStream::from(e.write_errors());
-        }
-    };
-    // Verify function signature:
-    // async
-    if item.sig.asyncness.is_none() {
-        return syn::Error::new(item.sig.ident.span(), "task functions must be async")
-            .to_compile_error()
-            .into();
-    }
-
-    // generics
-    if item.sig.generics.params.len() > 0 {
-        return syn::Error::new(
-            item.sig.ident.span(),
-            "generic functions cannot be used as task functions",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    // where-clause
-    if item.sig.generics.where_clause.is_some() {
-        return syn::Error::new(
-            item.sig.ident.span(),
-            "where clauses are not supported on task functions",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    // abi
-    if item.sig.abi.is_some() {
-        return syn::Error::new(
-            item.sig.ident.span(),
-            "abi is not supported on task functions",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    // variadic
-    if item.sig.variadic.is_some() {
-        return syn::Error::new(
-            item.sig.ident.span(),
-            "variadic functions cannot be used as task functions",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    let return_type = match item.sig.output {
-        syn::ReturnType::Default => quote! { ()},
-        syn::ReturnType::Type(_, ref t) => {
-            let ty = &*t;
-            quote! { #ty }
-        }
-    };
-
-    let pool_size = &args.pool_size;
-    let fn_ident = item.sig.ident.clone();
-    let vis = &item.vis;
-    let inner_ident = format_ident!("__{}_interrupt_handler", fn_ident);
-    item.sig.ident = inner_ident.clone();
-
-    let mut fnarg_names = Vec::new();
-    let mut outer_args = item.sig.inputs.clone();
-    for arg in outer_args.iter_mut() {
-        match arg {
-            syn::FnArg::Receiver(_) => {}
-            syn::FnArg::Typed(t) => match &mut *t.pat {
-                syn::Pat::Ident(ident) => {
-                    ident.mutability = None;
-                    fnarg_names.push(ident.ident.clone());
-                }
-                _ => {}
-            },
-        }
-    }
-
-    quote! {
-
-        #item
-
-        #vis fn #fn_ident(#outer_args) -> Option<::scars::task::TaskHandle<#return_type>> {
-            use ::scars::task::TaskPool;
-            trait _TaskClosure {
-                type F: ::core::future::Future<Output = #return_type>;
-                fn define(#outer_args) -> Self::F;
-            }
-
-            impl _TaskClosure for () {
-                type F = impl ::core::future::Future<Output = #return_type>;
-                fn define(#outer_args) -> Self::F {
-                    #inner_ident(#(#fnarg_names),*)
-                }
-            }
-            static TASK_POOL: TaskPool<<() as _TaskClosure>::F, {#pool_size}> = TaskPool::new();
-            TASK_POOL
-                .alloc()
-                .map(move |task| task.attach(move || <() as _TaskClosure>::define(#(#fnarg_names),*)))
-        }
-
     }
     .into()
 }
