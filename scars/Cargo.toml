@@ -726,6 +726,11 @@ harness = false
 required-features = ["async", "multithreading"]
 
 [[test]]
+name = "thread_executor_return_all_wait"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
 name = "fault_block_on_reentrant"
 harness = false
 required-features = ["async", "multithreading"]

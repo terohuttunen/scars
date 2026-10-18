@@ -85,7 +85,9 @@
 //! [`WaitTimeoutError`] report the retained events.
 //!
 //! On completion a wait takes the events it named. `return_all` widens
-//! this to the entire outstanding set, including events it did not name.
+//! this to the entire outstanding set but [`EXECUTOR_WAKEUP_EVENT`],
+//! including events it did not name; the reserved event stays pending for
+//! the executor or join that waits for it.
 //!
 //! # Reserved events
 //!
@@ -337,7 +339,8 @@ impl WaitEvents {
         self.options.no_wait_enabled()
     }
 
-    /// Check if all pending events should be returned and cleared
+    /// Check if every pending event but `EXECUTOR_WAKEUP_EVENT` is
+    /// returned and cleared
     pub fn return_all(&self) -> bool {
         self.options.return_all_enabled()
     }
@@ -349,10 +352,11 @@ impl WaitEvents {
 
     /// Mask of a thread's pending events this wait takes when it completes.
     ///
-    /// `return_all` takes everything pending; otherwise only the waited events.
+    /// `return_all` takes everything pending but `EXECUTOR_WAKEUP_EVENT`;
+    /// otherwise only the waited events.
     fn consume_mask(&self) -> Events {
         if self.options.return_all_enabled() {
-            Events::MAX
+            !EXECUTOR_WAKEUP_EVENT
         } else {
             self.events()
         }
@@ -400,7 +404,8 @@ impl WaitEvents {
     ///
     /// The returned events depend on the clearing options:
     /// - **Default**: Returns only the requested events that were received
-    /// - **`return_all()`**: Returns all pending events (may include unrequested events)
+    /// - **`return_all()`**: Returns every pending event but
+    ///   `EXECUTOR_WAKEUP_EVENT` (may include unrequested events)
     ///
     /// # Examples
     ///
@@ -458,7 +463,7 @@ impl WaitEvents {
     ///
     /// * `Ok(Events)` - Events were received before the deadline. The returned events depend on EventOptions:
     ///   - **Default**: Only the requested events that were received
-    ///   - **`return_all()`**: All pending events that were received (may include unrequested events)
+    ///   - **`return_all()`**: Every pending event but `EXECUTOR_WAKEUP_EVENT` that was received (may include unrequested events)
     /// * `Err(WaitTimeoutError::Timeout(received))` - Deadline was reached. Contains events received before timeout.
     ///
     /// # Examples
@@ -607,7 +612,7 @@ impl WaitEvents {
     ///
     /// * `Ok(Events)` - Events were immediately available. The returned events depend on EventOptions:
     ///   - **Default**: Only the requested events that were available
-    ///   - **`return_all()`**: All pending events that were available (may include unrequested events)
+    ///   - **`return_all()`**: Every pending event but `EXECUTOR_WAKEUP_EVENT` that was available (may include unrequested events)
     /// * `Err(TryWaitError::WouldBlock(pending))` - Events are not available. Contains currently pending events.
     ///
     /// # Examples
@@ -823,7 +828,8 @@ impl WaitEventsBuilder {
         }
     }
 
-    /// Return and clear all pending events (forces wait_any mode)
+    /// Return and clear every pending event but `EXECUTOR_WAKEUP_EVENT`
+    /// (forces wait_any mode)
     pub const fn return_all(
         self,
     ) -> WaitEventsBuilder<event_options_state::WaitAny, event_options_state::ReturnAll> {
@@ -836,7 +842,7 @@ impl WaitEventsBuilder {
 
 #[cfg(feature = "multithreading")]
 impl WaitEventsBuilder<event_options_state::WaitAny> {
-    /// Return and clear all pending events
+    /// Return and clear every pending event but `EXECUTOR_WAKEUP_EVENT`
     pub const fn return_all(
         self,
     ) -> WaitEventsBuilder<event_options_state::WaitAny, event_options_state::ReturnAll> {
@@ -1125,9 +1131,9 @@ mod tests {
         let context = WaitEvents::with_events(0b1010); // Wait for events 1 and 3
         assert_eq!(context.consume_mask(), 0b1010);
 
-        // return_all: everything pending is taken
+        // return_all: everything pending but the executor wakeup is taken
         let context = WaitEvents::with_options(0b0011, EventOptions::return_all());
-        assert_eq!(context.consume_mask(), Events::MAX);
+        assert_eq!(context.consume_mask(), !EXECUTOR_WAKEUP_EVENT);
 
         let context = WaitEvents::with_options(0b0101, EventOptions::wait_any());
         assert_eq!(context.consume_mask(), 0b0101);

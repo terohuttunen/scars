@@ -3,7 +3,8 @@
 //! [`EventOptions`] carries three independent choices: whether one waited
 //! event satisfies the wait or all of them (`WAIT_ANY`), whether the wait
 //! may suspend (`NO_WAIT`), and whether completing it takes the whole
-//! pending set rather than just the waited one (`RETURN_ALL`).
+//! pending set, the reserved `EXECUTOR_WAKEUP_EVENT` excepted, or just the
+//! waited events (`RETURN_ALL`).
 //!
 //! [`EventOptionsBuilder`] applies typestates so only meaningful
 //! combinations exist: the wait mode is fixed by the first choice, and
@@ -58,7 +59,7 @@ bitflags! {
         /// Don't block, return immediately (non-blocking check)
         const NO_WAIT = 0b0010;
 
-        /// Return all pending events and clear them all
+        /// Return and clear every pending event but `EXECUTOR_WAKEUP_EVENT`
         const RETURN_ALL = 0b1000;
     }
 }
@@ -91,7 +92,8 @@ impl EventOptions {
         Self::builder().wait_any().no_wait().build()
     }
 
-    /// Return and clear all pending events (implies WAIT_ANY)
+    /// Return and clear every pending event but `EXECUTOR_WAKEUP_EVENT`
+    /// (implies WAIT_ANY)
     ///
     /// For more complex combinations, use `EventOptions::builder().return_all()...`
     pub const fn return_all() -> Self {
@@ -110,7 +112,8 @@ impl EventOptions {
         self.contains(Self::NO_WAIT)
     }
 
-    /// Check if all pending events should be returned and cleared
+    /// Check if every pending event but `EXECUTOR_WAKEUP_EVENT` is
+    /// returned and cleared
     pub const fn return_all_enabled(self) -> bool {
         self.contains(Self::RETURN_ALL)
     }
@@ -198,7 +201,8 @@ impl EventOptionsBuilder {
         }
     }
 
-    /// Return and clear all pending events (forces wait_any mode)
+    /// Return and clear every pending event but `EXECUTOR_WAKEUP_EVENT`
+    /// (forces wait_any mode)
     pub const fn return_all(
         self,
     ) -> EventOptionsBuilder<
@@ -218,7 +222,7 @@ impl EventOptionsBuilder {
 
 // From WaitAny state
 impl EventOptionsBuilder<event_options_state::WaitAny> {
-    /// Return and clear all pending events
+    /// Return and clear every pending event but `EXECUTOR_WAKEUP_EVENT`
     pub const fn return_all(
         self,
     ) -> EventOptionsBuilder<
