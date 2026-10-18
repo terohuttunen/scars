@@ -30,9 +30,11 @@ impl<L: NestingLock> LockedCondvar<L> {
     where
         G::Guard: Unlock,
     {
-        // Release the mutex only once queued on the notify: `wait_with`
-        // arms first, so a notifier that takes the mutex right after the
-        // unlock cannot lose the wakeup.
+        // `wait_with` releases the mutex and queues the thread in one
+        // section of the notify's lock, which every notifier takes: a
+        // notifier that takes the mutex right after the unlock cannot
+        // lose the wakeup, and the thread queues at the priority it
+        // waits at, without the mutex's ceiling or inherited boost.
         // SAFETY: `guard` is the lock guard of the `MutexGuard` that
         // `wait` holds by value; the data is reached through that
         // `MutexGuard` alone, after this function's `relock` returns.
@@ -85,7 +87,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     where
         G::Guard: Unlock,
     {
-        // Release the mutex only once queued on the notify; see `wait_lock`.
+        // The release and the queueing share one section; see `wait_lock`.
         // SAFETY: as in `wait_lock`, for the `MutexGuard` of `wait_until`;
         // this function re-locks on a timeout as well.
         let outcome = self
@@ -161,10 +163,13 @@ impl<L: NestingLock + 'static> LockedCondvar<L> {
     {
         let raw = guard_raw(&mut guard);
 
-        // Release the mutex only once queued on the notify; see
-        // `wait_lock`. A cancellation at the await drops `guard` with
-        // the mutex already released, which the `Unlock` contract
-        // permits.
+        // Release the mutex only once queued on the notify:
+        // `async_wait_with` links the task's entry before it runs the
+        // release, so a notifier that takes the mutex right after the
+        // unlock cannot lose the wakeup. A task queues at its executor's
+        // priority, which the release leaves as it is. A cancellation at
+        // the await drops `guard` with the mutex already released, which
+        // the `Unlock` contract permits.
         // SAFETY: `raw` is the lock guard of `guard`, which this future
         // owns; the data is reached through `guard` alone, after `relock`
         // returns, and a cancellation drops `guard` without reaching it.

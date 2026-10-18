@@ -623,6 +623,16 @@ harness = false
 required-features = ["khal-stm32h7", "multithreading"]
 
 [[test]]
+name = "condvar_wait_after_inherited_boost"
+harness = false
+required-features = ["multithreading", "priority-inheritance"]
+
+[[test]]
+name = "condvar_wait_after_ceiling_release"
+harness = false
+required-features = ["multithreading", "raii-locks"]
+
+[[test]]
 name = "interrupt_mask_guard_order"
 harness = false
 required-features = ["khal-sim", "multithreading"]

@@ -26,7 +26,7 @@
 //! consumes nothing; a waiter woken this way after a `notify_all` finds
 //! its condition unmet and re-arms. A task has no drain gate for a
 //! notify delivered before it is queued, so
-//! [`Notify::async_wait_with`] runs its `between` closure only after
+//! [`Notify::async_wait_with`] runs its `release` closure only after
 //! the entry is linked.
 //!
 //! ```ignore
@@ -148,41 +148,53 @@ impl<L: NestingLock> Notify<L> {
     }
 
     /// Arm the current thread on this notify without committing the
-    /// block. Used by `wait`/`wait_until` and by composite primitives
-    /// (the inheritance lock) that must arm inside another lock's
-    /// closure and commit the block separately.
+    /// block. Used by composite primitives (the inheritance lock) that
+    /// must arm inside another lock's closure and commit the block
+    /// separately.
     ///
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
     pub(crate) fn arm_current(self: Pin<&Self>) {
+        self.arm_current_after(|| {});
+    }
+
+    /// Run `release`, then arm the current thread on this notify, in
+    /// one section of `L`, without committing the block. Every notifier
+    /// takes `L`, so none runs between the two. Raises
+    /// `InterruptHandlerViolation` in an interrupt handler.
+    fn arm_current_after(self: Pin<&Self>, release: impl FnOnce()) {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t,
             ExecutionContext::Interrupt(_) => {
                 runtime_error!(RuntimeError::InterruptHandlerViolation);
             }
         };
-        L::with(|key| self.arm_current_thread(key, thread));
+        L::with(|key| {
+            release();
+            self.arm_current_thread(key, thread);
+        });
     }
 
-    /// Arm the current thread, run `between`, then suspend until
+    /// Run `release` and arm the current thread, then suspend until
     /// [`notify_one`](Self::notify_one) / [`notify_all`](Self::notify_all)
     /// wakes it.
     ///
-    /// `between` runs *after* the waiter is queued and *before* the
-    /// block is committed. A condvar passes `|| guard.unlock()` here:
-    /// releasing the mutex only after arming closes the lost-wakeup
-    /// window, and a notify delivered in the gap between `between` and
-    /// the commit is absorbed by the drain gate (`block_current`).
-    /// Committing the block outside the wait-list `L::with` also lets
-    /// the lock's ceiling threshold drop before the drain runs.
+    /// `release` runs holding `L`, in the section that then queues the
+    /// waiter, and must not block. A condvar passes `|| guard.unlock()`
+    /// here: every notifier takes `L`, so no notification lands between
+    /// the mutex's release and the arm, and the thread queues at the
+    /// priority it waits at, without the mutex's ceiling or the boost
+    /// the mutex's waiters gave it. A notify delivered between the
+    /// section's end and the commit is absorbed by the drain gate
+    /// (`block_current`). Committing the block outside the section also
+    /// lets the lock's ceiling threshold drop before the drain runs.
     ///
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
-    pub fn wait_with(&'static self, between: impl FnOnce()) {
-        Pin::static_ref(self).arm_current();
-        between();
+    pub fn wait_with(&'static self, release: impl FnOnce()) {
+        Pin::static_ref(self).arm_current_after(release);
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
     }
 
@@ -192,10 +204,9 @@ impl<L: NestingLock> Notify<L> {
     pub fn wait_until_with(
         &'static self,
         deadline: Instant,
-        between: impl FnOnce(),
+        release: impl FnOnce(),
     ) -> Result<(), TimedOut> {
-        Pin::static_ref(self).arm_current();
-        between();
+        Pin::static_ref(self).arm_current_after(release);
         Scheduler::set_current_pending_block_deadline(Some(deadline));
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
         Scheduler::take_last_wait_timed_out()
@@ -368,16 +379,16 @@ impl<L: NestingLock + 'static> Notify<L> {
         self.async_wait_with(|| {}).await
     }
 
-    /// Queue the current async task on this notify, run `between` with
-    /// `L` released, then park until [`notify_one`](Self::notify_one) /
+    /// Queue the current async task on this notify, run `release`
+    /// outside `L`, then park until [`notify_one`](Self::notify_one) /
     /// [`notify_all`](Self::notify_all) wakes it. The async counterpart
     /// of [`wait_with`](Self::wait_with); a condvar passes
-    /// `|| guard.unlock()` as `between`. A poll with a waker other than
+    /// `|| guard.unlock()` as `release`. A poll with a waker other than
     /// a running task's, or outside a poll cycle of that task's
     /// executor, raises `ForeignWaker`.
-    pub async fn async_wait_with(&'static self, between: impl FnOnce()) {
+    pub async fn async_wait_with(&'static self, release: impl FnOnce()) {
         let mut waiter = pin!(AsyncWaiter::<L>::new());
-        let mut between = Some(between);
+        let mut release = Some(release);
         poll_fn(|cx| {
             let poll = L::with(|key| {
                 if !waiter.is_armed() {
@@ -390,8 +401,8 @@ impl<L: NestingLock + 'static> Notify<L> {
                     core::task::Poll::Pending
                 }
             });
-            if let Some(between) = between.take() {
-                between();
+            if let Some(release) = release.take() {
+                release();
             }
             poll
         })
