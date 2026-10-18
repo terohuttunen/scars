@@ -59,6 +59,8 @@ pub struct LockedChannel<T, const CAPACITY: usize, L: NestingLock> {
 }
 
 impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
+    /// An empty channel of `CAPACITY` slots. `CAPACITY` must be at least
+    /// 1; zero fails to compile.
     pub const fn new() -> LockedChannel<T, CAPACITY, L> {
         LockedChannel {
             raw: ConstStaticCell::new(RawChannel::new()),
@@ -279,3 +281,19 @@ unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Send
     for LockedReceiver<T, CAPACITY, L>
 {
 }
+
+/// `LockedChannel::new` rejects a zero `CAPACITY`.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::sync::channel::Channel;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = Channel::<u32, 0>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsZeroCapacity;

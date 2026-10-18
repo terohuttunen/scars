@@ -62,7 +62,14 @@ fn pop_from_slice<T>(tail: &mut usize, used: &mut usize, fifo: &[MaybeUninit<T>]
 }
 
 impl<T, const CAPACITY: usize> FIFO<T, CAPACITY> {
+    /// Fails compilation where evaluated for a zero `CAPACITY`, a ring
+    /// that is always full.
+    const CAPACITY_NONZERO: () = assert!(CAPACITY > 0, "FIFO CAPACITY must be at least 1");
+
+    /// An empty ring of `CAPACITY` slots. `CAPACITY` must be at least 1;
+    /// zero fails to compile.
     pub const fn new() -> FIFO<T, CAPACITY> {
+        let () = Self::CAPACITY_NONZERO;
         FIFO {
             head: 0,
             tail: 0,

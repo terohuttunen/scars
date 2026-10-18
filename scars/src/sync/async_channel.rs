@@ -20,6 +20,8 @@ pub struct AsyncChannel<T, const CAPACITY: usize> {
 }
 
 impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
+    /// An empty channel of `CAPACITY` slots. `CAPACITY` must be at least
+    /// 1; zero fails to compile.
     pub const fn new() -> AsyncChannel<T, CAPACITY> {
         AsyncChannel {
             buf: AsyncMutex::new(FIFO::new()),
@@ -71,3 +73,19 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
         item
     }
 }
+
+/// `AsyncChannel::new` rejects a zero `CAPACITY`.
+///
+/// ```compile_fail,E0080
+/// #![no_std]
+/// #![no_main]
+///
+/// use scars::sync::AsyncChannel;
+///
+/// #[unsafe(no_mangle)]
+/// fn build() {
+///     let _ = AsyncChannel::<u32, 0>::new();
+/// }
+/// ```
+#[cfg(doctest)]
+struct NewRejectsZeroCapacity;
