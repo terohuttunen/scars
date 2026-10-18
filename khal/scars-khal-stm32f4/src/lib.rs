@@ -320,14 +320,10 @@ impl AlarmClockController for STM32F4 {
                 tim2.sr().modify(|_, w| w.cc1if().clear_bit());
                 tim2.dier().modify(|_, w| w.cc1ie().enabled());
 
-                let _low_cnt = tim2.cnt().read().bits();
-                let high_cnt = tim5.cnt().read().bits();
-                if high_cnt == compare_high && tim2.cnt().read().bits() > compare_low {
-                    // Low-word already past compare on the current high
-                    // word — pend the compare interrupt manually so the
-                    // kernel timer does not miss the edge.
-                    tim2.egr().write(|w| w.cc1g().set_bit());
-                } else if high_cnt > compare_high {
+                // A target the clock has reached, its current tick
+                // included, may have matched before the clear above:
+                // pend the compare interrupt for it.
+                if Self::clock_ticks() >= target {
                     tim2.egr().write(|w| w.cc1g().set_bit());
                 }
             }

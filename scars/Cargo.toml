@@ -586,6 +586,11 @@ harness = false
 required-features = ["khal-esp32c6", "multithreading"]
 
 [[test]]
+name = "delay_at_alarm_tick"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "near_deadline_delay"
 harness = false
 required-features = ["khal-esp32c6", "multithreading"]
