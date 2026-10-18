@@ -480,7 +480,7 @@ required-features = ["multithreading"]
 [[test]]
 name = "fault_idle_inheritance_lock"
 harness = false
-required-features = ["multithreading", "priority-inheritance"]
+required-features = ["multithreading", "priority-inheritance", "raii-locks"]
 
 [[test]]
 name = "fault_idle_delay"
@@ -635,7 +635,7 @@ required-features = ["khal-stm32h7", "multithreading"]
 [[test]]
 name = "condvar_wait_after_inherited_boost"
 harness = false
-required-features = ["multithreading", "priority-inheritance"]
+required-features = ["multithreading", "priority-inheritance", "raii-locks"]
 
 [[test]]
 name = "condvar_wait_after_ceiling_release"
@@ -645,7 +645,7 @@ required-features = ["multithreading", "raii-locks"]
 [[test]]
 name = "interrupt_mask_guard_order"
 harness = false
-required-features = ["khal-sim", "multithreading"]
+required-features = ["khal-sim", "multithreading", "raii-locks"]
 
 [[test]]
 name = "sim_interrupt01"
