@@ -449,6 +449,9 @@ static CURRENT_THREAD_CONTEXT: AtomicPtr<RISCVTrapFrame> = AtomicPtr::new(core::
 
 impl CoreController for RISCV32 {
     type StackAlignment = A16;
+    /// `Context::init` writes the initial state into the context and
+    /// nothing to the stack.
+    const MIN_STACK_SIZE: usize = 0;
     type Context = RISCVTrapFrame;
     type HardwareError = RISCFault;
 

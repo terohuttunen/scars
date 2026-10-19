@@ -12,6 +12,9 @@ use scars_khal::*;
 
 impl CoreController for Simulator {
     type StackAlignment = A16;
+    /// `Context::init` writes nothing to the stack, and faults for a
+    /// stack below the host's thread stack minimum.
+    const MIN_STACK_SIZE: usize = 0;
     type Context = VirtualContext;
     type HardwareError = crate::error::SimulatorError;
 

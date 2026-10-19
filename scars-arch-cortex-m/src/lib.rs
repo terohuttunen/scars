@@ -6,6 +6,10 @@ use cortex_m_rt::exception;
 use scars_fault::*;
 use scars_khal::*;
 
+/// Bytes `Context::init` writes below a thread's stack top: the basic
+/// exception frame the thread's first exception return pops.
+pub const MIN_STACK_SIZE: usize = core::mem::size_of::<cortex_m_rt::ExceptionFrame>();
+
 #[repr(C)]
 #[derive(Debug)]
 pub struct Context {
@@ -412,6 +416,7 @@ macro_rules! impl_core_controller {
 
         impl ::scars_khal::CoreController for $struct_name {
             type StackAlignment = ::scars_khal::A8;
+            const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
             type Context = $crate::Context;
             type HardwareError = $crate::CortexMFault;
 

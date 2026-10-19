@@ -10,6 +10,10 @@ use scars_khal::*;
 #[unsafe(no_mangle)]
 pub static CURRENT_THREAD_CONTEXT: AtomicPtr<Context> = AtomicPtr::new(core::ptr::null_mut());
 
+/// Bytes `Context::init` writes below a thread's stack top: the basic
+/// exception frame the thread's first exception return pops.
+pub const MIN_STACK_SIZE: usize = core::mem::size_of::<cortex_m_rt::ExceptionFrame>();
+
 /// ARMv6-M thread context. Smaller than the ARMv7-M cousin — no FPU
 /// register slots, and the per-thread interrupt-mask state is just
 /// the saved PRIMASK bit (M0 has no BASEPRI; PRIMASK is the whole
@@ -261,6 +265,7 @@ macro_rules! impl_core_controller {
     ($struct_name:ident, on_idle = $on_idle:expr) => {
         impl ::scars_khal::CoreController for $struct_name {
             type StackAlignment = ::scars_khal::A8;
+            const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
             type Context = $crate::Context;
             type HardwareError = $crate::CortexMFault;
 

@@ -29,6 +29,7 @@ pub(crate) static CURRENT_THREAD_CONTEXT: [AtomicPtr<CortexMContext>; 2] = [
 
 impl CoreController for RP2350 {
     type StackAlignment = scars_khal::A8;
+    const MIN_STACK_SIZE: usize = scars_arch_cortex_m::MIN_STACK_SIZE;
     type Context = CortexMContext;
     type HardwareError = CortexMFault;
 

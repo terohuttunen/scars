@@ -39,6 +39,7 @@ pub const MAX_INTERRUPT_PRIORITY: usize =
 pub(crate) const TICK_FREQ_HZ: u64 = <kernel_hal::HAL as AlarmClockController>::TICK_FREQ_HZ;
 
 pub(crate) type StackAlignment = <kernel_hal::HAL as CoreController>::StackAlignment;
+pub(crate) const MIN_STACK_SIZE: usize = <kernel_hal::HAL as CoreController>::MIN_STACK_SIZE;
 
 #[allow(dead_code)]
 pub const NUM_CORES: usize = <kernel_hal::HAL as CoreController>::NUM_CORES;

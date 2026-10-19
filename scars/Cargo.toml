@@ -653,6 +653,11 @@ harness = false
 required-features = ["khal-sim", "multithreading"]
 
 [[test]]
+name = "stack_frame_in_bounds"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "trace_isr_hooks"
 harness = false
 required-features = ["khal-sim", "multithreading", "tracing"]

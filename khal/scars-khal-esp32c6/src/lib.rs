@@ -265,6 +265,7 @@ impl CoreController for Esp32C6 {
     type Context = <RISCV32 as CoreController>::Context;
     type HardwareError = <RISCV32 as CoreController>::HardwareError;
     type StackAlignment = <RISCV32 as CoreController>::StackAlignment;
+    const MIN_STACK_SIZE: usize = <RISCV32 as CoreController>::MIN_STACK_SIZE;
 
     const NUM_CORES: usize = 1;
 

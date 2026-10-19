@@ -253,6 +253,7 @@
 //! // Implement CoreController
 //! impl CoreController for MyHardware {
 //!     type StackAlignment = A8;
+//!     const MIN_STACK_SIZE: usize = 0;
 //!     type Context = ThreadContext;
 //!     type HardwareError = HardwareError;
 //!
@@ -560,6 +561,10 @@ pub const DEFAULT_CORE: u8 = 0;
 
 pub trait CoreController: Sync {
     type StackAlignment: Alignment;
+    /// Bytes [`ContextInfo::init`] writes below `stack_ptr` before the
+    /// thread runs. Every stack passed to `init` holds at least this
+    /// many bytes below `stack_ptr`.
+    const MIN_STACK_SIZE: usize;
     type Context: ContextInfo;
     type HardwareError: Fault;
 

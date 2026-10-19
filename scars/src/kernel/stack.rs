@@ -1,4 +1,4 @@
-use crate::kernel::hal::StackAlignment;
+use crate::kernel::hal::{MIN_STACK_SIZE, StackAlignment};
 use aligned::Aligned;
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
@@ -24,14 +24,20 @@ pub struct Stack<const SIZE: usize>(
 );
 
 impl<const SIZE: usize> Stack<SIZE> {
-    /// `SIZE` holds the canary; `new` evaluates it.
-    const SIZE_HOLDS_CANARY: () = assert!(SIZE >= CANARY_SIZE, "Stack SIZE must hold the canary");
+    /// `SIZE` holds the canary and, in whole stack elements behind it,
+    /// the khal's `MIN_STACK_SIZE`; `new` evaluates it.
+    const SIZE_HOLDS_MINIMUM: () = assert!(
+        SIZE >= CANARY_SIZE && (SIZE - CANARY_SIZE) / ELEMENT_SIZE * ELEMENT_SIZE >= MIN_STACK_SIZE,
+        "Stack SIZE must hold the canary and the khal's MIN_STACK_SIZE"
+    );
 
     /// A stack of `SIZE` bytes. `SIZE` holds the canary that `init`
     /// splits off the front of the allocation, 16 bytes or one stack
-    /// element where that is larger; a smaller `SIZE` fails to compile.
+    /// element where that is larger, and behind it the khal's
+    /// `MIN_STACK_SIZE` in whole stack elements; a smaller `SIZE` fails
+    /// to compile.
     pub const fn new() -> Stack<SIZE> {
-        let () = Self::SIZE_HOLDS_CANARY;
+        let () = Self::SIZE_HOLDS_MINIMUM;
         Stack(ConstStaticCell::new(Aligned([MaybeUninit::uninit(); SIZE])))
     }
 

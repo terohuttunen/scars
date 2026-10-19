@@ -7,6 +7,7 @@ use scars_khal::*;
 
 impl CoreController for TestHal {
     type StackAlignment = A16;
+    const MIN_STACK_SIZE: usize = 0;
     type Context = TestContext;
     type HardwareError = TestError;
 
