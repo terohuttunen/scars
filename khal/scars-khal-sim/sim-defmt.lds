@@ -8,6 +8,10 @@
  * Adding an INSERT directive switches ld/lld into "augment the default
  * script" mode, which is what we want here. The SECTIONS body mirrors
  * defmt.x exactly; keep them in sync.
+ *
+ * scars.x, which the kernel's build script writes to its link search
+ * path, provides a default for each trace hook the binary leaves
+ * undefined.
  */
 SECTIONS
 {
@@ -45,3 +49,5 @@ PROVIDE(_defmt_timestamp = __defmt_default_timestamp);
 PROVIDE(_defmt_panic = __defmt_default_panic);
 
 ASSERT(__DEFMT_MARKER_END < 65534, ".defmt section cannot contain more than 65534 interned strings");
+
+INCLUDE scars.x
