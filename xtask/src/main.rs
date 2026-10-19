@@ -33,6 +33,10 @@ enum Cmd {
         /// or repeated), with every feature that enables one of them.
         #[arg(long, value_delimiter = ',')]
         disable: Vec<String>,
+        /// Turn on these features of the board's package (comma-separated
+        /// or repeated), on the paths that target the package.
+        #[arg(long, value_delimiter = ',')]
+        enable: Vec<String>,
     },
     /// `cargo build` for one or all boards.
     ///
@@ -57,6 +61,10 @@ enum Cmd {
         /// or repeated), with every feature that enables one of them.
         #[arg(long, value_delimiter = ',', conflicts_with = "example")]
         disable: Vec<String>,
+        /// Turn on these features of the board's package (comma-separated
+        /// or repeated), on the paths that target the package.
+        #[arg(long, value_delimiter = ',', conflicts_with = "example")]
+        enable: Vec<String>,
     },
     /// `cargo test` for one or all boards. probe-rs boards skipped unless --include-hw.
     Test {
@@ -74,6 +82,10 @@ enum Cmd {
         /// or repeated), with every feature that enables one of them.
         #[arg(long, value_delimiter = ',')]
         disable: Vec<String>,
+        /// Turn on these features of the board's package (comma-separated
+        /// or repeated), on the paths that target the package.
+        #[arg(long, value_delimiter = ',')]
+        enable: Vec<String>,
     },
     /// `cargo bench` for one or all boards. probe-rs boards skipped unless --include-hw.
     Bench {
@@ -88,6 +100,10 @@ enum Cmd {
         /// or repeated), with every feature that enables one of them.
         #[arg(long, value_delimiter = ',')]
         disable: Vec<String>,
+        /// Turn on these features of the board's package (comma-separated
+        /// or repeated), on the paths that target the package.
+        #[arg(long, value_delimiter = ',')]
+        enable: Vec<String>,
     },
     /// `cargo run` for a single board+example.
     Run {
@@ -148,15 +164,21 @@ fn workspace_root() -> Result<PathBuf> {
 }
 
 /// The boards `sel` names, each with the features `disable` names turned
-/// off (`without_features`).
-fn boards_for(sel: &BoardSel, root: &Path, disable: &[String]) -> Result<Vec<Board>> {
+/// off (`without_features`) and those `enable` names turned on
+/// (`with_features`).
+fn boards_for(
+    sel: &BoardSel,
+    root: &Path,
+    disable: &[String],
+    enable: &[String],
+) -> Result<Vec<Board>> {
     let boards = match sel {
         BoardSel::One(name) => vec![load_board(root, name)?],
         BoardSel::All => load_all(root)?,
     };
     boards
         .into_iter()
-        .map(|b| without_features(root, b, disable))
+        .map(|b| with_features(root, without_features(root, b, disable)?, disable, enable))
         .collect()
 }
 
@@ -279,6 +301,38 @@ fn without_features(root: &Path, b: Board, disable: &[String]) -> Result<Board> 
     })
 }
 
+/// `b` with the features of its package that `enable` names added to
+/// its kernel features, which reach the package alone. One that is no
+/// feature of the package fails, as does one that enables a feature
+/// `disable` names.
+fn with_features(
+    root: &Path,
+    mut b: Board,
+    disable: &[String],
+    enable: &[String],
+) -> Result<Board> {
+    if enable.is_empty() {
+        return Ok(b);
+    }
+    let (_, manifest) = package_manifest(root, &b)?;
+    let table = manifest.get("features");
+    for feature in enable {
+        if table.and_then(|t| t.get(feature)).is_none() {
+            bail!("`{feature}` is no feature of package {}", b.package);
+        }
+        if let Some(off) = expand_features(&manifest, vec![feature.clone()])
+            .into_iter()
+            .find(|enabled| disable.contains(enabled))
+        {
+            bail!("`{feature}` enables `{off}`, which --disable turns off");
+        }
+        if !b.kernel_features.contains(feature) {
+            b.kernel_features.push(feature.clone());
+        }
+    }
+    Ok(b)
+}
+
 /// The integration test targets of `b`'s package that the board's
 /// features enable (`enabled_features`): its `[[test]]` entries whose
 /// `required-features` the board enables, and the `tests/*.rs` files no
@@ -354,8 +408,9 @@ fn cmd_check(
     sel: BoardSel,
     skip_missing_targets: bool,
     disable: &[String],
+    enable: &[String],
 ) -> Result<()> {
-    for b in boards_for(&sel, root, disable)? {
+    for b in boards_for(&sel, root, disable, enable)? {
         if skip_missing_targets && !target_installed(sh, &b.target)? {
             eprintln!(
                 "==> skip check {} (target {} not installed)",
@@ -388,6 +443,7 @@ fn cmd_build(
     package: Option<String>,
     example: Option<String>,
     disable: &[String],
+    enable: &[String],
 ) -> Result<()> {
     if let Some(example) = example {
         // Example build: resolve via the same path as `run`, but stop
@@ -419,7 +475,7 @@ fn cmd_build(
         )?;
         return Ok(());
     }
-    for b in boards_for(&sel, root, disable)? {
+    for b in boards_for(&sel, root, disable, enable)? {
         eprintln!("==> build {}", b.name);
         let pkg = package.clone().unwrap_or_else(|| b.package.clone());
         let features = kernel_feature_union(&b);
@@ -445,8 +501,9 @@ fn cmd_test(
     include_hw: bool,
     flash: bool,
     disable: &[String],
+    enable: &[String],
 ) -> Result<()> {
-    let mut boards = boards_for(&sel, root, disable)?;
+    let mut boards = boards_for(&sel, root, disable, enable)?;
     if matches!(sel, BoardSel::All) && !include_hw {
         boards.retain(|b| b.test_runner != TestRunner::ProbeRs);
     }
@@ -603,8 +660,9 @@ fn cmd_bench(
     filter: Option<String>,
     include_hw: bool,
     disable: &[String],
+    enable: &[String],
 ) -> Result<()> {
-    let mut boards = boards_for(&sel, root, disable)?;
+    let mut boards = boards_for(&sel, root, disable, enable)?;
     if matches!(sel, BoardSel::All) && !include_hw {
         boards.retain(|b| b.test_runner != TestRunner::ProbeRs);
     }
@@ -763,27 +821,35 @@ fn main() -> Result<()> {
             board,
             skip_missing_targets,
             disable,
-        } => cmd_check(&sh, &root, board, skip_missing_targets, &disable),
+            enable,
+        } => cmd_check(&sh, &root, board, skip_missing_targets, &disable, &enable),
         Cmd::Build {
             board,
             release,
             package,
             example,
             disable,
-        } => cmd_build(&sh, &root, board, release, package, example, &disable),
+            enable,
+        } => cmd_build(
+            &sh, &root, board, release, package, example, &disable, &enable,
+        ),
         Cmd::Test {
             board,
             filter,
             include_hw,
             flash,
             disable,
-        } => cmd_test(&sh, &root, board, filter, include_hw, flash, &disable),
+            enable,
+        } => cmd_test(
+            &sh, &root, board, filter, include_hw, flash, &disable, &enable,
+        ),
         Cmd::Bench {
             board,
             filter,
             include_hw,
             disable,
-        } => cmd_bench(&sh, &root, board, filter, include_hw, &disable),
+            enable,
+        } => cmd_bench(&sh, &root, board, filter, include_hw, &disable, &enable),
         Cmd::Run {
             board,
             example,

@@ -40,6 +40,10 @@ cargo xtask test --board stm32f429i-disco --flash   # a `ram` board, from flash
 cargo xtask test --board stm32f429i-disco --disable multithreading
 cargo xtask build --board sim --disable multithreading,async
 
+# Turn package features on for the kernel crate (`check`, `build`,
+# `test`, `bench`); a feature that enables a disabled one fails
+cargo xtask check --board sim --enable tracing
+
 # Run / flash an example
 cargo xtask run   --board stm32f429i-disco --example interrupt
 cargo xtask flash --board stm32f429i-disco --example interrupt
