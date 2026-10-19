@@ -19,10 +19,14 @@ pub(crate) unsafe fn _kernel_wakeup_handler() {
     static TIMER_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
         crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(Priority::interrupt(0));
 
+    // Read ahead of `interrupt_context`, which publishes the handler.
+    let outermost = !in_interrupt();
+    crate::kernel::tracing::isr_enter();
     let handler = TIMER_INTERRUPT_HANDLERS[crate::kernel::hal::CoreId::current().as_usize()].get();
     unsafe {
         interrupt_context(handler, || {
             Scheduler::wakeup_scheduler_isr();
         });
     }
+    crate::kernel::tracing::isr_return(outermost);
 }

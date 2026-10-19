@@ -87,8 +87,9 @@ pub(crate) fn system_idle() {
     }
 }
 
+/// Trace the entry of a hardware interrupt or the kernel alarm, ahead
+/// of its handler; `isr_return` traces its return.
 #[inline(always)]
-#[allow(dead_code)]
 pub(crate) fn isr_enter() {
     #[cfg(feature = "tracing")]
     unsafe {
@@ -96,22 +97,29 @@ pub(crate) fn isr_enter() {
     }
 }
 
+/// Trace the return of an interrupt `isr_enter` traced. `outermost`
+/// says it preempted a thread. Such a return reaches the scheduler when
+/// a reschedule is pending and neither a held preempt lock nor an
+/// interrupt threshold holds off the service call that runs it; every
+/// other return reaches the interrupted context.
 #[inline(always)]
-#[allow(dead_code)]
-pub(crate) fn isr_exit() {
+pub(crate) fn isr_return(outermost: bool) {
     #[cfg(feature = "tracing")]
-    unsafe {
-        internal::isr_exit()
+    {
+        if outermost
+            && crate::kernel::scheduler::Scheduler::is_reschedule_pending()
+            && crate::sync::lock::preempt_lock::is_preempt_allowed()
+            && crate::kernel::hal::get_interrupt_threshold().is_none()
+        {
+            // SAFETY: a hook the application defines or the default.
+            unsafe { internal::isr_exit_to_scheduler() }
+        } else {
+            // SAFETY: as above.
+            unsafe { internal::isr_exit() }
+        }
     }
-}
-
-#[inline(always)]
-#[allow(dead_code)]
-pub(crate) fn isr_exit_to_scheduler() {
-    #[cfg(feature = "tracing")]
-    unsafe {
-        internal::isr_exit_to_scheduler()
-    }
+    #[cfg(not(feature = "tracing"))]
+    let _ = outermost;
 }
 
 #[unsafe(export_name = "_scars_default_trace_thread_new")]

@@ -1,8 +1,12 @@
 //! Hardware interrupt entry point and interrupt-threshold control.
 
-use super::{MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, interrupt_context};
+use super::{
+    MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, in_interrupt,
+    interrupt_context,
+};
 use crate::kernel::exception::{RuntimeError, handle_runtime_error};
 use crate::kernel::hal::{claim_interrupt, complete_interrupt, set_interrupt_threshold};
+use crate::kernel::tracing;
 use crate::priority::PriorityOpt;
 use scars_khal::GetInterruptNumber;
 
@@ -31,6 +35,9 @@ pub(crate) unsafe fn set_ceiling_threshold(ceiling: PriorityOpt) {
 /// Private kernel interrupt handler entry point
 #[unsafe(no_mangle)]
 pub(crate) unsafe fn _kernel_interrupt_handler() {
+    // Read ahead of `interrupt_context`, which publishes this handler.
+    let outermost = !in_interrupt();
+    tracing::isr_enter();
     // SAFETY: the entry of the dispatch of an interrupt taken; the claim
     // is completed at its end.
     let claim = unsafe { claim_interrupt() };
@@ -68,4 +75,5 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
 
     // SAFETY: the claim of this dispatch, taken at its entry.
     unsafe { complete_interrupt(claim) };
+    tracing::isr_return(outermost);
 }
