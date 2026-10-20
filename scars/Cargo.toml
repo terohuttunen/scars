@@ -182,7 +182,7 @@ required-features = ["multithreading"]
 [[test]]
 name = "event_handler_cross_core"
 harness = false
-required-features = ["multi-core"]
+required-features = ["multi-core", "multithreading"]
 
 [[test]]
 name = "event_handler_ceiling_release"
