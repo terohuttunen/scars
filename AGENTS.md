@@ -179,9 +179,12 @@ family directory.
 - `atomic_queue.rs`: Lock-free atomic queue implementation
 
 **Synchronization (`scars/src/sync/`)**
-- `mutex.rs`: Mutex with immediate priority ceiling protocol
+- `mutex.rs`: Guard-form mutexes over `Guarded`: `Mutex` (priority inheritance,
+  `priority-inheritance`), `CeilingMutex` (immediate priority ceiling) and
+  `InterruptMutex` (interrupt lock)
 - `channel.rs`: Bounded channels for inter-thread communication
-- `condvar.rs`: Condition variables with priority ceiling
+- `condvar.rs`: Condition variables waiting on a mutex guard: `Condvar` (preempt
+  lock), `CeilingCondvar` and `InterruptCondvar`
 
 **Tasks (`scars/src/task/`)**
 - `task_pool.rs`: `TaskPool<F, N>`, static cells for `N` tasks of one future type
@@ -237,13 +240,27 @@ family directory.
 The system uses trait-based HAL with the following key traits in `scars-khal/src/`:
 - `InterruptController`: Manages interrupts and priority thresholds
 - `AlarmClockController`: Provides monotonic timing and wakeup
-- `FlowController`: Handles thread context switching
+- `CoreController`: Cores, the first thread's start, service calls, syscalls, the
+  current thread context, the global lock, and the idle, exit and fault entry points
 - `ContextInfo`: Thread context management
+- `HardwareAbstractionLayer`: The khal's instance and its initialization, over the
+  three controllers
 
 Platform implementations:
-- `khal/scars-khal-e310x/`: RISC-V E310x
+- `khal/scars-khal-e310x/`: RISC-V E310x (`e310x-qemu`)
+- `khal/scars-khal-esp32c6/`: ESP32-C6
+- `khal/scars-khal-stm32f0/`: STM32F0
+- `khal/scars-khal-stm32f1/`: STM32F1
 - `khal/scars-khal-stm32f4/`: STM32F4
+- `khal/scars-khal-stm32h7/`: STM32H7
+- `khal/scars-khal-rp2350/`: RP2350, both cores
 - `khal/scars-khal-sim/`: Pthreads-based simulator
+- `khal/scars-khal-test/`: Synchronous mock for the kernel's unit tests
+
+Architecture crates the khals build on:
+- `scars-arch-cortex-m/`: ARMv7-M and ARMv8-M
+- `scars-arch-cortex-m0/`: ARMv6-M
+- `scars-arch-riscv/`: RV32
 
 ### Threads and Interrupt Handlers
 
