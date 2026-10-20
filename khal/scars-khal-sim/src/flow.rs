@@ -196,8 +196,19 @@ impl Simulator {
             .load(Ordering::Acquire)
     }
 
-    /// Sends a service call deferred by `pend_service_call` once
-    /// nothing masks it. Called at each point that drops a mask.
+    /// Defers the service call a trap delivers while the thread it
+    /// interrupted masks it: the call stays pended, as PendSV under
+    /// PRIMASK or BASEPRI, and `deliver_deferred_service_call` sends it
+    /// once nothing masks it.
+    pub(crate) fn defer_service_call() {
+        Self::instance()
+            .service_call_deferred
+            .store(true, Ordering::Release);
+    }
+
+    /// Sends a service call deferred by `pend_service_call` or
+    /// `defer_service_call` once nothing masks it. Called at each point
+    /// that drops a mask.
     pub(crate) fn deliver_deferred_service_call() {
         let sim = Self::instance();
         if !Self::service_call_masked() && sim.service_call_deferred.swap(false, Ordering::AcqRel) {

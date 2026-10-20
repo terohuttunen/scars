@@ -112,7 +112,7 @@ pub(crate) extern "C" fn trap_signal_handler(
         // Syscall or service-call trap.
         SYSCALL_SIGNAL => {
             let trap = unsafe { &mut *((*info).si_value().sival_ptr as *mut VirtualTrap) };
-            VirtualInterruptController::handle_trap(trap);
+            VirtualInterruptController::handle_trap(trap, restore_state);
         }
         // Virtual interrupt arrival. Drain the pending bitmap; the
         // payload (if any) is irrelevant.

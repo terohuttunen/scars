@@ -5,6 +5,7 @@ use crate::signal::{
 };
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
+use core::sync::atomic::Ordering;
 use scars_fault::*;
 use scars_khal::*;
 
@@ -52,8 +53,28 @@ impl VirtualTimer {
         }
     }
 
+    /// ALARM_SIGNAL handler body: run the kernel alarm, or defer it while
+    /// the interrupted thread's threshold masks it, as the threshold holds
+    /// off the lowest-priority interrupt.
     pub(crate) fn handle_alarm() {
+        let sim = Simulator::instance();
+        if sim.interrupt_controller.masks_alarm() {
+            sim.alarm_deferred.store(true, Ordering::Release);
+            return;
+        }
         unsafe { Simulator::kernel_wakeup_handler() };
+    }
+
+    /// Sends the alarm `handle_alarm` deferred once the threshold unmasks
+    /// it. Called by `set_interrupt_threshold`, at each drop of the
+    /// threshold.
+    pub(crate) fn deliver_deferred_alarm() {
+        let sim = Simulator::instance();
+        if !sim.interrupt_controller.masks_alarm()
+            && sim.alarm_deferred.swap(false, Ordering::AcqRel)
+        {
+            queue_to_running(ALARM_SIGNAL);
+        }
     }
 }
 

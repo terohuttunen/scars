@@ -4,6 +4,7 @@ use crate::error::SimulatorErrorKind;
 use crate::signal::{
     ALARM_SIGNAL, INTERRUPT_SIGNAL, SYSCALL_SIGNAL, install_handler, queue_to_running,
 };
+use crate::timer::VirtualTimer;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use scars_fault::*;
@@ -81,7 +82,11 @@ impl VirtualInterruptController {
         }
     }
 
-    pub(crate) fn handle_trap(trap: &mut VirtualTrap) {
+    /// Run the syscall or the service call `trap` delivers.
+    /// `interrupts_enabled` is the interrupted thread's interrupt state:
+    /// a service call that its critical section or the threshold masks
+    /// is deferred to the drop of the mask.
+    pub(crate) fn handle_trap(trap: &mut VirtualTrap, interrupts_enabled: bool) {
         match trap {
             &mut VirtualTrap::Syscall {
                 ref id,
@@ -92,6 +97,14 @@ impl VirtualInterruptController {
                     unsafe { Simulator::kernel_syscall_handler(*id, args[0], args[1], args[2]) };
             }
             VirtualTrap::ServiceCall => {
+                if !interrupts_enabled
+                    || Simulator::instance()
+                        .interrupt_controller
+                        .masks_service_call()
+                {
+                    Simulator::defer_service_call();
+                    return;
+                }
                 Simulator::clear_service_call();
                 unsafe {
                     Simulator::kernel_service_call_handler();
@@ -130,6 +143,13 @@ impl VirtualInterruptController {
     /// the lowest priority of all: every threshold that masks anything
     /// does.
     pub(crate) fn masks_service_call(&self) -> bool {
+        self.threshold.load(Ordering::SeqCst) != 0
+    }
+
+    /// Whether the current threshold masks the kernel alarm, which has
+    /// the lowest interrupt priority: every threshold that masks anything
+    /// does.
+    pub(crate) fn masks_alarm(&self) -> bool {
         self.threshold.load(Ordering::SeqCst) != 0
     }
 }
@@ -222,6 +242,7 @@ impl InterruptController for Simulator {
             dispatch();
         }
         Self::deliver_deferred_service_call();
+        VirtualTimer::deliver_deferred_alarm();
     }
 
     unsafe fn claim_interrupt() -> InterruptClaim {

@@ -42,12 +42,19 @@ pub struct Simulator {
     /// `pend_service_call`, which sends one signal per setting; taken
     /// by the service-call handler.
     service_call_pending: AtomicBool,
-    /// A service call pended from thread context while a critical
-    /// section or the interrupt threshold masked it. Set by
-    /// `pend_service_call`, taken by `deliver_deferred_service_call`
-    /// from `release_local_lock` and `set_interrupt_threshold` once
-    /// nothing masks it. Clear whenever `service_call_pending` is.
+    /// A service call pended while a critical section or the interrupt
+    /// threshold of the thread masked it. Set by `pend_service_call` from
+    /// thread context, and by `defer_service_call` for a service-call
+    /// trap the interrupted thread masks; taken by
+    /// `deliver_deferred_service_call` from `release_local_lock` and
+    /// `set_interrupt_threshold` once nothing masks it. Clear whenever
+    /// `service_call_pending` is.
     service_call_deferred: AtomicBool,
+    /// A kernel alarm delivered while the thread's interrupt threshold
+    /// masked it. Set by `VirtualTimer::handle_alarm`; taken by
+    /// `VirtualTimer::deliver_deferred_alarm` from
+    /// `set_interrupt_threshold` once the threshold unmasks it.
+    alarm_deferred: AtomicBool,
 }
 
 unsafe impl Sync for Simulator {}
@@ -65,6 +72,7 @@ impl HardwareAbstractionLayer for Simulator {
             (*hal).interrupt_controller = VirtualInterruptController::new();
             (*hal).service_call_pending = AtomicBool::new(false);
             (*hal).service_call_deferred = AtomicBool::new(false);
+            (*hal).alarm_deferred = AtomicBool::new(false);
         }
     }
 }
