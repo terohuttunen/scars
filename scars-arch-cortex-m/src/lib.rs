@@ -159,6 +159,31 @@ pub struct CortexMContext {
     pub frame: *const Context,
 }
 
+/// Report the fault exception the core is taking through the kernel's
+/// hardware exception path: a [`CortexMFault`] of the exception number
+/// in ICSR, with `H`'s running thread context. From a fault vector of
+/// `H` alone.
+pub fn fault_exception<H>() -> !
+where
+    H: CoreController<Context = Context, HardwareError = CortexMFault>,
+{
+    use scars_khal::callbacks::KernelCallbacks;
+    // SAFETY: `SCB::PTR` is the System Control Block's fixed address, and
+    // a read of ICSR has no side effect.
+    let icsr = unsafe { (*cortex_m::peripheral::SCB::PTR).icsr.read() };
+    let kind = match icsr & 0x1FF {
+        4 => FaultKind::MemManage,
+        5 => FaultKind::BusFault,
+        6 => FaultKind::UsageFault,
+        _ => FaultKind::HardFault,
+    };
+    let fault = CortexMFault {
+        kind,
+        frame: H::current_thread_context(),
+    };
+    H::kernel_exception_handler(&fault)
+}
+
 /// # Safety
 /// As `CoreController::start_first_thread`.
 pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
@@ -414,6 +439,32 @@ macro_rules! impl_core_controller {
             );
         }
 
+        /// HardFault vector: reports the fault through the kernel's
+        /// hardware exception path.
+        #[unsafe(export_name = "HardFault")]
+        #[unsafe(link_section = ".HardFault.user")]
+        pub unsafe extern "C" fn _scars_hard_fault() -> ! {
+            $crate::fault_exception::<$struct_name>()
+        }
+
+        /// MemManage vector: as `_scars_hard_fault`.
+        #[unsafe(export_name = "MemoryManagement")]
+        pub unsafe extern "C" fn _scars_mem_manage_fault() -> ! {
+            $crate::fault_exception::<$struct_name>()
+        }
+
+        /// BusFault vector: as `_scars_hard_fault`.
+        #[unsafe(export_name = "BusFault")]
+        pub unsafe extern "C" fn _scars_bus_fault() -> ! {
+            $crate::fault_exception::<$struct_name>()
+        }
+
+        /// UsageFault vector: as `_scars_hard_fault`.
+        #[unsafe(export_name = "UsageFault")]
+        pub unsafe extern "C" fn _scars_usage_fault() -> ! {
+            $crate::fault_exception::<$struct_name>()
+        }
+
         impl ::scars_khal::CoreController for $struct_name {
             type StackAlignment = ::scars_khal::A8;
             const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
@@ -560,32 +611,12 @@ pub unsafe extern "C" fn _switch_context(_old: *mut Context, _new: *const Contex
 }
 
 #[exception]
-unsafe fn HardFault(_frame: &::cortex_m_rt::ExceptionFrame) -> ! {
-    loop {}
-}
-
-#[exception]
 unsafe fn SysTick() -> ! {
     loop {}
 }
 
 #[exception]
 unsafe fn NonMaskableInt() -> ! {
-    loop {}
-}
-
-#[exception]
-unsafe fn MemoryManagement() -> ! {
-    loop {}
-}
-
-#[exception]
-unsafe fn BusFault() -> ! {
-    loop {}
-}
-
-#[exception]
-unsafe fn UsageFault() -> ! {
     loop {}
 }
 

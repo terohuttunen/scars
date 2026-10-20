@@ -15,6 +15,7 @@ rustflags = ["-Ctarget-cpu=cortex-m7"]
 program = "probe-rs"
 args = [
     "run",
+    "--no-catch-hardfault",
     "--chip", "STM32H753ZITx",
     "--probe", "0483:374e:002000323234510C33353533",
     "--connect-under-reset",

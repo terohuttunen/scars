@@ -30,9 +30,10 @@ static HAL: SyncUnsafeCell<MaybeUninit<STM32H7>> = SyncUnsafeCell::new(MaybeUnin
 
 defmt::timestamp!("{=u32:us}", 0);
 
+/// Ends the run with exit code 1.
 #[defmt::panic_handler]
 fn defmt_panic() -> ! {
-    cortex_m::asm::udf()
+    scars_arch_cortex_m::on_exit(1)
 }
 
 /// Runs from the reset handler before RAM initialization, on the stack

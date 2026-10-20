@@ -73,6 +73,10 @@ reserves `ADP_Stopped_ApplicationExit` for a run that ended without
 error and a host classifies by that reason. QEMU is the exception --
 it reads the subcode instead, so `e310x-qemu` propagates either way.
 
+The Cortex-M boards' probe-rs runners pass `--no-catch-hardfault`.
+probe-rs otherwise halts the core at the HardFault vector, ahead of the
+kernel's report of the fault through the fault hook and `on_fault`.
+
 A 3-pin debug connector carries SWCLK, GND and SWDIO only, with no RESET
 line, so `--connect-under-reset` cannot work over one. `fruit-jam` omits
 it; `pico-2` still passes it, untested.

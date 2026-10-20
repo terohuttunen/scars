@@ -19,6 +19,7 @@ program = "probe-rs"
 # attached matching probe.
 args = [
     "run",
+    "--no-catch-hardfault",
     "--chip", "RP235x",
     "--probe", "2e8a:000c",
     "--connect-under-reset",

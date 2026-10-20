@@ -28,9 +28,10 @@ static HAL: SyncUnsafeCell<MaybeUninit<STM32F4>> = SyncUnsafeCell::new(MaybeUnin
 
 defmt::timestamp!("{=u32:us}", 0);
 
+/// Ends the run with exit code 1.
 #[defmt::panic_handler]
 fn defmt_panic() -> ! {
-    cortex_m::asm::udf()
+    scars_arch_cortex_m::on_exit(1)
 }
 
 /// Resulting clock frequencies after `configure_default_clocks` runs.

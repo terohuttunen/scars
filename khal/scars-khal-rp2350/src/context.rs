@@ -1,5 +1,6 @@
-//! Per-core current-thread-context slot, [`CoreController`] impl, and
-//! the three system exception trampolines that read the slot inline.
+//! Per-core current-thread-context slot, [`CoreController`] impl, the
+//! three system exception trampolines that read the slot inline, and the
+//! fault vectors.
 //!
 //! Single-core Cortex-M KHALs let `impl_core_controller!` in
 //! `scars-arch-cortex-m` emit SVCall/PendSV/DefaultHandler with a
@@ -235,4 +236,30 @@ pub unsafe extern "C" fn _scars_rp2350_default_handler() {
         "pop    {{r4, lr}}",
         "bx     lr",
     );
+}
+
+/// HardFault vector: reports the fault through the kernel's hardware
+/// exception path, with the faulting core's thread context.
+#[unsafe(export_name = "HardFault")]
+#[unsafe(link_section = ".HardFault.user")]
+pub unsafe extern "C" fn _scars_rp2350_hard_fault() -> ! {
+    scars_arch_cortex_m::fault_exception::<RP2350>()
+}
+
+/// MemManage vector: as `_scars_rp2350_hard_fault`.
+#[unsafe(export_name = "MemoryManagement")]
+pub unsafe extern "C" fn _scars_rp2350_mem_manage_fault() -> ! {
+    scars_arch_cortex_m::fault_exception::<RP2350>()
+}
+
+/// BusFault vector: as `_scars_rp2350_hard_fault`.
+#[unsafe(export_name = "BusFault")]
+pub unsafe extern "C" fn _scars_rp2350_bus_fault() -> ! {
+    scars_arch_cortex_m::fault_exception::<RP2350>()
+}
+
+/// UsageFault vector: as `_scars_rp2350_hard_fault`.
+#[unsafe(export_name = "UsageFault")]
+pub unsafe extern "C" fn _scars_rp2350_usage_fault() -> ! {
+    scars_arch_cortex_m::fault_exception::<RP2350>()
 }

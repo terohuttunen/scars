@@ -106,6 +106,21 @@ pub struct CortexMContext {
     pub frame: *const Context,
 }
 
+/// Report the HardFault the core is taking through the kernel's hardware
+/// exception path, with `H`'s running thread context. From the HardFault
+/// vector of `H` alone.
+pub fn fault_exception<H>() -> !
+where
+    H: CoreController<Context = Context, HardwareError = CortexMFault>,
+{
+    use scars_khal::callbacks::KernelCallbacks;
+    let fault = CortexMFault {
+        kind: FaultKind::HardFault,
+        frame: H::current_thread_context(),
+    };
+    H::kernel_exception_handler(&fault)
+}
+
 /// # Safety
 /// As `CoreController::start_first_thread`.
 pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
@@ -263,6 +278,14 @@ macro_rules! impl_core_controller {
         $crate::impl_core_controller!($struct_name, on_idle = $crate::on_idle());
     };
     ($struct_name:ident, on_idle = $on_idle:expr) => {
+        /// HardFault vector: reports the fault through the kernel's
+        /// hardware exception path.
+        #[unsafe(export_name = "HardFault")]
+        #[unsafe(link_section = ".HardFault.user")]
+        pub unsafe extern "C" fn _scars_hard_fault() -> ! {
+            $crate::fault_exception::<$struct_name>()
+        }
+
         impl ::scars_khal::CoreController for $struct_name {
             type StackAlignment = ::scars_khal::A8;
             const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
@@ -486,11 +509,6 @@ pub unsafe extern "C" fn default_handler() {
         "mov    lr, r1",
         "bx     lr",
     );
-}
-
-#[exception]
-unsafe fn HardFault(_frame: &::cortex_m_rt::ExceptionFrame) -> ! {
-    loop {}
 }
 
 #[exception]

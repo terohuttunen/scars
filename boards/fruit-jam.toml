@@ -28,6 +28,7 @@ program = "probe-rs"
 # so the probe cannot hold the target in reset over it.
 args = [
     "run",
+    "--no-catch-hardfault",
     "--chip", "RP235x",
     "--probe", "2e8a:000c",
 ]

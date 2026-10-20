@@ -437,6 +437,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_cpu_exception"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_duration_underflow"
 harness = false
 

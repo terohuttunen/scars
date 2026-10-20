@@ -25,7 +25,6 @@ pub use scars_khal_test as kernel_hal;
 pub use kernel_hal::pac;
 
 pub type Context = <kernel_hal::HAL as CoreController>::Context;
-pub type HardwareFault = <kernel_hal::HAL as CoreController>::HardwareError;
 
 #[allow(dead_code)]
 pub const MAX_INTERRUPT_NUMBER: usize =

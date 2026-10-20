@@ -48,9 +48,10 @@ static HAL: SyncUnsafeCell<MaybeUninit<RP2350>> = SyncUnsafeCell::new(MaybeUnini
 
 defmt::timestamp!("{=u32:us}", 0);
 
+/// Ends the run with exit code 1.
 #[defmt::panic_handler]
 fn defmt_panic() -> ! {
-    cortex_m::asm::udf()
+    scars_arch_cortex_m::on_exit(1)
 }
 
 /// RP2350 boot ROM Image Definition block. The boot ROM searches the

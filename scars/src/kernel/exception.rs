@@ -1,6 +1,6 @@
 use crate::abort;
 use crate::kernel::fault_context::{BootstrapContext, InterruptContext, ThreadContext};
-use crate::kernel::hal::{self, Context, HardwareFault};
+use crate::kernel::hal::{self, Context};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::printkln;
 use crate::sync::atomic::{AtomicPtr, Ordering};
@@ -163,7 +163,7 @@ pub fn handle_kernel_error(error: &KernelError) -> ! {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe fn _hardware_exception_handler(error: &HardwareFault) -> ! {
+pub unsafe fn _hardware_exception_handler(error: &dyn Fault) -> ! {
     let info = FaultInfo {
         error,
         location: None,
