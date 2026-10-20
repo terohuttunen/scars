@@ -668,6 +668,11 @@ harness = false
 required-features = ["khal-sim", "multithreading", "tracing"]
 
 [[test]]
+name = "trace_thread_hooks"
+harness = false
+required-features = ["khal-sim", "multithreading", "tracing"]
+
+[[test]]
 name = "sim_interrupt_pend_storm"
 harness = false
 required-features = ["khal-sim"]

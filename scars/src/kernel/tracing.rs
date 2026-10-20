@@ -33,6 +33,7 @@ mod internal {
     }
 }
 
+/// Trace a thread's start, ahead of its first ready trace.
 #[allow(unused)]
 #[inline(always)]
 pub(crate) fn thread_new(thread: ThreadRef) {
@@ -42,6 +43,7 @@ pub(crate) fn thread_new(thread: ThreadRef) {
     }
 }
 
+/// Trace the switch to a thread other than the idle thread.
 #[allow(unused)]
 #[inline(always)]
 pub(crate) fn thread_exec_begin(thread: ThreadRef) {
@@ -51,6 +53,7 @@ pub(crate) fn thread_exec_begin(thread: ThreadRef) {
     }
 }
 
+/// Trace the switch away from a thread other than the idle thread.
 #[allow(unused)]
 #[inline(always)]
 pub(crate) fn thread_exec_end(thread: ThreadRef) {
@@ -60,6 +63,8 @@ pub(crate) fn thread_exec_end(thread: ThreadRef) {
     }
 }
 
+/// Trace a thread becoming ready: started or woken. A thread switched
+/// away from while running stays ready and is not traced again.
 #[allow(unused)]
 #[inline(always)]
 pub(crate) fn thread_ready_begin(thread: ThreadRef) {
@@ -69,6 +74,7 @@ pub(crate) fn thread_ready_begin(thread: ThreadRef) {
     }
 }
 
+/// Trace the current thread blocking, ahead of the switch away from it.
 #[allow(unused)]
 #[inline(always)]
 pub(crate) fn thread_ready_end(thread: ThreadRef) {
@@ -78,6 +84,7 @@ pub(crate) fn thread_ready_end(thread: ThreadRef) {
     }
 }
 
+/// Trace the switch to the idle thread, which no thread trace names.
 #[cfg(feature = "multithreading")]
 #[inline(always)]
 pub(crate) fn system_idle() {

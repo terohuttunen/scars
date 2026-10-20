@@ -79,18 +79,22 @@ impl RawScheduler {
 
     /// Set `thread` `Ready` and queue it; `preempted` selects the head
     /// of its priority band. The idle thread is set `Ready` and not
-    /// queued.
+    /// queued. The ready trace marks a thread that was not ready: one
+    /// switched out by `switch_thread` stays ready.
     fn insert_to_ready_queue(
         self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
         preempted: bool,
     ) {
+        let was_ready = thread.state(pkey) == ThreadExecutionState::Ready;
         thread.set_state(pkey, ThreadExecutionState::Ready);
         if thread.thread_id == self.idle_thread.thread_id {
             return;
         }
-        tracing::thread_ready_begin(thread.as_thread_ref());
+        if !was_ready {
+            tracing::thread_ready_begin(thread.as_thread_ref());
+        }
         self.insert_by_priority(pkey, thread, preempted);
     }
 
@@ -138,7 +142,6 @@ impl RawScheduler {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
 
-        tracing::thread_ready_end(thread.as_thread_ref());
         let thread_priority = thread.held_ceiling(pkey);
         self.blocked_list_mut()
             .insert_after(thread, |queue_thread| {
@@ -291,14 +294,17 @@ impl RawScheduler {
         Ok(())
     }
 
-    /// Block a switched-out `thread`: arm its deadline, when there is
-    /// one, and link it into the blocked list.
-    fn block_thread(
+    /// Block the current thread: switch to the next eligible thread, arm
+    /// the switched-out thread's deadline, when there is one, and link it
+    /// into the blocked list. The block is traced ahead of the switch.
+    fn suspend_current(
         mut self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
-        thread: Pin<&'static RawThread>,
         deadline: Option<Instant>,
     ) {
+        tracing::thread_ready_end(self.current_thread.as_thread_ref());
+        let next = self.as_mut().pop_next_eligible(pkey);
+        let thread = self.as_mut().switch_thread(pkey, next);
         thread.set_wakeup_deadline(pkey, self.as_mut(), deadline);
         self.insert_to_blocked_queue(pkey, thread);
     }
@@ -336,19 +342,23 @@ impl RawScheduler {
 
         new.set_state(pkey, ThreadExecutionState::Running);
 
-        let new_thread_ref = new.as_thread_ref();
-        if new.thread_id == self.idle_thread.thread_id {
-            tracing::system_idle();
-        }
-
+        let idle_thread_id = self.idle_thread.thread_id;
         // SAFETY: `new` is a `'static` thread, whose context stays in
         // place while it is current; `pkey` holds this core's preempt
         // lock.
         unsafe { set_current_thread_context(new.context.as_ptr()) };
         let old = core::mem::replace(self.current_thread_mut(), new);
 
-        tracing::thread_exec_end(old.as_thread_ref());
-        tracing::thread_exec_begin(new_thread_ref);
+        // The idle thread is traced as the core's idle state, never as a
+        // thread executing.
+        if old.thread_id != idle_thread_id {
+            tracing::thread_exec_end(old.as_thread_ref());
+        }
+        if new.thread_id == idle_thread_id {
+            tracing::system_idle();
+        } else {
+            tracing::thread_exec_begin(new.as_thread_ref());
+        }
         old.set_state(pkey, ThreadExecutionState::Ready);
 
         old
@@ -447,7 +457,7 @@ impl RawScheduler {
     /// thread and `BlockingForbidden` for a thread holding an interrupt
     /// ceiling.
     pub(super) fn delay_thread_until(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
         wakeup_time: Instant,
     ) {
@@ -458,11 +468,7 @@ impl RawScheduler {
             crate::runtime_error!(RuntimeError::BlockingForbidden);
         }
 
-        let next = self.as_mut().pop_next_eligible(pkey);
-
-        let previous = self.as_mut().switch_thread(pkey, next);
-        self.as_mut()
-            .block_thread(pkey, previous, Some(wakeup_time));
+        self.suspend_current(pkey, Some(wakeup_time));
     }
 
     /// Commit the block the current thread requested with
@@ -473,7 +479,7 @@ impl RawScheduler {
     /// case the deadline is dropped and the timed-out flag stays as the
     /// wake left it.
     /// Raises `IdleThreadSuspend` for the idle thread.
-    fn block_current(mut self: Pin<&mut Self>, pkey: CorePreemptLockKey<'_>) -> bool {
+    fn block_current(self: Pin<&mut Self>, pkey: CorePreemptLockKey<'_>) -> bool {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadSuspend);
         }
@@ -488,11 +494,7 @@ impl RawScheduler {
 
         let deadline = self.current_thread.take_pending_block_deadline(pkey);
 
-        let next = self.as_mut().pop_next_eligible(pkey);
-
-        let blocked_thread = self.as_mut().switch_thread(pkey, next);
-
-        self.block_thread(pkey, blocked_thread, deadline);
+        self.suspend_current(pkey, deadline);
         true
     }
 
@@ -515,7 +517,7 @@ impl RawScheduler {
     /// matched `wait_all` keeps what it collected, and the waiter takes
     /// them after the syscall returns.
     pub(crate) fn wait_current_thread_event(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
         wait_events: *mut crate::WaitEvents,
         deadline: Option<Instant>,
@@ -558,9 +560,6 @@ impl RawScheduler {
             return;
         }
 
-        let next = self.as_mut().pop_next_eligible(pkey);
-
-        let blocked_thread = self.as_mut().switch_thread(pkey, next);
-        self.as_mut().block_thread(pkey, blocked_thread, deadline);
+        self.suspend_current(pkey, deadline);
     }
 }
