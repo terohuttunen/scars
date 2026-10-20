@@ -100,11 +100,14 @@ impl LocalExecutor {
     }
 
     /// Spawn a task onto the current context's executor; see
-    /// [`LocalExecutorHandle::spawn`].
+    /// [`LocalExecutorHandle::spawn`]. Panics when the context has no
+    /// executor.
     pub fn spawn<F: Future>(task_handle: TaskHandle<F>) -> JoinHandle<F::Output> {
         Self::borrow().spawn(task_handle)
     }
 
+    /// The priority of the current context's executor. Panics when the
+    /// context has no executor.
     pub fn priority() -> Priority {
         Self::borrow().priority()
     }
@@ -112,6 +115,8 @@ impl LocalExecutor {
     /// Drive `task_handle` to completion on the current context's executor
     /// and take its output. The task lives in a pool cell, so a `Waker` clone
     /// that outlives it resolves to a cell that reports the task as gone.
+    /// Panics when the context has no executor, or one that does not
+    /// support `block_on`.
     pub fn block_on<F: Future>(task_handle: TaskHandle<F>) -> F::Output {
         let executor = Self::borrow();
 

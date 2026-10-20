@@ -501,7 +501,8 @@ pub trait TaskAlloc: Sized {
 
 /// Spawn `future` in a cell claimed from `tasks` onto the current
 /// context's executor, [`LocalExecutor`]. The future stays in the calling
-/// context. `Err(())` when `tasks` has no free cell.
+/// context. `Err(())` when `tasks` has no free cell. Panics when the
+/// calling context has no executor.
 pub fn spawn<T: TaskAlloc>(
     tasks: T,
     future: T::Future,
@@ -517,8 +518,9 @@ pub fn spawn<T: TaskAlloc>(
 
 /// Run `future` in a cell claimed from `tasks` to completion on the
 /// current context's executor, [`LocalExecutor`], and return its output.
-/// `Err(())` when `tasks` has no free cell. Panics in a context whose
-/// executor does not support `block_on`; see [`LocalExecutor::block_on`].
+/// `Err(())` when `tasks` has no free cell. Panics when the calling
+/// context has no executor, or one that does not support `block_on`; see
+/// [`LocalExecutor::block_on`].
 pub fn block_on<T: TaskAlloc>(
     tasks: T,
     future: T::Future,

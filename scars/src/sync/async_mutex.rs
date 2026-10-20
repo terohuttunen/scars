@@ -73,7 +73,8 @@ impl<T> AsyncMutex<T> {
     /// Binds to the calling context's executor while unbound.
     ///
     /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
-    /// if the mutex is bound to a different executor.
+    /// if the mutex is bound to a different executor. Panics when the
+    /// calling context has no executor.
     pub fn try_lock(&self) -> Option<AsyncMutexGuard<'_, T>> {
         self.try_acquire(LocalExecutor::borrow().handle())
     }

@@ -49,7 +49,11 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
     }
 
     /// Non-blocking send; returns the item back if the lock is held or the
-    /// channel is full.
+    /// channel is full. Binds the channel's mutex to the calling context's
+    /// executor while unbound; raises
+    /// [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor) if it
+    /// is bound to a different executor, and panics when the calling
+    /// context has no executor.
     pub fn try_send(&self, item: T) -> Result<(), T> {
         let mut guard = match self.buf.try_lock() {
             Some(guard) => guard,
@@ -62,7 +66,8 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
     }
 
     /// Non-blocking receive; returns `None` if the lock is held or the channel
-    /// is empty.
+    /// is empty. Binds, raises and panics as
+    /// [`try_send`](Self::try_send).
     pub fn try_recv(&self) -> Option<T> {
         let mut guard = self.buf.try_lock()?;
         let item = guard.pop();
