@@ -13,8 +13,11 @@ const PROBER_PRIORITY: Priority = Priority::thread(5);
 const WATCHDOG_PRIORITY: Priority = Priority::thread(2);
 
 /// Period of the ticker's wakeups: every expiry preempts the prober with
-/// an alarm interrupt, a service call and two thread switches.
-const TICK: Duration = Duration::from_micros(200);
+/// an alarm interrupt, a service call and two thread switches. Longer than
+/// a delay's round trip on every board, which reaches 1.5 ms on the 8 MHz
+/// STM32F0 with `execution-time-monitor`: at a shorter period the ticker
+/// stays ready and the prober never runs.
+const TICK: Duration = Duration::from_millis(2);
 /// Wall time the prober samples its clock.
 const RUN: Duration = Duration::from_millis(500);
 
