@@ -370,8 +370,10 @@ impl AlarmClockController for STM32H7 {
                 tim2.sr().modify(|_, w| w.cc1if().clear_bit());
             }
             Some(target) => {
-                // Bits 48 and up have no counter; a target that far out
-                // truncates to the same 48-bit epoch.
+                // Bits 48 and up have no counter: a target past the
+                // counter's last tick waits for that tick, after every
+                // target the counter reaches.
+                let target = target.min((1 << 48) - 1);
                 let compare_high = ((target >> 32) & 0xffff) as u32;
                 let compare_low = (target & 0xffff_ffff) as u32;
 

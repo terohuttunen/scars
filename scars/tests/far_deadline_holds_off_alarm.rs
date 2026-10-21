@@ -1,7 +1,7 @@
-//! A deadline whose high clock word has bit 31 set holds off the
-//! kernel alarm while the clock is below it: the STM32F4 alarm
-//! interrupt compares the high words unsigned, so a low-word match
-//! below the deadline returns ahead of the kernel.
+//! A deadline with bit 63 set holds off the kernel alarm while the
+//! clock is below it: an alarm compare split into words compares the
+//! high words unsigned, and a counter narrower than 64 bits holds the
+//! compare at its last tick.
 //!
 //! - The sleeper delays until a deadline with bit 63 set whose low word
 //!   is 50 ms ahead, the one kernel timer armed.

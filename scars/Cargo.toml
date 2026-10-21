@@ -675,7 +675,7 @@ required-features = ["multithreading", "tracing"]
 [[test]]
 name = "far_deadline_holds_off_alarm"
 harness = false
-required-features = ["khal-stm32f4", "multithreading", "tracing"]
+required-features = ["multithreading", "tracing"]
 
 [[test]]
 name = "trace_isr_hooks"
