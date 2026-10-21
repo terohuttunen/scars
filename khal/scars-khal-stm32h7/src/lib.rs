@@ -420,10 +420,12 @@ pub unsafe extern "C" fn tim2() {
         "movw   r1, 0x0434",
         "movt   r1, 0x4000",
         "ldr    r3, [r1]",
-        // Fast-path return runs before any bl, so lr still holds EXC_RETURN.
+        // TIM3 CNT below TIM3 CCR1, compared unsigned (`lo`): the clock
+        // has not reached the compare. Fast-path return runs before any
+        // bl, so lr still holds EXC_RETURN.
         "cmp    r2, r3",
-        "it     lt",
-        "bxlt   lr",
+        "it     lo",
+        "bxlo   lr",
         // Expired path. Inline the slot load via `sym` resolution to
         // the macro-emitted CURRENT_THREAD_CONTEXT. r4 caches
         // old Context* across the handler (callee-saved); r5/r6 pad

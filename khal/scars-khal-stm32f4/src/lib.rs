@@ -366,11 +366,12 @@ pub unsafe extern "C" fn tim2() {
         "ldr    r3, [r1]",
         // If TIM5 CNT < TIM5 CCR1 (compare register), then the timer has
         // not yet reached the 64bit compare value, and this interrupt
-        // from TIM2 can be ignored. Fast-path return runs entirely
+        // from TIM2 can be ignored. Both words are unsigned, so the
+        // comparison is too (`lo`). Fast-path return runs entirely
         // before any bl, so lr still holds EXC_RETURN.
         "cmp    r2, r3",
-        "it     lt",
-        "bxlt   lr",
+        "it     lo",
+        "bxlo   lr",
         // Expired path. Inline the slot load to avoid the
         // function-call indirection of a getter `bl`. The slot is
         // `CURRENT_THREAD_CONTEXT` emitted in this crate by
