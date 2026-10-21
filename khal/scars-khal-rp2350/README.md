@@ -204,10 +204,10 @@ across the cores; no SIO hardware spinlock is claimed.
 A core waiting for the global lock spins with its interrupts masked for as
 long as the other core holds it: a spin-lock section, a defmt frame, or one
 64-bit atomic operation. Every holder serializes with every other, since
-the lock is one for the chip. With the kernel's `execution-time` feature,
-the accounting at every interrupt boundary is a 64-bit atomic, so an
-interrupt entry on one core can wait for a frame the other core is
-printing.
+the lock is one for the chip. The kernel's `execution-time` counters are
+per-core seqlocks, written under the local lock alone: the accounting at
+an interrupt boundary takes no global lock, and so does not wait for the
+other core.
 
 ### Dependency configuration
 
