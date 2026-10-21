@@ -138,7 +138,12 @@ channel, so `test` and `bench` skip the board.
 1. Drop a `boards/<name>.toml` next to the existing ones; mirror the closest
    sibling.
 2. If the board needs a new KHAL crate, add it under `khal/` and wire the
-   `khal-<name>` feature in `scars/Cargo.toml`.
+   `khal-<name>` feature in `scars/Cargo.toml`. Its `README.md` names the
+   hardware the kernel takes (timers, interrupt lines, exceptions,
+   registers, memory), the limits the khal sets (how long interrupts may
+   stay masked with the clock still correct, priority levels, stacks),
+   and its configuration (manifest features, `[env]` variables, linker
+   script, clock tree). Every khal crate carries one.
 3. The board's manifest `name` must match its filename.
 4. Each khal crate selects its own `portable-atomic` backend by declaring
    `portable-atomic` in its `Cargo.toml` with the features the target

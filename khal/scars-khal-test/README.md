@@ -15,6 +15,24 @@ other `khal-*` backends). It uses the `display` fault formatter instead of `defm
 so the test binary links as an ordinary host executable: no linker script and no
 `-no-pie`, unlike the simulator.
 
+## Modeled hardware
+
+| Resource | Model |
+| --- | --- |
+| Clock | A tick counter at `TICK_FREQ_HZ`, 1 MHz, that only `advance` and `advance_to` move |
+| Alarm | One deadline. Crossing it in `advance`/`advance_to` disarms it and runs the kernel alarm. `set_wakeup(Some(u64::MAX))` reads back as disarmed |
+| Interrupts | 32 lines, priorities 0 to `MAX_INTERRUPT_PRIORITY`, 7, an enable and pending bit each |
+| Threshold | Held as 0 for `None` and `t + 1` for `Some(t)`, which masks priority `t` and below; `claim_interrupt` raises it to the claimed line's priority |
+| Local lock | A nesting count over the modeled interrupt-enable flag |
+| Service call | A pending flag that `pump()` drains, and the syscall and alarm paths drain unless `set_manual_pump(true)` |
+| Context switch | Recorded in `current_context` and `switch_log`; the code keeps running on the test's own stack |
+
+`KERNEL_INTERRUPTS` is empty, the backend has one core, and
+`MIN_STACK_SIZE` is 0 with 16-byte stack alignment. The idle thread's
+body, which runs the unit tests, runs on the host thread's stack. Time
+moves only when a test moves it: no deadline passes on its own, and
+nothing limits how long interrupts stay masked.
+
 ## Scope
 
 Because a switch is recorded rather than executed, thread bodies do not run. This

@@ -1,0 +1,133 @@
+# scars-khal-stm32h7
+
+The SCARS kernel HAL (KHAL) for the STM32H743 and STM32H753, one
+Cortex-M7 core with a double-precision FPU, built on `scars-arch-cortex-m`.
+The `nucleo-h753zi` board runs it on an STM32H753ZI (`chip-stm32h753v`),
+the `cube-orange` board on an STM32H743 behind a resident ArduPilot
+bootloader (`chip-stm32h743v`). Each `chip-*` feature of the `scars` crate
+turns on `khal-stm32h7` and selects the chip's PAC.
+
+## Kernel resources
+
+| Resource | Use |
+| --- | --- |
+| TIM2 (32-bit) | Low word of the monotonic clock; its CC1 compare is the kernel alarm |
+| TIM3 (16-bit) | Bits 32 to 47 of the clock, counting TIM2's update events; its CCR1 holds the alarm's high word |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| PendSV | The service call, at the lowest hardware priority (`0xFF`) |
+| SVCall | Syscalls, at hardware priority 0 |
+| BASEPRI | The interrupt threshold |
+| PRIMASK | The local lock |
+| HardFault | Reported through the kernel's fault path and the fault hook |
+| MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; `init` disables these handlers, so their faults escalate to HardFault |
+| SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; `init` stops SysTick |
+| RCC | Clock tree and Sleep-mode clock enables, set at `init` (see Configuration) |
+| RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
+
+The `critical-section` implementation (`scars_khal::critical_section_impl!`)
+takes the local lock. defmt-rtt and the PAC's `Peripherals::take` run
+under it with interrupts masked.
+
+## Clock and alarm
+
+TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 64 MHz APB1
+timer clock. TIM2's update event is its trigger output, which the H7
+trigger map routes to TIM3's ITR1, and TIM3 counts it in external clock
+mode 1: the two form a 48-bit counter in hardware. `clock_ticks` reads
+TIM3, TIM2 and TIM3 again, under the local lock, and repeats on a TIM3
+change. The clock wraps to 0 after 2^48 ticks, about 8.9 years.
+
+`set_wakeup` holds a target past the counter's last tick, `2^48 - 1`, at
+that tick, and writes the target's low word to TIM2 CCR1 and bits 32 to
+47 to TIM3 CCR1. A TIM2 match raises the TIM2 interrupt, whose handler
+compares TIM3's count with TIM3 CCR1, unsigned, and returns while the
+count is below it; otherwise it runs the kernel alarm. A target the clock
+has reached by the end of `set_wakeup`, its current tick included, gets
+its compare event from software (`EGR.CC1G`).
+
+## Interrupts and priorities
+
+The NVIC has 4 priority bits, 16 hardware levels. SCARS priority `p` is
+hardware priority `15 - p`, for `p` from 0 to `MAX_INTERRUPT_PRIORITY`, 14.
+Hardware priority 0 is not a SCARS priority: BASEPRI cannot mask it.
+
+- SCARS priority 0 is the kernel's level: the alarm and PendSV. A
+  handler at interrupt priority 0 shares it.
+- `Some(t)` as the threshold writes BASEPRI for hardware priority
+  `15 - t`, which masks SCARS priority `t` and below, the service call and
+  the alarm included. `None` writes 0, which masks nothing.
+- `MAX_INTERRUPT_NUMBER` is 168, which covers the STM32H753's IRQ
+  numbers.
+
+SVCall keeps hardware priority 0, which no BASEPRI value masks: a thread
+inside an interrupt-ceiling section takes its syscalls. No interrupt
+line preempts a syscall's kernel work.
+
+## Limitations
+
+- **Interrupt masking and the clock.** The clock's high word counts in
+  hardware: masking interrupts for any length leaves `clock_ticks`
+  correct. The kernel alarm runs once the masking ends.
+- **Clock range.** After 2^48 ticks, about 8.9 years of uptime,
+  `Instant::now()` returns to 0.
+- **Thread stacks.** `MIN_STACK_SIZE` is 32 bytes, the basic exception
+  frame `Context::init` writes below a new thread's stack pointer. Stacks
+  are 8-byte aligned.
+- **FPU.** A thread that has used the FPU switches with an extended
+  frame: the exception entry stacks s0–s15 and FPSCR lazily, and the
+  context switch saves s16–s31 into the thread's context.
+- **Caches and MPU.** The khal does not enable the instruction and data
+  caches, and `__pre_init` disables the MPU.
+- **Interrupt stack.** Handlers run on the main stack, from the top of
+  RAM down, which the khal does not bound.
+- **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
+  own stack of 1 KiB.
+
+## Memory
+
+`build.rs` writes `memory.x` to `OUT_DIR`:
+
+| Layout | FLASH | RAM |
+| --- | --- | --- |
+| Default | `SCARS_STM32H7_FLASH_ORIGIN`, `SCARS_STM32H7_FLASH_LENGTH` (`0x08000000`, 2 MiB) | AXI SRAM, `0x24000000`, 512 KiB |
+| `SCARS_MEMORY=ram` | AXI SRAM, `0x24000000`, 448 KiB | AXI SRAM, `0x24070000`, 64 KiB |
+
+The RAM layout is that of an image a debugger loads into the AXI SRAM:
+the code at the bottom, data, bss and the interrupt stack in the top
+64 KiB. DTCM, SRAM1 to SRAM4 and the backup SRAM are left to the
+application. cortex-m-rt's `set-vtor` feature points VTOR at the image's
+vector table at reset, so an image linked behind a bootloader takes its
+own vectors.
+
+## Entry from a bootloader
+
+`__pre_init` and `init` return the core and the clocks to the state the
+kernel runs on, whatever a resident bootloader left:
+
+- `__pre_init`, ahead of the RAM initialization, clears CONTROL (the main
+  stack in thread mode, no FP context) and disables the MPU.
+- `init` stops and unpends SysTick, unpends PendSV, disables and unpends
+  every NVIC line, sets every system handler to priority 0 with no
+  priority grouping, disables the configurable fault handlers, clears the
+  CCR traps, the Sleep-mode bits of SCR and a pending lazy FP save, and
+  clears BASEPRI, PRIMASK and FAULTMASK.
+- `init` resets TIM2 and TIM3 through RCC, and writes the Sleep-mode
+  peripheral clock enables (`RCC_*LPENR`) to their reset values, so an
+  enabled peripheral stays clocked through the idle `wfi`.
+
+## Configuration
+
+- **Board manifest.** `features = ["chip-stm32h753v"]` or
+  `["chip-stm32h743v"]`, `[linker] script = "khal/scars-khal-stm32h7/default.lds"`
+  (which includes `scars.x`, `link.x` and `defmt.x`), and
+  `rustflags = ["-Ctarget-cpu=cortex-m7"]` on `thumbv7em-none-eabihf`.
+  `ram = true` (`nucleo-h753zi`) runs the tests from RAM.
+- **Flash behind a bootloader.** `[env]`
+  `SCARS_STM32H7_FLASH_ORIGIN` and `SCARS_STM32H7_FLASH_LENGTH` link the
+  image behind it; `cube-orange` sets `0x08020000` and `1920K`.
+- **Clock tree.** `init` runs SYSCLK from the 64 MHz HSI, with every
+  domain and bus prescaler at /1, and turns PLL1 to PLL3 and the HSE off.
+  Flash latency and voltage scaling stay as found, which is valid for
+  64 MHz.
+- **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
+  the kernel reports a HardFault.

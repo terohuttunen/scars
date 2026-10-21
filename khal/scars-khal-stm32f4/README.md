@@ -1,0 +1,109 @@
+# scars-khal-stm32f4
+
+The SCARS kernel HAL (KHAL) for the STM32F4 family, one Cortex-M4F core,
+built on `scars-arch-cortex-m`. The `stm32f429i-disco` board runs it on an
+STM32F429ZI (`chip-stm32f429`), the `nucleo-f446ze` board on an STM32F446ZE
+(`chip-stm32f446`). Each `chip-*` feature of the `scars` crate turns on
+`khal-stm32f4` and selects the chip's PAC and memory layout.
+
+## Kernel resources
+
+| Resource | Use |
+| --- | --- |
+| TIM2 (32-bit) | Low word of the monotonic clock; its CC1 compare is the kernel alarm |
+| TIM5 (32-bit) | High word of the clock, counting TIM2's update events; its CCR1 holds the alarm's high word |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| PendSV | The service call, at the lowest hardware priority (`0xFF`) |
+| SVCall | Syscalls, at hardware priority 0, its reset value |
+| BASEPRI | The interrupt threshold |
+| PRIMASK | The local lock |
+| HardFault | Reported through the kernel's fault path and the fault hook |
+| MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; the khal leaves these handlers disabled, so their faults escalate to HardFault |
+| SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
+| RCC, PWR, FLASH | Clock tree, voltage scaling and flash wait states, set at `init` (see Configuration) |
+| RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
+
+The `critical-section` implementation (`scars_khal::critical_section_impl!`)
+takes the local lock. defmt-rtt, `portable-atomic`'s 64-bit atomics and the
+PAC's `Peripherals::take` run under it with interrupts masked.
+
+## Clock and alarm
+
+TIM2 counts at `TIMER_FREQ_HZ`, 10 MHz, prescaled from the 90 MHz APB1
+timer clock. TIM2's update event is its trigger output, which TIM5 counts
+in external clock mode 1, so the two form a 64-bit counter in hardware.
+`clock_ticks` reads TIM5, TIM2 and TIM5 again, under the local lock, and
+repeats on a TIM5 change. The clock wraps after 2^64 ticks.
+
+`set_wakeup` writes the target's low word to TIM2 CCR1 and its high word
+to TIM5 CCR1. A TIM2 match raises the TIM2 interrupt, whose handler
+compares TIM5's count with TIM5 CCR1, unsigned, and returns while the
+count is below it; otherwise it runs the kernel alarm. A target the clock
+has reached by the end of `set_wakeup`, its current tick included, gets
+its compare event from software (`EGR.CC1G`).
+
+## Interrupts and priorities
+
+The NVIC has 4 priority bits, 16 hardware levels. SCARS priority `p` is
+hardware priority `15 - p`, for `p` from 0 to `MAX_INTERRUPT_PRIORITY`, 14.
+Hardware priority 0 is not a SCARS priority: BASEPRI cannot mask it.
+
+- SCARS priority 0 is the kernel's level: the alarm and PendSV. A
+  handler at interrupt priority 0 shares it.
+- `Some(t)` as the threshold writes BASEPRI for hardware priority
+  `15 - t`, which masks SCARS priority `t` and below, the service call and
+  the alarm included. `None` writes 0, which masks nothing.
+- `MAX_INTERRUPT_NUMBER` is 97, which covers the IRQ numbers of both
+  chips.
+
+SVCall keeps hardware priority 0, which no BASEPRI value masks: a thread
+inside an interrupt-ceiling section takes its syscalls. No interrupt
+line preempts a syscall's kernel work.
+
+## Limitations
+
+- **Interrupt masking and the clock.** The clock's high word counts in
+  hardware: masking interrupts for any length leaves `clock_ticks`
+  correct. The kernel alarm runs once the masking ends.
+- **Thread stacks.** `MIN_STACK_SIZE` is 32 bytes, the basic exception
+  frame `Context::init` writes below a new thread's stack pointer. Stacks
+  are 8-byte aligned.
+- **FPU.** A thread that has used the FPU switches with an extended
+  frame: the exception entry stacks s0–s15 and FPSCR lazily, and the
+  context switch saves s16–s31 into the thread's context.
+- **Interrupt stack.** Handlers run on the main stack, from the top of
+  RAM down, which the khal does not bound.
+- **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
+  own stack of 1 KiB.
+
+## Memory
+
+| Layout | FLASH | RAM |
+| --- | --- | --- |
+| `memory-f429.x` | `0x08000000`, 1 MiB | `0x20000000`, 128 KiB |
+| `memory-f446.x` | `0x08000000`, 512 KiB | `0x20000000`, 128 KiB |
+| `memory-f429-ram.x` | `0x20000000`, 168 KiB | `0x2002A000`, 24 KiB |
+
+`build.rs` copies the chip's layout to `memory.x` in `OUT_DIR`, which
+cortex-m-rt's `link.x` includes. `SCARS_MEMORY=ram` selects the STM32F429
+layout of an image a debugger loads into its 192 KiB of contiguous SRAM:
+the code at the bottom, data, bss and the interrupt stack in the top
+24 KiB. The STM32F446 has no RAM layout, and its build fails under
+`SCARS_MEMORY=ram`. The F429 flash layout leaves SRAM3 (`0x20020000`,
+64 KiB) and the CCM RAM to the application.
+
+## Configuration
+
+- **Board manifest.** `features = ["chip-stm32f429"]` or
+  `["chip-stm32f446"]`, `[linker] script = "khal/scars-khal-stm32f4/default.lds"`
+  (which includes `scars.x`, `link.x` and `defmt.x`), and
+  `rustflags = ["-Ctarget-cpu=cortex-m4"]` on `thumbv7em-none-eabihf`.
+  `ram = true` (the F429) runs the tests from RAM.
+- **Clock tree.** `init` starts the 8 MHz HSE crystal oscillator and
+  runs SYSCLK at 180 MHz from the PLL (M = 8, N = 360, P = 2), with AHB at
+  180 MHz, APB1 at 45 MHz (its timers at 90 MHz) and APB2 at 90 MHz, at
+  voltage scale 1 with over-drive and 5 flash wait states. `init` waits
+  for HSE ready without bound, and takes every frequency from an 8 MHz
+  HSE.
+- **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
+  the kernel reports a HardFault.
