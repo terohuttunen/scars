@@ -491,8 +491,11 @@ mod tests {
 
         // set/replace return Err(val) when the type isn't stored.
         struct Missing(u8);
-        assert!(head.set::<Missing>(Missing(7)).is_err());
-        assert!(head.replace::<Missing>(Missing(7)).is_err());
+        assert!(matches!(head.set::<Missing>(Missing(7)), Err(Missing(7))));
+        assert!(matches!(
+            head.replace::<Missing>(Missing(7)),
+            Err(Missing(7))
+        ));
     }
 
     #[test_case]

@@ -995,6 +995,7 @@ mod tests {
 
         // Test that EventOptions is Copy and Clone
         let opts4 = opts1;
+        assert_eq!(opts4.wait_any_enabled(), opts1.wait_any_enabled());
 
         let opts5 = opts1.clone();
         assert_eq!(opts5.wait_any_enabled(), opts1.wait_any_enabled());

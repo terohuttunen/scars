@@ -6,7 +6,6 @@
 #![no_std]
 #![no_main]
 
-use scars::prelude::*;
 use scars::time::Duration;
 
 /// The tick rate, as the ticks of one second.

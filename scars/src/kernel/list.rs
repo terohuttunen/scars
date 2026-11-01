@@ -551,11 +551,11 @@ mod test {
     #[test_case]
     fn test_linked_list_3() {
         let mut list = pin!(LinkedList::<Foo, Tag0>::new());
-        let mut a = Foo {
+        let a = Foo {
             anode: Node::new(),
             bnode: Node::new(),
         };
-        let mut b = Foo {
+        let b = Foo {
             anode: Node::new(),
             bnode: Node::new(),
         };

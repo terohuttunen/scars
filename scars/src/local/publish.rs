@@ -501,6 +501,13 @@ mod tests {
         head.try_publish(&SRC_OK).unwrap();
         assert_eq!(head.get::<PD>(), Some(PD(7)));
 
+        // A `PublishError` reaches the custom type through its `From`.
+        let err = head.try_publish(&SRC_OK).unwrap_err();
+        assert!(matches!(
+            err,
+            DomainError::Publish(PublishError::AlreadyPublished(_))
+        ));
+
         let other = fresh();
         let err = other.try_publish(&SRC_FAIL).unwrap_err();
         assert!(matches!(err, DomainError::DomainSpecific));

@@ -3,7 +3,7 @@ use crate::Stack;
 use crate::kernel::hal::CoreId;
 use crate::priority::Priority;
 use crate::sync::CorePreemptLock;
-#[cfg(all(test, feature = "multithreading"))]
+#[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
 use crate::task::ThreadExecutor;
 use crate::thread;
 use crate::thread::{RawThread, Thread, ThreadFn};
@@ -11,7 +11,7 @@ use crate::thread::{RawThread, Thread, ThreadFn};
 const IDLE_THREAD_NAME: &'static str = "[idle]";
 const IDLE_THREAD_PRIO: Priority = Priority::Thread(0);
 
-#[cfg(test)]
+#[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
 const TEST_THREAD_PRIO: Priority = Priority::Thread(1);
 
 #[cfg(not(any(feature = "khal-sim", feature = "khal-test")))]
@@ -102,7 +102,7 @@ fn idle(core: CoreId) -> ! {
 
 /// The test thread's body: claims the thread executor, which
 /// `LocalExecutor` resolves in the tests, and runs the tests.
-#[cfg(all(test, feature = "multithreading"))]
+#[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
 fn test() -> ! {
     static THREAD_EXECUTOR: ThreadExecutor = ThreadExecutor::new();
     let _ = THREAD_EXECUTOR.init().build();
