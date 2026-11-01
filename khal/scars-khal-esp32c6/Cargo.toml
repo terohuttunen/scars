@@ -22,7 +22,7 @@ scars-khal = { path = "../../scars-khal" }
 scars-arch-riscv = { path = "../../scars-arch-riscv" }
 esp32c6 = { version = "0.24.0", features = ["critical-section"] }
 static_cell = "2.1.0"
-const_env = "0.1.2"
+const_env = "0.1.5"
 critical-section = { version = "1.1.1" }
 # RV32IMAC has native 32-bit atomics; 64-bit ones still need the
 # critical-section backend.

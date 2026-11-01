@@ -1,7 +1,7 @@
 #![no_std]
 #![feature(sync_unsafe_cell)]
 #![feature(linkage)]
-use const_env::from_env;
+use const_env::env_item;
 use core::arch::global_asm;
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
@@ -72,13 +72,10 @@ impl HardwareAbstractionLayer for Esp32C6 {
             // kernel's handler, which claims it and never services the
             // peripheral, taking the debug connection down.
             let plic = Self::plic();
-            plic.mxint_enable()
-                .write(|w| unsafe { w.cpu_mxint_enable().bits(0) });
+            plic.mxint_enable().write(|w| w.cpu_mxint_enable().bits(0));
             let intmtx = Self::intmtx();
             for source in 0..INTR_SOURCE_COUNT {
-                intmtx
-                    .core_0_intr_map(source)
-                    .write(|w| unsafe { w.bits(0) });
+                intmtx.core_0_intr_map(source).write(|w| w.bits(0));
             }
 
             // Everything the kernel takes as an interrupt arrives as an
@@ -195,7 +192,7 @@ const CORE_LOCAL_LINES: u32 = 1 << 0 | 1 << 3 | 1 << 4 | 1 << 7;
 
 /// Peripheral interrupt source number of `SYSTIMER_TARGET0_INTR`, i.e.
 /// its index into the matrix's map registers (TRM table 10-1).
-#[from_env]
+#[env_item]
 const SYSTIMER_TARGET0_SOURCE: u16 = 57;
 
 /// The SYSTIMER counter and alarm are 52-bit: `LO` holds 32 bits and
@@ -204,7 +201,7 @@ const SYSTIMER_MAX_TICKS: u64 = (1 << 52) - 1;
 
 /// Average SYSTIMER tick rate: XTAL scaled by a fractional divider to
 /// f_XTAL / 2.5, i.e. 16 MHz, one tick per 1/16 us.
-#[from_env]
+#[env_item]
 const SYSTIMER_FREQ_HZ: u64 = 16_000_000;
 pub const TIMER_FREQ_HZ: u64 = SYSTIMER_FREQ_HZ;
 
