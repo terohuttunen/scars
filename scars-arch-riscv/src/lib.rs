@@ -102,7 +102,7 @@ impl ContextInfo for RISCVTrapFrame {
         mstatus.set_bits(11..13, riscv::register::mstatus::MPP::Machine as usize);
         unsafe {
             (*context).gp_regs = [0; 29];
-            (*context).gp_regs[0] = on_abort as usize;
+            (*context).gp_regs[0] = on_abort as *const () as usize;
             (*context).gp_regs[1] = stack_ptr as usize;
             (*context).gp_regs[7] = argument.map(|a| a as usize).unwrap_or(0);
             (*context).pc = main_fn as usize;

@@ -80,7 +80,7 @@ impl ContextInfo for Context {
             (*frame_ptr).set_r2(0);
             (*frame_ptr).set_r3(0);
             (*frame_ptr).set_r12(0);
-            (*frame_ptr).set_lr(on_abort as u32);
+            (*frame_ptr).set_lr(on_abort as *const () as u32);
             (*frame_ptr).set_pc(main_fn as u32);
             (*frame_ptr).set_xpsr(0x01000000);
         }

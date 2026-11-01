@@ -126,7 +126,7 @@ pub(crate) fn launch_core1() {
     // `default.lds`.
     let stack_top = &raw const _core1_stack_top as u32;
     // Thumb bit set on entry pointer.
-    let entry = (core1_entry as u32) | 1;
+    let entry = (core1_entry as *const () as u32) | 1;
 
     let cmd_sequence = [0u32, 0, 1, vtor, stack_top, entry];
     let mut seq = 0usize;
