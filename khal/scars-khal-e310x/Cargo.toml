@@ -15,7 +15,7 @@ test = false
 [dependencies]
 defmt = "1.2.0"
 defmt-semihosting = "0.4.0"
-riscv = { version = "0.10.1"}
+riscv = { version = "0.16.1"}
 scars-khal = { path = "../../scars-khal" }
 scars-arch-riscv = { path = "../../scars-arch-riscv" }
 e310x = {version = "0.11.0"}

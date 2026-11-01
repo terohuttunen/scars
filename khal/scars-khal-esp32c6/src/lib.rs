@@ -299,7 +299,7 @@ impl CoreController for Esp32C6 {
         if !EXITING.swap(true, Ordering::Relaxed) && debugger_attached() {
             RISCV32::on_exit(exit_code)
         }
-        unsafe { riscv::interrupt::disable() };
+        riscv::interrupt::disable();
         loop {
             core::hint::spin_loop();
         }

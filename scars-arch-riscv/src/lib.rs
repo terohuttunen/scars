@@ -408,7 +408,7 @@ fn on_exit(_exit_code: i32) -> ! {
 
     // Abort by disabling interrupts and then waiting for an interrupt
     #[cfg(not(feature = "semihosting"))]
-    unsafe {
+    {
         riscv::interrupt::disable();
         loop {
             riscv::asm::wfi();
@@ -492,7 +492,7 @@ impl CoreController for RISCV32 {
 
     #[inline(always)]
     fn on_idle() {
-        unsafe { riscv::asm::wfi() };
+        riscv::asm::wfi();
     }
 
     unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {

@@ -15,7 +15,7 @@ test = false
 bit_field = "0.10.3"
 defmt = "1.2.0"
 scars-khal = { version = "0.1.0", path = "../scars-khal" }
-riscv = "0.10.1"
+riscv = "0.16.1"
 aligned = "0.4.3"
 scars-fault = {path = "../scars-fault"}
 semihosting = { version = "0.1.25", optional = true }
