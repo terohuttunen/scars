@@ -13,7 +13,7 @@ macro_rules! runtime_error {
     ($kind:expr) => {{
         #[allow(unused)]
         use $crate::kernel::exception::RuntimeError;
-        $crate::kernel::syscall::runtime_error(&$kind);
+        $crate::kernel::exception::handle_runtime_error(&$kind);
     }};
 }
 
@@ -142,6 +142,8 @@ pub enum RuntimeError {
     TimeOverflow,
 }
 
+/// Report `error` through the fault path with the caller's location.
+/// Any context.
 #[track_caller]
 pub fn handle_runtime_error(error: &dyn Fault) -> ! {
     let info = FaultInfo {
@@ -181,7 +183,8 @@ static FAULT_HOOK: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 /// Route faults to `hook` instead of the platform fault entry.
 ///
 /// The hook runs before any running-context frame is attached, so it
-/// sees `error` and `location` but not the thread/interrupt frame.
+/// sees `error` and `location` but not the thread/interrupt frame. It
+/// runs in the faulting context with the core's interrupts masked.
 /// Intended for a test that asserts a path faults, and for
 /// application-level safe-state handling. Installing a hook that
 /// itself faults recurses.
@@ -209,7 +212,15 @@ fn fault_hook() -> Option<FaultHook> {
 /// fault path must not take any preempt locks — the cells are written
 /// under `CorePreemptLock`, but here we are heading to `-> !` and a
 /// half-applied update is preferable to a deadlock.
+///
+/// Runs the hook and the platform fault entry with the core's
+/// interrupts masked: no interrupt handler or thread switch on the core
+/// runs during the report.
 fn dispatch_fault(info: &FaultInfo) -> ! {
+    // SAFETY: the fault path does not return, so the core switches no
+    // thread with the lock held; no release pairs with this acquisition.
+    unsafe { hal::acquire_local_lock() };
+
     if let Some(hook) = fault_hook() {
         hook(info)
     }

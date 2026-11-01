@@ -427,6 +427,11 @@ name = "fault_runtime_error_in_interrupt_lock"
 harness = false
 
 [[test]]
+name = "fault_runtime_error_in_thread"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_try_wait_in_interrupt_lock"
 harness = false
 required-features = ["multithreading"]

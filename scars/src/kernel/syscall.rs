@@ -19,7 +19,7 @@ use crate::{
 };
 use core::cell::SyncUnsafeCell;
 use core::marker::PhantomData;
-use scars_khal::{CoreController, Fault};
+use scars_khal::CoreController;
 
 #[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_YIELD: usize = 1;
@@ -31,7 +31,6 @@ pub const SYSCALL_ID_WAIT_EVENT: usize = 3;
 pub const SYSCALL_ID_WAIT_EVENT_UNTIL: usize = 4;
 #[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_DELAY_UNTIL: usize = 5;
-pub const SYSCALL_ID_RUNTIME_ERROR: usize = 6;
 
 /// Raise `InterruptHandlerViolation` from an interrupt handler and
 /// `BlockingForbidden` with interrupts disabled or the threshold
@@ -134,36 +133,6 @@ pub fn delay_until(time: Instant) {
     };
 }
 
-struct FaultWrapper<'a> {
-    error: &'a dyn Fault,
-}
-
-pub fn runtime_error(error: &dyn Fault) -> ! {
-    // Inside an exception context, or with interrupts disabled, the
-    // fault path runs directly. The trap below reaches an exception
-    // context from a thread, and a backend takes it only from a thread
-    // with interrupts enabled: the simulator raises its syscall as a
-    // signal to the current thread, which is not delivered while that
-    // thread runs a handler, and a Cortex-M `svc` with PRIMASK set
-    // escalates to HardFault.
-    if in_interrupt() || !hal::interrupt_status() {
-        crate::kernel::exception::handle_runtime_error(error);
-    }
-
-    let wrapper = FaultWrapper { error };
-    // SAFETY: the runtime-error id takes the `FaultWrapper`, which lives
-    // in this frame; the call does not return to it.
-    let _ = unsafe {
-        syscall(
-            SYSCALL_ID_RUNTIME_ERROR,
-            &wrapper as *const _ as usize,
-            0,
-            0,
-        )
-    };
-    unreachable!();
-}
-
 /// Per-core syscall/service-call interrupt context. Each core runs
 /// its own syscall handler under its own preempt and ceiling state, and
 /// every erased key the handler takes is checked against its `core`.
@@ -178,9 +147,9 @@ fn local_syscall_handler() -> *mut RawInterruptHandler {
 #[unsafe(no_mangle)]
 unsafe fn _kernel_syscall_handler(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize {
     let rval = 0;
-    // `arg1`/`arg2` are only read by the thread-only syscall arms.
+    // The arguments are only read by the thread-only syscall arms.
     #[cfg(not(feature = "multithreading"))]
-    let _ = (arg1, arg2);
+    let _ = (arg0, arg1, arg2);
     unsafe {
         interrupt_context(local_syscall_handler(), || -> () {
             match id {
@@ -212,10 +181,6 @@ unsafe fn _kernel_syscall_handler(id: usize, arg0: usize, arg1: usize, arg2: usi
                         (u64::from(arg0 as u32) << 32) + u64::from(arg1 as u32),
                     );
                     Scheduler::delay_thread_until(deadline);
-                }
-                SYSCALL_ID_RUNTIME_ERROR => {
-                    let wrapper = &*(arg0 as *const FaultWrapper);
-                    crate::kernel::exception::handle_runtime_error(wrapper.error);
                 }
                 _ => panic!("Invalid syscall {:?}", id),
             };
