@@ -61,7 +61,9 @@ use syn::parse_macro_input;
 
 #[derive(Clone, Copy)]
 enum Backend {
+    #[cfg(feature = "defmt")]
     Defmt,
+    #[cfg(feature = "display")]
     Display,
 }
 
@@ -322,6 +324,7 @@ fn derive_format_trait(input: TokenStream, trait_path: syn::Path) -> TokenStream
     };
 
     let trait_impls = match BACKEND {
+        #[cfg(feature = "defmt")]
         Backend::Defmt => quote! {
             impl #impl_generics #trait_path for #struct_or_enum_name #ty_generics #where_clause {
                 fn defmt_format(&self, __fmt: ::scars_fault::__defmt::Formatter<'_>) {
@@ -335,6 +338,7 @@ fn derive_format_trait(input: TokenStream, trait_path: syn::Path) -> TokenStream
                 }
             }
         },
+        #[cfg(feature = "display")]
         Backend::Display => quote! {
             impl #impl_generics #trait_path for #struct_or_enum_name #ty_generics #where_clause {}
 
@@ -357,6 +361,7 @@ fn derive_format_trait(input: TokenStream, trait_path: syn::Path) -> TokenStream
 
 fn backend_write(format_str: &str, args: &[proc_macro2::TokenStream]) -> proc_macro2::TokenStream {
     match BACKEND {
+        #[cfg(feature = "defmt")]
         Backend::Defmt => {
             if args.is_empty() {
                 quote! { ::scars_fault::__defmt::write!(__fmt, #format_str) }
@@ -364,6 +369,7 @@ fn backend_write(format_str: &str, args: &[proc_macro2::TokenStream]) -> proc_ma
                 quote! { ::scars_fault::__defmt::write!(__fmt, #format_str, #(#args),*) }
             }
         }
+        #[cfg(feature = "display")]
         Backend::Display => {
             if args.is_empty() {
                 quote! { ::core::write!(__fmt, #format_str) }
