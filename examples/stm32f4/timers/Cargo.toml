@@ -7,7 +7,7 @@ edition = "2024"
 # default-features = false: an event-handler-only build, so the image
 # measures the timer set over the `minimal` baseline.
 scars = { path = "../../../scars", default-features = false }
-defmt = "1.0.1"
+defmt = "1.2.0"
 
 [features]
 default = []

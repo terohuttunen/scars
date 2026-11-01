@@ -13,20 +13,20 @@ doctest = false
 test = false
 
 [dependencies]
-defmt = "1.0.1"
-defmt-semihosting = "0.3.0"
+defmt = "1.2.0"
+defmt-semihosting = "0.4.0"
 riscv = { version = "0.10.1"}
 scars-khal = { path = "../../scars-khal" }
 scars-arch-riscv = { path = "../../scars-arch-riscv" }
 e310x = {version = "0.11.0"}
-static_cell = "2.1.0"
+static_cell = "2.1.1"
 const_env = "0.1.5"
-critical-section = { version = "1.1.1" }
+critical-section = { version = "1.2.0" }
 portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }
-semihosting = { version = "0.1.4", features = ["stdio"], optional = true }
+semihosting = { version = "0.1.25", features = ["stdio"], optional = true }
 
 [dev-dependencies]
-semihosting = { version = "0.1.4", features = ["stdio"] }
+semihosting = { version = "0.1.25", features = ["stdio"] }
 
 [features]
 semihosting = ["dep:semihosting"]

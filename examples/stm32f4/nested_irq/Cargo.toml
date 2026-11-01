@@ -5,8 +5,8 @@ edition = "2024"
 
 [dependencies]
 scars = { path = "../../../scars" }
-cortex-m = "0.7.7"
-defmt = "1.0.1"
+cortex-m = "0.7.10"
+defmt = "1.2.0"
 
 [features]
 default = []

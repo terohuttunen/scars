@@ -8,7 +8,7 @@ edition = "2024"
 # (and raii/inheritance) machinery is linked — this example is the
 # flash-size measurement vehicle for the `threads` feature.
 scars = { path = "../../../scars", default-features = false }
-defmt = "1.0.1"
+defmt = "1.2.0"
 
 [features]
 default = []
