@@ -12,7 +12,9 @@ All build/test/run/flash commands go through the workspace `xtask` crate.
 Boards are declared as TOML manifests under `boards/`, each binding a target
 triple, scars features, linker script, env, and runner. `xtask` projects
 those into per-invocation cargo environment variables, so a single triple
-can host multiple boards.
+can host multiple boards. A `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in
+the environment applies with the board's flags: xtask appends the board's
+to it.
 
 The 'cargo xtask' 'test', 'run', and 'flash' commands may control USB devices (debug
 probes, serial ports) and may flash hardware. They are not thread-safe, and

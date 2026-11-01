@@ -5,7 +5,8 @@ use std::path::Path;
 use xshell::{Shell, cmd};
 
 /// Translate a board manifest into the environment variables cargo respects:
-/// - `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` for linker script + extra rustflags
+/// - the board's rustflags, the linker script's `-T` among them (see
+///   [`rustflags_env`])
 /// - `CARGO_TARGET_<TRIPLE>_RUNNER` for the qemu / probe-rs / etc. runner
 /// - any `[env]` keys verbatim
 ///
@@ -40,11 +41,8 @@ pub fn project_env(board: &Board, workspace_root: &Path) -> BTreeMap<String, Str
         }
         flags.extend(linker.rustflags.iter().cloned());
         if !flags.is_empty() {
-            // CARGO_TARGET_<TRIPLE>_RUSTFLAGS is split on whitespace; flags must not contain spaces.
-            env.insert(
-                format!("CARGO_TARGET_{triple_key}_RUSTFLAGS"),
-                flags.join(" "),
-            );
+            let (key, value) = rustflags_env(&triple_key, flags);
+            env.insert(key, value);
         }
     }
 
@@ -60,6 +58,47 @@ pub fn project_env(board: &Board, workspace_root: &Path) -> BTreeMap<String, Str
     }
 
     env
+}
+
+/// The environment variable, and its value, that passes `board_flags` to
+/// cargo.
+///
+/// Cargo reads extra compiler flags from the first of these that is set
+/// and ignores the rest: `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, then the
+/// target's rustflags config, which `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` sets.
+///
+/// - With `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` in xtask's environment:
+///   `CARGO_ENCODED_RUSTFLAGS`, holding those flags followed by
+///   `board_flags`, separated by `0x1f`.
+/// - With neither: `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, holding
+///   `board_flags` separated by spaces. Cargo splits it on whitespace, so
+///   no flag may contain a space.
+///
+/// Every cargo invocation passes `--target`, so either variable's flags
+/// reach the target's artifacts and not build scripts or proc macros.
+fn rustflags_env(triple_key: &str, board_flags: Vec<String>) -> (String, String) {
+    let inherited: Option<Vec<String>> = match std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+        Ok(encoded) => Some(
+            encoded
+                .split('\x1f')
+                .filter(|flag| !flag.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        ),
+        Err(_) => std::env::var("RUSTFLAGS")
+            .ok()
+            .map(|plain| plain.split_whitespace().map(str::to_owned).collect()),
+    };
+    match inherited {
+        Some(mut flags) => {
+            flags.extend(board_flags);
+            ("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f"))
+        }
+        None => (
+            format!("CARGO_TARGET_{triple_key}_RUSTFLAGS"),
+            board_flags.join(" "),
+        ),
+    }
 }
 
 /// How to point cargo at the target crate. Workspace members (the
