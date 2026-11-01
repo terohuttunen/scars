@@ -89,6 +89,7 @@ enum Slot<A, R> {
     Called(A),
     Accepted,
     Returned(R),
+    #[cfg(feature = "async")]
     Abandoned,
 }
 
@@ -170,6 +171,7 @@ where
     fn deposit_result(&'static self, result: R) {
         self.slot.with(|_, slot| match slot {
             Slot::Accepted => *slot = Slot::Returned(result),
+            #[cfg(feature = "async")]
             Slot::Abandoned => *slot = Slot::Empty,
             _ => unreachable!("rendezvous result deposited without an accepted call"),
         });

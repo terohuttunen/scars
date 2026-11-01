@@ -155,6 +155,7 @@ impl<L: NestingLock> Notify<L> {
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
     /// handler.
+    #[cfg(feature = "priority-inheritance")]
     pub(crate) fn arm_current(self: Pin<&Self>) {
         self.arm_current_after(|| {});
     }

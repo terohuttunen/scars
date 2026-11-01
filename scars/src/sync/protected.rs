@@ -110,6 +110,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// `RecursiveLock` when the value is already borrowed. For kernel
     /// paths that may legitimately be reached while the value is in
     /// use and can skip their work in that case.
+    #[cfg(feature = "multithreading")]
     pub(crate) fn try_with_pin_key<R>(
         self: Pin<&Self>,
         key: L::Key<'_>,
@@ -177,6 +178,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// admission rule of [`NestingLock::kernel_try_with`]. The
     /// `in_use` check is what rejects a wait list whose holder was
     /// preempted mid-closure.
+    #[cfg(feature = "multithreading")]
     pub(crate) fn kernel_try_with_pin<R>(
         self: Pin<&Self>,
         f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,

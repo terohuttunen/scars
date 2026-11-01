@@ -17,12 +17,14 @@ impl ThreadRef {
         ThreadRef(NonNull::from(thread.get_ref()))
     }
 
+    #[cfg(feature = "multithreading")]
     pub(crate) fn new(thread: &'static RawThread) -> ThreadRef {
         ThreadRef(NonNull::from(thread))
     }
 
     /// A placeholder with no thread behind it, for a field written before
     /// its first read.
+    #[cfg(feature = "multithreading")]
     pub(crate) const fn dangling() -> ThreadRef {
         ThreadRef(NonNull::dangling())
     }

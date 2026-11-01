@@ -2,7 +2,9 @@
 use super::InheritanceLockListTag;
 #[cfg(feature = "raii-locks")]
 use super::LockListTag;
-use super::{INVALID_THREAD_ID, ThreadInfo, ThreadRef};
+#[cfg(feature = "multithreading")]
+use super::ThreadRef;
+use super::{INVALID_THREAD_ID, ThreadInfo};
 use crate::cell::LockedCell;
 #[cfg(feature = "execution-time-monitor")]
 use crate::events::sender::EventSender;
@@ -244,10 +246,15 @@ impl RawThread {
     /// deferred thread operation. Bits are interpreted exclusively by
     /// [`PendingWorkHandler for RawThread`] — they share no namespace with
     /// other handlers' op masks.
+    #[cfg(feature = "multithreading")]
     pub(crate) const OP_RESUME: u32 = 1 << 0;
+    #[cfg(feature = "multithreading")]
     pub(crate) const OP_WAKEUP: u32 = 1 << 1;
+    #[cfg(feature = "multithreading")]
     pub(crate) const OP_START: u32 = 1 << 3;
+    #[cfg(feature = "multithreading")]
     pub(crate) const OP_CHECK_EVENTS: u32 = 1 << 4;
+    #[cfg(feature = "multithreading")]
     pub(crate) const OP_REINSERT_WAIT_QUEUE: u32 = 1 << 5;
 
     pub(crate) const fn new(
@@ -517,6 +524,7 @@ impl RawThread {
         }
     }
 
+    #[cfg(feature = "multithreading")]
     pub fn as_thread_ref(self: Pin<&'static Self>) -> ThreadRef {
         ThreadRef::new(self.get_ref())
     }
