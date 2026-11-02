@@ -127,11 +127,6 @@ impl CoreController for RP2350 {
     }
 
     #[inline(always)]
-    fn on_breakpoint() {
-        scars_arch_cortex_m::on_breakpoint()
-    }
-
-    #[inline(always)]
     fn on_idle() {
         scars_arch_cortex_m::on_idle()
     }

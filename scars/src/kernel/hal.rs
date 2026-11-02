@@ -259,12 +259,6 @@ pub fn fault(info: &FaultInfo) -> ! {
 
 #[allow(dead_code)]
 #[inline(always)]
-pub fn breakpoint() {
-    <kernel_hal::HAL as CoreController>::on_breakpoint()
-}
-
-#[allow(dead_code)]
-#[inline(always)]
 pub fn idle() {
     <kernel_hal::HAL as CoreController>::on_idle()
 }

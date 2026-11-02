@@ -486,10 +486,6 @@ impl CoreController for RISCV32 {
         crate::on_fault(info)
     }
 
-    fn on_breakpoint() {
-        unsafe { riscv::asm::ebreak() };
-    }
-
     #[inline(always)]
     fn on_idle() {
         riscv::asm::wfi();

@@ -67,8 +67,6 @@ impl CoreController for TestHal {
         std::process::exit(101);
     }
 
-    fn on_breakpoint() {}
-
     #[inline(always)]
     fn on_idle() {}
 

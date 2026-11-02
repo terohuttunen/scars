@@ -279,9 +279,6 @@
 //!         loop {}
 //!     }
 //!
-//!     fn on_breakpoint() {
-//!     }
-//!
 //!     fn on_idle() {
 //!     }
 //!
@@ -705,9 +702,6 @@ pub trait CoreController: Sync {
     /// [`FaultContext`] (captured registers, MCAUSE/MEPC, etc.) before
     /// formatting and terminating. Must not return.
     fn on_fault(info: &FaultInfo) -> !;
-
-    /// Called when a breakpoint is hit.
-    fn on_breakpoint();
 
     /// Called by the kernel when the idle thread is running.
     ///

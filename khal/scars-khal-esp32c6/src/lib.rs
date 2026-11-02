@@ -310,13 +310,6 @@ impl CoreController for Esp32C6 {
         <Self as CoreController>::on_exit(1)
     }
 
-    /// An `ebreak` for the debugger; none without one attached.
-    fn on_breakpoint() {
-        if debugger_attached() {
-            RISCV32::on_breakpoint();
-        }
-    }
-
     fn on_idle() {
         RISCV32::on_idle();
     }

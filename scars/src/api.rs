@@ -1,6 +1,6 @@
 //! Application Programming Interface
 pub use crate::interrupt::in_interrupt;
-pub use crate::kernel::hal::{breakpoint, idle};
+pub use crate::kernel::hal::idle;
 pub use crate::kernel::syscall;
 pub use crate::time::{Duration, Instant};
 

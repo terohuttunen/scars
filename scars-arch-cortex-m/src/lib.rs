@@ -295,10 +295,6 @@ pub fn report_fault(info: &FaultInfo, frame: *const Context) {
     }
 }
 
-pub fn on_breakpoint() {
-    cortex_m::asm::bkpt()
-}
-
 pub fn on_idle() {
     cortex_m::asm::wfi();
 }
@@ -511,11 +507,6 @@ macro_rules! impl_core_controller {
                 let frame = CURRENT_THREAD_CONTEXT
                     .load(::core::sync::atomic::Ordering::Relaxed) as *const _;
                 $crate::on_fault(info, frame)
-            }
-
-            #[inline(always)]
-            fn on_breakpoint() {
-                $crate::on_breakpoint()
             }
 
             #[inline(always)]

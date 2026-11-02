@@ -99,10 +99,6 @@ impl CoreController for Simulator {
         }
     }
 
-    fn on_breakpoint() {
-        unimplemented!()
-    }
-
     #[inline(always)]
     fn on_idle() {
         unsafe {

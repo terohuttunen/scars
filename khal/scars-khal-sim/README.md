@@ -67,7 +67,6 @@ controller holds the threshold as 0 for `None` and `t + 1` for
 - **Idle.** The idle thread's default hook calls `sched_yield`.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 16 KiB.
-- **Breakpoint.** `scars::breakpoint()` panics.
 - **Exit.** `on_exit` ends the process with `exit`, `on_abort` with
   `abort`; a fault prints its report and exits with code 1.
 

@@ -316,10 +316,6 @@ impl CoreController for E310x {
         RISCV32::on_fault(info)
     }
 
-    fn on_breakpoint() {
-        RISCV32::on_breakpoint();
-    }
-
     fn on_idle() {
         RISCV32::on_idle();
     }

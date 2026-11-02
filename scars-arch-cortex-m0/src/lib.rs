@@ -213,10 +213,6 @@ pub fn on_fault(info: &FaultInfo) -> ! {
     defmt::panic!()
 }
 
-pub fn on_breakpoint() {
-    cortex_m::asm::bkpt()
-}
-
 pub fn on_idle() {
     cortex_m::asm::wfi();
 }
@@ -323,11 +319,6 @@ macro_rules! impl_core_controller {
             #[inline(always)]
             fn on_fault(info: &::scars_khal::FaultInfo) -> ! {
                 $crate::on_fault(info)
-            }
-
-            #[inline(always)]
-            fn on_breakpoint() {
-                $crate::on_breakpoint()
             }
 
             #[inline(always)]

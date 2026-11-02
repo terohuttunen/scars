@@ -87,7 +87,7 @@ the thread's own.
   it.
 - **Exit.** With no debugger attached, an exit, abort or fault parks the
   core with interrupts disabled, where the next debugger connection finds
-  it, and `scars::breakpoint()` does nothing.
+  it.
 - **Thread stacks.** `MIN_STACK_SIZE` is 0: `Context::init` writes the
   initial state into the context and nothing to the stack. Stacks are
   16-byte aligned.
