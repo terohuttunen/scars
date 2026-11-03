@@ -250,8 +250,7 @@ The system uses trait-based HAL with the following key traits in `scars-khal/src
 - `CoreController`: Cores, the first thread's start, service calls, syscalls, the
   current thread context, the global lock, and the idle, exit and fault entry points
 - `ContextInfo`: Thread context management
-- `HardwareAbstractionLayer`: The khal's instance and its initialization, over the
-  three controllers
+- `HardwareAbstractionLayer`: The platform's name, over the three controllers
 
 Platform implementations:
 - `khal/scars-khal-e310x/`: RISC-V E310x (`e310x-qemu`)

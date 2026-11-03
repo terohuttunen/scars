@@ -28,18 +28,29 @@ pub struct E310x {
 
 impl HardwareAbstractionLayer for E310x {
     const NAME: &'static str = "e310x (RISCV32)";
+}
 
+impl E310x {
+    /// The khal's instance. Any context once `init` has written it.
     fn instance() -> &'static Self {
         unsafe { (&*HAL.get()).assume_init_ref() }
     }
 
-    unsafe fn init(hal: *mut Self) {
+    /// Bring up the hardware the kernel takes and write the khal's
+    /// instance.
+    ///
+    /// # Safety
+    /// Called once, by the entry point of the default core, before any
+    /// call of `instance` and ahead of `start_kernel`.
+    unsafe fn init() {
         unsafe {
             let e310x::Peripherals { PLIC, CLINT, .. } = e310x::Peripherals::steal();
-            *hal = E310x {
+            // SAFETY: the caller's contract: no reference to the instance
+            // exists yet.
+            (*HAL.get()).write(E310x {
                 clint: CLINT,
                 plic: PLIC,
-            };
+            });
 
             // The first thread starts at the unmasked threshold, which
             // admits the service call and the kernel alarm.
@@ -373,8 +384,11 @@ extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize, oute
 
 #[unsafe(no_mangle)]
 pub extern "C" fn init() {
+    // SAFETY: the default core's entry point runs once, and `init`
+    // brings up the hardware ahead of `start_kernel`.
     unsafe {
-        start_kernel();
+        E310x::init();
+        E310x::start_kernel();
     }
 }
 

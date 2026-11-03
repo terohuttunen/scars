@@ -1,22 +1,21 @@
 //! Core 1 launch sequence (RP2350 boot-ROM hand-off).
 //!
-//! Core 0's `HardwareAbstractionLayer::init` calls [`launch_core1`]
+//! Core 0's `RP2350::init` calls [`launch_core1`]
 //! after the on-die clocks and core 0's NVIC are up. The boot ROM
 //! waits on core 1 for a 6-word handshake (`0, 0, 1, VTOR, SP, entry`)
 //! over the SIO inter-core FIFO; once received it sets core 1's
 //! VTOR/MSP and branches to `entry` — which lands in [`core1_entry`]
 //! here. Core 1 then enables its own NVIC IRQs, posts
 //! [`CORE1_ALIVE_SENTINEL`] back to core 0 so `launch_core1` can
-//! return, and dives into [`scars_khal::start_kernel`] which
-//! installs core 1's scheduler and idle thread (the kernel reads
-//! `current_core_id()` to skip `init_hal` on this side).
+//! return, and dives into `RP2350::start_kernel`, which
+//! installs core 1's scheduler and idle thread.
 //!
 //! The inter-core FIFO serves this handshake alone, with `sev`/`wfe`
 //! synchronisation with the boot ROM. The kernel's cross-core signal
 //! is the SIO doorbell in `ipi`.
 
 use scars_arch_cortex_m::{init_pendsv_priority, nvic};
-use scars_khal::InterruptController;
+use scars_khal::{InterruptController, KernelCallbacks};
 
 use crate::{RP2350, pac};
 
@@ -164,9 +163,8 @@ pub(crate) fn launch_core1() {
 /// Core 1's Rust entry point. Reached after the boot ROM has loaded
 /// the launch sequence's VTOR/SP/entry words. Sets up the core-local
 /// kernel registers, enables core 1's NVIC IRQs, then enters
-/// [`scars_khal::start_kernel`] — same symbol the default core uses;
-/// the kernel branches on `current_core_id()` to decide whether to
-/// run `init_hal` (it doesn't, on this side).
+/// `RP2350::start_kernel`, which core 0's entry point calls
+/// after `RP2350::init`.
 ///
 /// We deliberately do NOT post `CORE1_ALIVE_SENTINEL` here even
 /// though core 0 is blocking on it. Sending it now would let core 0
@@ -199,5 +197,6 @@ unsafe extern "C" fn core1_entry() -> ! {
         );
     }
 
-    unsafe { scars_khal::start_kernel() }
+    // SAFETY: core 1's entry point runs once, after core 0 launched it.
+    unsafe { RP2350::start_kernel() }
 }

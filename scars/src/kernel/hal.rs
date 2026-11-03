@@ -105,12 +105,6 @@ pub(crate) fn check_core(expected: CoreId) {
     }
 }
 
-pub(crate) fn init_hal() {
-    unsafe {
-        kernel_hal::HAL::init(kernel_hal::HAL::instance() as *const _ as *mut _);
-    }
-}
-
 #[allow(dead_code)]
 #[inline(always)]
 pub fn clock_ticks() -> u64 {

@@ -18,7 +18,7 @@ pub(crate) use crate::priority::{
 use crate::sync::lock::interrupt_lock::InterruptLockKey;
 use core::cell::UnsafeCell;
 pub(crate) use exception::{RuntimeError, handle_runtime_error};
-use scars_khal::{ContextInfo, CoreController, HardwareAbstractionLayer};
+use scars_khal::{ContextInfo, CoreController};
 //pub use scheduler::print_threads;
 pub(crate) use scheduler::Scheduler;
 pub(crate) use stack::Stack;
@@ -31,11 +31,13 @@ pub(crate) mod tracing;
 #[cfg_attr(not(feature = "multithreading"), allow(dead_code))]
 pub(crate) mod waiter;
 
+/// Start the kernel on the calling core: install its scheduler and run
+/// its idle thread. The khal reaches it through
+/// `KernelCallbacks::start_kernel`.
+///
+/// # Safety
+/// As `KernelCallbacks::start_kernel`.
 #[unsafe(no_mangle)]
-pub fn start_kernel() -> ! {
-    let core = crate::kernel::hal::CoreId::current();
-    if core == crate::kernel::hal::CoreId::DEFAULT {
-        crate::kernel::hal::init_hal();
-    }
-    Scheduler::start_on(core);
+pub(crate) unsafe fn _start_kernel() -> ! {
+    Scheduler::start_on(crate::kernel::hal::CoreId::current());
 }

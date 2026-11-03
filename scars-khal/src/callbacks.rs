@@ -20,6 +20,8 @@ mod private {
         pub unsafe fn _current_thread_context() -> *const ();
 
         pub unsafe fn _kernel_service_call_handler();
+
+        pub unsafe fn _start_kernel() -> !;
     }
 }
 
@@ -52,6 +54,19 @@ pub trait KernelCallbacks<Context, Exception> {
     #[inline(always)]
     unsafe fn kernel_service_call_handler() {
         unsafe { private::_kernel_service_call_handler() }
+    }
+
+    /// Start the kernel on the calling core: install its scheduler and
+    /// run its idle thread.
+    ///
+    /// # Safety
+    /// Called once per core, by the khal's entry point of that core: on
+    /// the default core once the khal has brought up the hardware the
+    /// kernel takes, on another core once the default core has launched
+    /// it.
+    #[inline(always)]
+    unsafe fn start_kernel() -> ! {
+        unsafe { private::_start_kernel() }
     }
 }
 

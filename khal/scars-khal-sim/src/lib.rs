@@ -61,12 +61,26 @@ unsafe impl Sync for Simulator {}
 
 impl HardwareAbstractionLayer for Simulator {
     const NAME: &'static str = "Simulator";
+}
 
+impl Simulator {
+    /// The khal's instance. Any context once `init` has written it.
     fn instance() -> &'static Self {
         unsafe { (&*HAL.get()).assume_init_ref() }
     }
 
-    unsafe fn init(hal: *mut Self) {
+    /// Bring up the hardware the kernel takes and write the khal's
+    /// instance.
+    ///
+    /// # Safety
+    /// Called once, by the entry point of the default core, before any
+    /// call of `instance` and ahead of `start_kernel`.
+    unsafe fn init() {
+        // Written field by field in place: the timer's thread takes the
+        // timer's address.
+        let hal = HAL.get().cast::<Self>();
+        // SAFETY: the caller's contract: no reference to the instance
+        // exists yet.
         unsafe {
             VirtualTimer::init(&raw mut (*hal).timer);
             (*hal).interrupt_controller = VirtualInterruptController::new();
@@ -79,8 +93,11 @@ impl HardwareAbstractionLayer for Simulator {
 
 #[unsafe(no_mangle)]
 fn main() {
+    // SAFETY: the default core's entry point runs once, and `init`
+    // brings up the hardware ahead of `start_kernel`.
     unsafe {
-        start_kernel();
+        Simulator::init();
+        Simulator::start_kernel();
     }
 }
 

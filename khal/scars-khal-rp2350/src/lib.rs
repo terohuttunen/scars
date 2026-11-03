@@ -119,12 +119,16 @@ impl RP2350 {
 
 impl HardwareAbstractionLayer for RP2350 {
     const NAME: &'static str = "RP2350";
+}
 
-    fn instance() -> &'static Self {
-        unsafe { (&*HAL.get()).assume_init_ref() }
-    }
-
-    unsafe fn init(hal: *mut Self) {
+impl RP2350 {
+    /// Bring up the hardware the kernel takes and write the khal's
+    /// instance.
+    ///
+    /// # Safety
+    /// Called once, by the entry point of the default core, ahead of
+    /// `start_kernel`.
+    unsafe fn init() {
         let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
 
         // Before `launch_core1`, which starts the other core's atomics.
@@ -136,9 +140,11 @@ impl HardwareAbstractionLayer for RP2350 {
         init_pendsv_priority(&mut SCB);
 
         unsafe {
-            *hal = RP2350 { frequencies };
+            // SAFETY: `init` alone reaches the static, and it runs
+            // once.
+            let hal = (*HAL.get()).write(RP2350 { frequencies });
 
-            (*hal).setup_clock();
+            hal.setup_clock();
             // SAFETY: the kernel alarm's line of core 0, in
             // `KERNEL_INTERRUPTS`, which no handler is attached to.
             <Self as InterruptController>::set_interrupt_priority(
@@ -155,7 +161,7 @@ impl HardwareAbstractionLayer for RP2350 {
         // `launch_core1` synchronises core 0's view of core 1's
         // normal-memory writes after the MMIO FIFO read. Together
         // these guarantee the first cross-core dispatch on core 0
-        // (after `init_hal` returns) sees a valid core-1 scheduler.
+        // (after `init` returns) sees a valid core-1 scheduler.
         multicore::launch_core1();
 
         // Core 0's cross-core doorbell. `launch_core1` cleared both
@@ -177,8 +183,11 @@ unsafe impl Sync for RP2350 {}
 
 #[entry]
 fn init() -> ! {
+    // SAFETY: the default core's entry point runs once, and `init`
+    // brings up the hardware ahead of `start_kernel`.
     unsafe {
-        start_kernel();
+        RP2350::init();
+        RP2350::start_kernel();
     }
 }
 

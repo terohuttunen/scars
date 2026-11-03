@@ -63,21 +63,23 @@
 //!   - Called when execution flow allows (typically at lowest interrupt priority)
 //!   - Used for event processing and context switching
 //!
+//! - [`KernelCallbacks::start_kernel`]: Called by the khal's entry point of each core
+//!   - Implemented by the kernel to install the core's scheduler and run its idle thread
+//!   - Called once per core; on the default core after the khal has brought up the
+//!     hardware
+//!   - Does not return
+//!
 //! # System Startup
 //!
 //! The system startup sequence follows these steps:
 //!
-//! 1. HAL initialization:
-//!    ```rust
-//!    unsafe fn init(hal: *mut Self) {
-//!        // Initialize hardware peripherals
-//!        // Set up interrupt vectors
-//!        // Configure timers
-//!    }
-//!    ```
-//!    - The HAL initializes the hardware interface
+//! 1. HAL initialization: the khal's entry point of the default core
+//!    brings up the hardware the kernel takes, then calls
+//!    [`KernelCallbacks::start_kernel`]:
+//!    - Configures clocks and timers
 //!    - Sets up interrupt handling
-//!    - Configures timers and other hardware resources
+//!    - Launches the other cores, whose entry points call
+//!      [`KernelCallbacks::start_kernel`]
 //!
 //! 2. Kernel startup:
 //!    - The kernel is started and performs its initialization
@@ -297,9 +299,13 @@
 //! // Implement HardwareAbstractionLayer
 //! impl HardwareAbstractionLayer for MyHardware {
 //!     const NAME: &'static str = "My Hardware";
+//! }
 //!
-//!     unsafe fn init(hal: *mut Self) {
-//!     }
+//! // Entry point of the default core
+//! #[no_mangle]
+//! fn main() -> ! {
+//!     // Bring up the hardware the kernel takes.
+//!     unsafe { MyHardware::start_kernel() }
 //! }
 //!
 //! // Hardware-specific interrupt handler
@@ -332,10 +338,6 @@ pub mod callbacks;
 pub use aligned::*;
 pub use callbacks::KernelCallbacks;
 pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
-
-unsafe extern "Rust" {
-    pub unsafe fn start_kernel() -> !;
-}
 
 pub trait GetInterruptNumber {
     fn get_interrupt_number(&self) -> u16;
@@ -855,15 +857,10 @@ macro_rules! idle_thread_hooks {
     };
 }
 
+/// A platform's khal: its alarm clock, interrupt and core controllers.
 pub trait HardwareAbstractionLayer:
     AlarmClockController + InterruptController + CoreController + Sync
 {
+    /// The platform's name.
     const NAME: &'static str;
-
-    /// Get a reference to the global instance of this HAL
-    fn instance() -> &'static Self;
-
-    unsafe fn init(hal: *mut Self)
-    where
-        Self: Sized;
 }

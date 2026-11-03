@@ -126,12 +126,16 @@ impl STM32F1 {
 
 impl HardwareAbstractionLayer for STM32F1 {
     const NAME: &'static str = "STM32F1";
+}
 
-    fn instance() -> &'static Self {
-        unsafe { (&*HAL.get()).assume_init_ref() }
-    }
-
-    unsafe fn init(hal: *mut Self) {
+impl STM32F1 {
+    /// Bring up the hardware the kernel takes and write the khal's
+    /// instance.
+    ///
+    /// # Safety
+    /// Called once, by the entry point of the default core, ahead of
+    /// `start_kernel`.
+    unsafe fn init() {
         let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
 
         let frequencies = configure_default_clocks();
@@ -144,11 +148,13 @@ impl HardwareAbstractionLayer for STM32F1 {
         init_pendsv_priority(&mut SCB);
 
         unsafe {
-            *hal = STM32F1 {
+            // SAFETY: `init` alone reaches the static, and it runs
+            // once.
+            let hal = (*HAL.get()).write(STM32F1 {
                 _frequencies: frequencies,
-            };
+            });
 
-            (*hal).setup_clock();
+            hal.setup_clock();
             // SAFETY: TIM2 is the kernel alarm's line, in
             // `KERNEL_INTERRUPTS`, which no handler is attached to.
             <Self as InterruptController>::set_interrupt_priority(pac::Interrupt::TIM2 as u16, 0);
@@ -415,8 +421,11 @@ pub unsafe extern "C" fn tim2() {
 
 #[entry]
 fn init() -> ! {
+    // SAFETY: the default core's entry point runs once, and `init`
+    // brings up the hardware ahead of `start_kernel`.
     unsafe {
-        start_kernel();
+        STM32F1::init();
+        STM32F1::start_kernel();
     }
 }
 

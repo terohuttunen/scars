@@ -57,14 +57,20 @@ impl Esp32C6 {
 
 impl HardwareAbstractionLayer for Esp32C6 {
     const NAME: &'static str = "esp32c6 (RISCV32)";
+}
 
-    fn instance() -> &'static Self {
-        unsafe { (&*HAL.get()).assume_init_ref() }
-    }
-
-    unsafe fn init(hal: *mut Self) {
+impl Esp32C6 {
+    /// Bring up the hardware the kernel takes and write the khal's
+    /// instance.
+    ///
+    /// # Safety
+    /// Called once, by the entry point of the default core, ahead of
+    /// `start_kernel`.
+    unsafe fn init() {
         unsafe {
-            *hal = Esp32C6 { _private: () };
+            // SAFETY: `init` alone reaches the static, and it runs
+            // once.
+            (*HAL.get()).write(Esp32C6 { _private: () });
 
             // Drop every mapping the ROM left behind before interrupts
             // go live. The ROM services its USB-Serial-JTAG console from
@@ -664,8 +670,11 @@ extern "C" fn kernel_trap_handler(mepc: usize, mtval: usize, mcause: usize, oute
 #[unsafe(no_mangle)]
 pub extern "C" fn init() {
     disable_watchdogs();
+    // SAFETY: the default core's entry point runs once, and `init`
+    // brings up the hardware ahead of `start_kernel`.
     unsafe {
-        start_kernel();
+        Esp32C6::init();
+        Esp32C6::start_kernel();
     }
 }
 

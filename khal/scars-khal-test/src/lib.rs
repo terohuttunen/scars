@@ -138,15 +138,6 @@ pub(crate) fn hal() -> &'static TestHal {
 
 impl HardwareAbstractionLayer for TestHal {
     const NAME: &'static str = "TestHarness";
-
-    fn instance() -> &'static Self {
-        &HAL_INSTANCE
-    }
-
-    unsafe fn init(_hal: *mut Self) {
-        // State is const-initialized. Tests call `reset` between cases to
-        // return the harness to a clean state.
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +148,9 @@ impl HardwareAbstractionLayer for TestHal {
 
 #[unsafe(no_mangle)]
 fn main() {
-    unsafe { start_kernel() }
+    // SAFETY: the process entry runs once, on the harness's one core,
+    // whose state is const-initialized.
+    unsafe { TestHal::start_kernel() }
 }
 
 // The idle body exits via `test_succeed` before its loop reaches the
