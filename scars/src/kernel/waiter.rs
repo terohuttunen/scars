@@ -173,17 +173,20 @@ impl WaitList {
     /// Insert `entry` in priority order. Higher-priority entries come
     /// first; ties insert after existing same-priority entries (FIFO
     /// within a priority).
+    #[inline(never)]
     pub fn push_priority(self: Pin<&mut Self>, priority: Priority, entry: Pin<&WaitQueueEntry>) {
         entry.set_priority(priority);
         let list = unsafe { self.map_unchecked_mut(|s| &mut s.list) };
         list.insert_after(entry, |s| s.priority() >= priority);
     }
 
+    #[inline(never)]
     pub fn pop_front<'item>(self: Pin<&mut Self>) -> Option<Pin<&'item WaitQueueEntry>> {
         let list = unsafe { self.map_unchecked_mut(|s| &mut s.list) };
         list.pop_front()
     }
 
+    #[inline(never)]
     pub fn remove(self: Pin<&mut Self>, entry: Pin<&WaitQueueEntry>) {
         let list = unsafe { self.map_unchecked_mut(|s| &mut s.list) };
         list.remove(entry);
@@ -192,6 +195,7 @@ impl WaitList {
     /// Remove `entry` (assumed currently in the list) and re-insert at
     /// `priority`. Used by the priority-inheritance reinsert path when
     /// a waiter's priority changes.
+    #[inline(never)]
     pub fn reinsert(self: Pin<&mut Self>, priority: Priority, entry: Pin<&WaitQueueEntry>) {
         entry.set_priority(priority);
         let mut list = unsafe { self.map_unchecked_mut(|s| &mut s.list) };
