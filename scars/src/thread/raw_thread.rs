@@ -24,7 +24,7 @@ use crate::priority::PriorityOpt;
 #[cfg(feature = "priority-inheritance")]
 use crate::sync::CoreInheritanceLock;
 #[cfg(any(feature = "raii-locks", feature = "priority-inheritance"))]
-use crate::sync::Protected;
+use crate::sync::PinProtected;
 #[cfg(feature = "raii-locks")]
 use crate::sync::RawCeilingLock;
 use crate::sync::atomic::{AtomicPtr, Ordering};
@@ -166,13 +166,13 @@ pub(crate) struct RawThread {
     // ceiling priority order so that list head is always one of the highest priority
     // locks.
     #[cfg(feature = "raii-locks")]
-    ceiling_locks: Protected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>,
+    ceiling_locks: PinProtected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>,
 
     // List of inheritance locks which this thread is the current owner of. Ordered in no particular
     // order.
     #[cfg(feature = "priority-inheritance")]
     inheritance_locks:
-        Protected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>,
+        PinProtected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>,
 
     // Thread state that tells in which queue the thread currently is
     //  Stopped: Not in any queue
@@ -276,9 +276,9 @@ impl RawThread {
             main_fn,
             stack: MaybeUninit::uninit(),
             #[cfg(feature = "raii-locks")]
-            ceiling_locks: Protected::new(LinkedList::new()),
+            ceiling_locks: PinProtected::new(LinkedList::new()),
             #[cfg(feature = "priority-inheritance")]
-            inheritance_locks: Protected::new(LinkedList::new()),
+            inheritance_locks: PinProtected::new(LinkedList::new()),
             #[cfg(feature = "multithreading")]
             exec_queue_link: Node::new(),
             #[cfg(feature = "multithreading")]
@@ -533,7 +533,7 @@ impl RawThread {
     #[cfg(feature = "raii-locks")]
     fn ceiling_locks(
         self: Pin<&Self>,
-    ) -> Pin<&Protected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>> {
+    ) -> Pin<&PinProtected<LinkedList<RawCeilingLock, LockListTag>, CorePreemptLock>> {
         unsafe { Pin::map_unchecked(self, |s| &s.ceiling_locks) }
     }
 
@@ -541,7 +541,7 @@ impl RawThread {
     #[cfg(feature = "priority-inheritance")]
     fn inheritance_locks(
         self: Pin<&Self>,
-    ) -> Pin<&Protected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>>
+    ) -> Pin<&PinProtected<LinkedList<CoreInheritanceLock, InheritanceLockListTag>, CorePreemptLock>>
     {
         unsafe { Pin::map_unchecked(self, |s| &s.inheritance_locks) }
     }
@@ -559,7 +559,7 @@ impl RawThread {
         );
         // Add lock to thread's owned ceiling locks list (ordered by priority)
         let ceiling_priority = lock.ceiling_priority;
-        self.ceiling_locks().with_pin_key(pkey, |_, list| {
+        self.ceiling_locks().with_key(pkey, |_, list| {
             list.insert_after(lock, |a| a.ceiling_priority > ceiling_priority);
         });
 
@@ -579,7 +579,7 @@ impl RawThread {
         );
         // Remove lock from thread's owned ceiling locks list
         self.ceiling_locks()
-            .with_pin_key(pkey, |_, list| list.remove(lock));
+            .with_key(pkey, |_, list| list.remove(lock));
 
         self.update_priority(pkey);
     }
@@ -591,7 +591,7 @@ impl RawThread {
         lock: Pin<&CoreInheritanceLock>,
     ) {
         pkey.check_core(self.core);
-        self.inheritance_locks().with_pin_key(pkey, |_, list| {
+        self.inheritance_locks().with_key(pkey, |_, list| {
             list.insert_after(lock, |_| false);
         });
     }
@@ -603,7 +603,7 @@ impl RawThread {
         lock: Pin<&CoreInheritanceLock>,
     ) {
         pkey.check_core(self.core);
-        let became_empty = self.inheritance_locks().with_pin_key(pkey, |_, mut list| {
+        let became_empty = self.inheritance_locks().with_key(pkey, |_, mut list| {
             list.as_mut().remove(lock);
             list.as_ref().is_empty()
         });
@@ -611,7 +611,7 @@ impl RawThread {
         // When last inheritance lock is released, reset inherited priority
         // and reschedule if necessary. The priority recompute touches the
         // ceiling list and scalar fields, not the inheritance list, so it
-        // must run after the `with_pin_key` closure has released it.
+        // must run after the `with_key` closure has released it.
         if became_empty {
             self.inherited_priority.set(pkey, PriorityOpt::none());
             if self.update_priority(pkey) {
@@ -654,7 +654,7 @@ impl RawThread {
         let held = {
             let scoped =
                 self.ceiling_locks()
-                    .with_pin_key(pkey, |_, list| match list.as_ref().head() {
+                    .with_key(pkey, |_, list| match list.as_ref().head() {
                         Some(head) => PriorityOpt::from(head.ceiling_priority),
                         None => PriorityOpt::none(),
                     });
@@ -675,7 +675,7 @@ impl RawThread {
     ) -> bool {
         pkey.check_core(self.core);
         self.inheritance_locks()
-            .with_pin_key(pkey, |_, list| list.as_ref().head().is_some())
+            .with_key(pkey, |_, list| list.as_ref().head().is_some())
     }
 
     /// Thread priority
@@ -722,12 +722,12 @@ impl RawThread {
     ) -> Priority {
         pkey.check_core(self.core);
         #[cfg(feature = "raii-locks")]
-        let scoped =
-            self.ceiling_locks()
-                .with_pin_key(pkey, |_, list| match list.as_ref().head() {
-                    Some(head) => PriorityOpt::from(head.ceiling_priority),
-                    None => PriorityOpt::none(),
-                });
+        let scoped = self
+            .ceiling_locks()
+            .with_key(pkey, |_, list| match list.as_ref().head() {
+                Some(head) => PriorityOpt::from(head.ceiling_priority),
+                None => PriorityOpt::none(),
+            });
         #[cfg(not(feature = "raii-locks"))]
         let scoped = PriorityOpt::none();
         let p = self.base_priority.max_valid(scoped);

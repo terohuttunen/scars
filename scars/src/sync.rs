@@ -52,7 +52,7 @@ pub use mutex::{CeilingMutex, InterruptMutex, MutexGuard};
 pub use notify::AsyncWaitMarker;
 pub use once::Once;
 pub use once_lock::OnceLock;
-pub use protected::Protected;
+pub use protected::{PinProtected, Protected};
 #[cfg(feature = "multithreading")]
 pub use {
     channel::{CeilingChannel, Channel, SendUntilError, TryRecvError, TrySendError},

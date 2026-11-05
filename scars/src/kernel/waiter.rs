@@ -136,9 +136,10 @@ pub(crate) struct WaitQueueVTable {
 }
 
 /// Priority-ordered wait list of [`WaitQueueEntry`] without an owning
-/// lock. Intended to live inside a [`Protected`](crate::sync::Protected)
-/// `T` field; mutual exclusion is provided by the enclosing
-/// `Protected::with`. All entries are pinned (they hold intrusive
+/// lock. Intended to live inside a
+/// [`PinProtected`](crate::sync::PinProtected) `T` field; mutual
+/// exclusion is provided by the enclosing `PinProtected::with`.
+/// All entries are pinned (they hold intrusive
 /// pointers), so all mutating methods take `Pin<&mut Self>`.
 ///
 /// An entry's owner unlinks it under the list's lock before the entry's

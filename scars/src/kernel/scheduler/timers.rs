@@ -358,7 +358,7 @@ impl EventTimer {
         CoreInterruptLock::with(|ikey| self.pending.set(ikey, config));
         if Scheduler::pin_instance()
             .raw_pin()
-            .try_with_pin(|pkey, raw| self.reconfigure(pkey, raw))
+            .try_with(|pkey, raw| self.reconfigure(pkey, raw))
             .is_err()
         {
             // An entry with no receiver is skipped by the drain.

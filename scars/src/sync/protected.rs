@@ -6,6 +6,10 @@
 //! closure. Same-task re-entry raises
 //! [`RuntimeError::RecursiveLock`].
 //!
+//! [`PinProtected<T, L>`] is the pinned form: its closures receive the
+//! value as `Pin<&mut T>`, and no accessor hands it out unpinned, so a
+//! value that is not `Unpin` stays in place once reached.
+//!
 //! ```ignore
 //! use scars::prelude::*;
 //! use scars::sync::{CeilingLock, Protected};
@@ -89,12 +93,6 @@ impl<T, L: NestingLock> Protected<T, L> {
         L::with(|key| self.with_key(key, f))
     }
 
-    /// Raw pointer to the wrapped value, bypassing the lock and the
-    /// re-entry guard. The caller is responsible for synchronization.
-    pub(crate) fn as_ptr(&self) -> *mut T {
-        self.inner.get()
-    }
-
     /// Try to acquire `L` without blocking and run `f`. Returns
     /// `Err(TryLockError::WouldBlock)` if `L` is unavailable or the
     /// calling task is already inside this `Protected`.
@@ -105,97 +103,6 @@ impl<T, L: NestingLock> Protected<T, L> {
             } else {
                 // SAFETY: as in `with_key`.
                 let t = unsafe { &mut *self.inner.get() };
-                let r = f(key, t);
-                self.in_use.set(key, false);
-                Ok(r)
-            }
-        })?
-    }
-
-    /// Like [`with_pin_key`](Self::with_pin_key), but returns
-    /// `Err(TryLockError::WouldBlock)` instead of raising
-    /// `RecursiveLock` when the value is already borrowed. For kernel
-    /// paths that may legitimately be reached while the value is in
-    /// use and can skip their work in that case.
-    #[cfg(feature = "multithreading")]
-    pub(crate) fn try_with_pin_key<R>(
-        self: Pin<&Self>,
-        key: L::Key<'_>,
-        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
-    ) -> Result<R, TryLockError> {
-        if self.in_use.replace(key, true) {
-            return Err(TryLockError::WouldBlock);
-        }
-        // SAFETY: as in `with_pin_key`.
-        let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
-        let r = f(key, t);
-        self.in_use.set(key, false);
-        Ok(r)
-    }
-
-    /// Run `f` with pinned exclusive access to the wrapped value,
-    /// using a key the caller already holds. The pin receiver
-    /// witnesses that `Protected` is pinned in place; `T` is declared
-    /// structurally pinned in `Protected`.
-    pub fn with_pin_key<R>(
-        self: Pin<&Self>,
-        key: L::Key<'_>,
-        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
-    ) -> R {
-        if self.in_use.replace(key, true) {
-            runtime_error!(RuntimeError::RecursiveLock);
-        }
-        // SAFETY: `T` is structurally pinned in `Protected` — the
-        // wrapper never moves it, the `UnsafeCell` shares the wrapper's
-        // storage, and the wrapper itself is pinned via the receiver.
-        // `in_use` rejects same-task re-entry; the `Pin<&mut T>`'s
-        // lifetime is bound to the closure body.
-        let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
-        let r = f(key, t);
-        self.in_use.set(key, false);
-        r
-    }
-
-    /// Acquire `L`, run `f` with pinned exclusive access, release.
-    pub fn with_pin<R>(self: Pin<&Self>, f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R) -> R {
-        L::with(|key| self.with_pin_key(key, f))
-    }
-
-    /// Try to acquire `L` and run `f` with pinned exclusive access.
-    /// Returns `Err(TryLockError::WouldBlock)` if `L` is unavailable
-    /// or the calling task is already inside this `Protected`.
-    pub fn try_with_pin<R>(
-        self: Pin<&Self>,
-        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
-    ) -> Result<R, TryLockError> {
-        L::try_with(|key| {
-            if self.in_use.replace(key, true) {
-                Err(TryLockError::WouldBlock)
-            } else {
-                // SAFETY: as in `with_pin_key`.
-                let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
-                let r = f(key, t);
-                self.in_use.set(key, false);
-                Ok(r)
-            }
-        })?
-    }
-
-    /// [`try_with_pin`](Self::try_with_pin) with the kernel-drain
-    /// admission rule of [`NestingLock::kernel_try_with`]. The
-    /// `in_use` check is what rejects a wait list whose holder was
-    /// preempted mid-closure.
-    #[cfg(feature = "multithreading")]
-    pub(crate) fn kernel_try_with_pin<R>(
-        self: Pin<&Self>,
-        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
-    ) -> Result<R, TryLockError> {
-        L::kernel_try_with(|key| {
-            if self.in_use.replace(key, true) {
-                Err(TryLockError::WouldBlock)
-            } else {
-                // SAFETY: as in `with_pin_key`.
-                let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
                 let r = f(key, t);
                 self.in_use.set(key, false);
                 Ok(r)
@@ -364,3 +271,144 @@ pub use crate::kernel::scheduler::TimedOut;
 
 unsafe impl<T: Send, L: NestingLock> Send for Protected<T, L> {}
 unsafe impl<T: Send, L: NestingLock + Sync> Sync for Protected<T, L> {}
+
+/// A value under the nesting lock `L`, reached pinned: `T` is
+/// structurally pinned, and the closures that hold `L` receive it as
+/// `Pin<&mut T>`. Same-task re-entry raises `RecursiveLock`.
+pub struct PinProtected<T, L: NestingLock> {
+    /// The value. Never moved: reached as `Pin<&mut T>` inside a section
+    /// of `L` with `in_use` set, and through `as_ptr`.
+    inner: UnsafeCell<T>,
+    /// Set while a closure holds the value. Under `L`.
+    in_use: LockedCell<bool, L>,
+}
+
+impl<T, L: NestingLock> PinProtected<T, L> {
+    /// Create a `PinProtected` wrapping `value`.
+    pub const fn new(value: T) -> Self {
+        Self {
+            inner: UnsafeCell::new(value),
+            in_use: LockedCell::new(false),
+        }
+    }
+
+    /// Run `f` with pinned exclusive access to the wrapped value,
+    /// using a key the caller already holds.
+    pub fn with_key<R>(
+        self: Pin<&Self>,
+        key: L::Key<'_>,
+        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
+    ) -> R {
+        if self.in_use.replace(key, true) {
+            runtime_error!(RuntimeError::RecursiveLock);
+        }
+        // SAFETY: `T` is structurally pinned in `PinProtected` — the
+        // wrapper never moves it, the `UnsafeCell` shares the wrapper's
+        // storage, the wrapper itself is pinned via the receiver, and no
+        // accessor hands the value out unpinned. `in_use` rejects
+        // same-task re-entry; the `Pin<&mut T>`'s lifetime is bound to
+        // the closure body.
+        let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
+        let r = f(key, t);
+        self.in_use.set(key, false);
+        r
+    }
+
+    /// Acquire `L`, run `f` with pinned exclusive access, release.
+    pub fn with<R>(self: Pin<&Self>, f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R) -> R {
+        L::with(|key| self.with_key(key, f))
+    }
+
+    /// Try to acquire `L` and run `f` with pinned exclusive access.
+    /// Returns `Err(TryLockError::WouldBlock)` if `L` is unavailable
+    /// or the calling task is already inside this `PinProtected`.
+    pub fn try_with<R>(
+        self: Pin<&Self>,
+        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
+    ) -> Result<R, TryLockError> {
+        L::try_with(|key| {
+            if self.in_use.replace(key, true) {
+                Err(TryLockError::WouldBlock)
+            } else {
+                // SAFETY: as in `PinProtected::with_key`.
+                let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
+                let r = f(key, t);
+                self.in_use.set(key, false);
+                Ok(r)
+            }
+        })?
+    }
+
+    /// Like [`with_key`](Self::with_key), but returns
+    /// `Err(TryLockError::WouldBlock)` instead of raising
+    /// `RecursiveLock` when the value is already borrowed. For kernel
+    /// paths that may legitimately be reached while the value is in
+    /// use and can skip their work in that case.
+    #[cfg(feature = "multithreading")]
+    pub(crate) fn try_with_key<R>(
+        self: Pin<&Self>,
+        key: L::Key<'_>,
+        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
+    ) -> Result<R, TryLockError> {
+        if self.in_use.replace(key, true) {
+            return Err(TryLockError::WouldBlock);
+        }
+        // SAFETY: as in `PinProtected::with_key`.
+        let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
+        let r = f(key, t);
+        self.in_use.set(key, false);
+        Ok(r)
+    }
+
+    /// [`try_with`](Self::try_with) with the kernel-drain
+    /// admission rule of [`NestingLock::kernel_try_with`]. The
+    /// `in_use` check is what rejects a wait list whose holder was
+    /// preempted mid-closure.
+    #[cfg(feature = "multithreading")]
+    pub(crate) fn kernel_try_with<R>(
+        self: Pin<&Self>,
+        f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
+    ) -> Result<R, TryLockError> {
+        L::kernel_try_with(|key| {
+            if self.in_use.replace(key, true) {
+                Err(TryLockError::WouldBlock)
+            } else {
+                // SAFETY: as in `PinProtected::with_key`.
+                let t = unsafe { Pin::new_unchecked(&mut *self.inner.get()) };
+                let r = f(key, t);
+                self.in_use.set(key, false);
+                Ok(r)
+            }
+        })?
+    }
+
+    /// Raw pointer to the wrapped value, bypassing the lock and the
+    /// re-entry guard. The caller is responsible for synchronization,
+    /// and does not move the value.
+    pub(crate) fn as_ptr(&self) -> *mut T {
+        self.inner.get()
+    }
+}
+
+/// `PinProtected` hands its closures the value as `Pin<&mut T>` alone.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+/// #![no_main]
+///
+/// use core::marker::PhantomPinned;
+/// use core::pin::Pin;
+/// use scars::sync::{PinProtected, PreemptLock};
+///
+/// static VALUE: PinProtected<PhantomPinned, PreemptLock> = PinProtected::new(PhantomPinned);
+///
+/// #[unsafe(no_mangle)]
+/// fn unpinned() {
+///     Pin::static_ref(&VALUE).with(|_, _: &mut PhantomPinned| {});
+/// }
+/// ```
+#[cfg(doctest)]
+struct PinProtectedHandsOutPinned;
+
+unsafe impl<T: Send, L: NestingLock> Send for PinProtected<T, L> {}
+unsafe impl<T: Send, L: NestingLock + Sync> Sync for PinProtected<T, L> {}

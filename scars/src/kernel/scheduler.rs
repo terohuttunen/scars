@@ -4,7 +4,7 @@
 //!
 //! One [`Scheduler`] per core, installed by `start_on` before the core's
 //! first thread runs and reached through `CoreId::current()`. Its
-//! [`RawScheduler`] is a [`Protected`] under the core's [`CorePreemptLock`]:
+//! [`RawScheduler`] is a [`PinProtected`] under the core's [`CorePreemptLock`]:
 //! every queue move, thread state change and timer reposition happens
 //! inside one borrow of it, on the owning core, with the core's key.
 //!
@@ -61,7 +61,7 @@ use crate::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize};
 use crate::sync::lock::preempt_lock::is_preempt_allowed;
 use crate::sync::lock::{interrupt_lock::InterruptLockKey, preempt_lock::PreemptLockKey};
 use crate::sync::{
-    CorePreemptLock, CorePreemptLockKey, InterruptLock, PreemptLock, Protected, RawCeilingLock,
+    CorePreemptLock, CorePreemptLockKey, InterruptLock, PinProtected, PreemptLock, RawCeilingLock,
 };
 use crate::thread::{
     IDLE_THREAD_ID, INVALID_THREAD_ID, RawThread, Thread, ThreadExecutionState, ThreadInfo,
@@ -150,7 +150,7 @@ fn min_option(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
-/// One core's queues. Every method runs inside the `Protected` borrow
+/// One core's queues. Every method runs inside the `PinProtected` borrow
 /// of the core's [`Scheduler`] with the core's preempt-lock key, so the
 /// queues and the thread states they imply change under one lock.
 pub struct RawScheduler {
@@ -186,7 +186,7 @@ pub struct RawScheduler {
 
 // SAFETY: the thread references are `Send` by `RawThread: Sync`; the
 // lists hold pointers to `'static` threads and timers and are reached
-// only through the owning core's `Protected`, under its preempt lock.
+// only through the owning core's `PinProtected`, under its preempt lock.
 unsafe impl Send for RawScheduler {}
 
 impl RawScheduler {
@@ -452,7 +452,7 @@ pub struct Scheduler {
     pending_reschedule_kind: AtomicUsize,
 
     /// The queues, under the core's preempt lock.
-    raw: Protected<RawScheduler, CorePreemptLock>,
+    raw: PinProtected<RawScheduler, CorePreemptLock>,
 }
 
 impl Scheduler {
@@ -461,7 +461,7 @@ impl Scheduler {
             deferred_work_queue: WorkQueue::new(),
             pending_events: PendingEventsQueue::new(),
             pending_reschedule_kind: AtomicUsize::new(RESCHEDULE_KIND_NONE),
-            raw: Protected::new(RawScheduler::new(idle_thread)),
+            raw: PinProtected::new(RawScheduler::new(idle_thread)),
         }
     }
 
@@ -513,7 +513,9 @@ impl Scheduler {
         unsafe { SCHEDULERS.queues_of(core) }
     }
 
-    fn raw_pin(self: Pin<&'static Self>) -> Pin<&'static Protected<RawScheduler, CorePreemptLock>> {
+    fn raw_pin(
+        self: Pin<&'static Self>,
+    ) -> Pin<&'static PinProtected<RawScheduler, CorePreemptLock>> {
         // SAFETY: structural pin projection; `raw` never moves out of the
         // pinned scheduler.
         unsafe { self.map_unchecked(|s| &s.raw) }
@@ -602,7 +604,7 @@ impl Scheduler {
     ) {
         Self::pin_instance()
             .raw_pin()
-            .with_pin_key(pkey, |pkey, mut pin_scheduler| match thread.state(pkey) {
+            .with_key(pkey, |pkey, mut pin_scheduler| match thread.state(pkey) {
                 ThreadExecutionState::Ready => {
                     pin_scheduler.as_mut().reinsert_to_ready_queue(pkey, thread);
 
@@ -629,7 +631,7 @@ impl Scheduler {
     pub(crate) fn cond_reschedule<'key>(pkey: CorePreemptLockKey<'key>) {
         let _ = Self::pin_instance()
             .raw_pin()
-            .try_with_pin_key(pkey, |pkey, scheduler| {
+            .try_with_key(pkey, |pkey, scheduler| {
                 let pin_scheduler = scheduler.as_ref();
 
                 if let Some(ready_thread) = pin_scheduler.ready_queue().head() {
@@ -741,7 +743,7 @@ impl Scheduler {
 
         if scheduler.deferred_work_queue.has_work() {
             let _ = raw_pin
-                .try_with_pin(|pkey, raw| scheduler.deferred_work_queue.complete_work(pkey, raw));
+                .try_with(|pkey, raw| scheduler.deferred_work_queue.complete_work(pkey, raw));
         }
 
         let kind = scheduler
@@ -749,7 +751,7 @@ impl Scheduler {
             .swap(RESCHEDULE_KIND_NONE, Ordering::Relaxed);
         if kind != RESCHEDULE_KIND_NONE {
             if raw_pin
-                .try_with_pin(|pkey, raw| raw.reschedule(pkey, kind))
+                .try_with(|pkey, raw| raw.reschedule(pkey, kind))
                 .is_err()
             {
                 scheduler
@@ -776,7 +778,7 @@ impl Scheduler {
         }
         let result = Self::pin_instance()
             .raw_pin()
-            .try_with_pin(|pkey, raw| raw.try_resume_thread(pkey, thread));
+            .try_with(|pkey, raw| raw.try_resume_thread(pkey, thread));
         match result {
             Ok(Ok(())) => (),
             // The wait list is held: the drain retries on its release.
@@ -800,7 +802,7 @@ impl Scheduler {
     pub(crate) fn check_thread_events(thread: Pin<&'static RawThread>) {
         let decided = Self::pin_instance()
             .raw_pin()
-            .try_with_pin(|pkey, raw| thread.check_events(pkey, raw));
+            .try_with(|pkey, raw| thread.check_events(pkey, raw));
         if !matches!(decided, Ok(Ok(()))) {
             thread.schedule_deferred_op(RawThread::OP_CHECK_EVENTS);
         }
@@ -813,7 +815,7 @@ impl Scheduler {
     pub(crate) fn delay_thread_until(wakeup_time: Instant) {
         if Self::pin_instance()
             .raw_pin()
-            .try_with_pin(|pkey, raw| raw.delay_thread_until(pkey, wakeup_time))
+            .try_with(|pkey, raw| raw.delay_thread_until(pkey, wakeup_time))
             .is_err()
         {
             crate::runtime_error!(RuntimeError::BlockingForbidden);
@@ -904,7 +906,7 @@ impl Scheduler {
     ) {
         if Self::pin_instance()
             .raw_pin()
-            .try_with_pin(|pkey, raw| {
+            .try_with(|pkey, raw| {
                 raw.wait_current_thread_event(pkey, wait_events, deadline, nonblocking)
             })
             .is_err()
@@ -919,23 +921,21 @@ impl Scheduler {
 #[allow(dead_code)]
 pub fn print_threads() {
     printkln!("NAME       PRI  STATUS ENTRY");
-    Scheduler::pin_instance()
-        .raw_pin()
-        .with_pin(|pkey, scheduler| {
-            let pin_scheduler = scheduler.as_ref();
-            for info in pin_scheduler.thread_info(pkey) {
-                printkln!(
-                    "{} {}   {} {:x}",
-                    info.name,
-                    info.base_priority,
-                    match info.state {
-                        ThreadExecutionState::Running => "Exec ",
-                        ThreadExecutionState::Ready => "Ready",
-                        ThreadExecutionState::Blocked => "Block",
-                        _ => "?",
-                    },
-                    info.entry as usize,
-                );
-            }
-        });
+    Scheduler::pin_instance().raw_pin().with(|pkey, scheduler| {
+        let pin_scheduler = scheduler.as_ref();
+        for info in pin_scheduler.thread_info(pkey) {
+            printkln!(
+                "{} {}   {} {:x}",
+                info.name,
+                info.base_priority,
+                match info.state {
+                    ThreadExecutionState::Running => "Exec ",
+                    ThreadExecutionState::Ready => "Ready",
+                    ThreadExecutionState::Blocked => "Block",
+                    _ => "?",
+                },
+                info.entry as usize,
+            );
+        }
+    });
 }

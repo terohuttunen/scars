@@ -1,7 +1,8 @@
 //! Wait queue with notify-one / notify-all wake semantics.
 //!
 //! Waiters call [`Notify::arm`] from inside a
-//! [`Protected::with_barrier`] / [`Protected::with_barrier_until`]
+//! [`Protected::with_barrier`](crate::sync::Protected::with_barrier) /
+//! [`Protected::with_barrier_until`](crate::sync::Protected::with_barrier_until)
 //! closure that shares the same `L`. Notifiers call
 //! [`Notify::notify_one`] or [`Notify::notify_all`]. The
 //! highest-priority waiter is woken first.
@@ -12,7 +13,8 @@
 //!
 //! The wait list holds one entry per waiter. A thread's entry lives in
 //! its `RawThread`. A task's entry lives in the future that waits —
-//! [`Notify::async_wait`], or a [`Protected::async_with_barrier`]
+//! [`Notify::async_wait`], or a
+//! [`Protected::async_with_barrier`](crate::sync::Protected::async_with_barrier)
 //! whose closure named the notify with [`Notify::async_arm`] — so a
 //! task waits on as many notifies as it has such futures live, and
 //! `select`/`join` over them need nothing further. The future links
@@ -61,7 +63,7 @@ use crate::kernel::waiter::{WaitList, WaitQueueEntry, WaitQueueHandle, WaitQueue
 use crate::runtime_error;
 use crate::sync::lock::preempt_lock::CorePreemptLockKey;
 use crate::sync::protected::WaitMarker;
-use crate::sync::{CorePreemptLock, NestingLock, Protected, TimedOut};
+use crate::sync::{CorePreemptLock, NestingLock, PinProtected, TimedOut};
 #[cfg(feature = "async")]
 use crate::task::raw_task::RawTask;
 #[cfg(feature = "async")]
@@ -80,7 +82,7 @@ use pin_project::{pin_project, pinned_drop};
 #[pin_project(PinnedDrop)]
 pub struct Notify<L: NestingLock> {
     #[pin]
-    wait_list: Protected<WaitList, L>,
+    wait_list: PinProtected<WaitList, L>,
 
     /// Queued entries are intrusive: the waiter's `wait_queue` handle
     /// points at `wait_list`, and the entry's own back pointer points
@@ -96,7 +98,7 @@ impl<L: NestingLock> Notify<L> {
     /// Create an empty notify.
     pub const fn new() -> Notify<L> {
         Notify {
-            wait_list: Protected::new(WaitList::new()),
+            wait_list: PinProtected::new(WaitList::new()),
             _pin: PhantomPinned,
         }
     }
@@ -109,13 +111,13 @@ impl<L: NestingLock> Notify<L> {
         thread: Pin<&'static crate::thread::RawThread>,
     ) {
         let wait_list = self.project_ref().wait_list;
-        wait_list.with_pin_key(key, |_, list: Pin<&mut WaitList>| {
+        wait_list.with_key(key, |_, list: Pin<&mut WaitList>| {
             CorePreemptLock::with(|pkey| {
                 let entry = thread.get_wait_entry();
                 list.push_priority(thread.waiting_priority(pkey), entry);
                 let handle = unsafe {
                     WaitQueueHandle::from_raw(
-                        &self.get_ref().wait_list as *const Protected<WaitList, L> as *const (),
+                        &self.get_ref().wait_list as *const PinProtected<WaitList, L> as *const (),
                         Self::VTABLE as *const _,
                     )
                 };
@@ -126,7 +128,8 @@ impl<L: NestingLock> Notify<L> {
 
     /// Enqueue the current thread on this notify. The returned
     /// [`WaitMarker`] must be bubbled out of the enclosing
-    /// [`Protected::with_barrier`] / [`Protected::with_barrier_until`]
+    /// [`Protected::with_barrier`](crate::sync::Protected::with_barrier) /
+    /// [`Protected::with_barrier_until`](crate::sync::Protected::with_barrier_until)
     /// closure as `BarrierResult::Wait(marker)`; the barrier loop
     /// suspends the thread on commit. The thread wakes on
     /// [`notify_one`](Self::notify_one) or
@@ -216,7 +219,8 @@ impl<L: NestingLock> Notify<L> {
     /// Block the current thread until [`notify_one`](Self::notify_one)
     /// or [`notify_all`](Self::notify_all) wakes it. For callers that
     /// pair this notify with user data, use [`arm`](Self::arm) inside
-    /// [`Protected::with_barrier`] instead.
+    /// [`Protected::with_barrier`](crate::sync::Protected::with_barrier)
+    /// instead.
     ///
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
@@ -243,7 +247,7 @@ impl<L: NestingLock> Notify<L> {
     /// projection rather than through a `'static` reference.
     pub(crate) fn notify_one_pinned(self: Pin<&Self>) {
         let wait_list = self.project_ref().wait_list;
-        wait_list.with_pin(|_, mut list| {
+        wait_list.with(|_, mut list| {
             if let Some(entry) = list.as_mut().pop_front() {
                 entry.notify();
             }
@@ -259,7 +263,7 @@ impl<L: NestingLock> Notify<L> {
     /// notify; see [`notify_one_pinned`](Self::notify_one_pinned).
     pub(crate) fn notify_all_pinned(self: Pin<&Self>) {
         let wait_list = self.project_ref().wait_list;
-        wait_list.with_pin(|_, mut list| {
+        wait_list.with(|_, mut list| {
             while let Some(entry) = list.as_mut().pop_front() {
                 entry.notify();
             }
@@ -290,9 +294,10 @@ impl<L: NestingLock> Notify<L> {
         // SAFETY: vtable is invoked only while the owning `Notify` is
         // alive; the queue pointer is therefore valid. The pin lift is
         // sound because arming requires a pinned `Notify`.
-        let wait_list = unsafe { Pin::new_unchecked(&*(queue as *const Protected<WaitList, L>)) };
+        let wait_list =
+            unsafe { Pin::new_unchecked(&*(queue as *const PinProtected<WaitList, L>)) };
         wait_list
-            .kernel_try_with_pin(|_, mut list: Pin<&mut WaitList>| {
+            .kernel_try_with(|_, mut list: Pin<&mut WaitList>| {
                 // Re-check under `L`: a notifier may have popped the
                 // entry between the fast-path read and this
                 // acquisition.
@@ -317,9 +322,10 @@ impl<L: NestingLock> Notify<L> {
             return Ok(());
         }
         // SAFETY: as in `vt_try_remove`.
-        let wait_list = unsafe { Pin::new_unchecked(&*(queue as *const Protected<WaitList, L>)) };
+        let wait_list =
+            unsafe { Pin::new_unchecked(&*(queue as *const PinProtected<WaitList, L>)) };
         wait_list
-            .kernel_try_with_pin(|_, list: Pin<&mut WaitList>| {
+            .kernel_try_with(|_, list: Pin<&mut WaitList>| {
                 // Re-check under `L`: a concurrent pop may have
                 // unlinked the entry; reinserting it would corrupt
                 // the list.
@@ -335,22 +341,23 @@ impl<L: NestingLock> Notify<L> {
 #[cfg(feature = "async")]
 impl<L: NestingLock + 'static> Notify<L> {
     /// Task counterpart of [`arm`](Self::arm): name this notify as the
-    /// one the enclosing [`Protected::async_with_barrier`] future parks
-    /// on. Return the marker as `BarrierResult::Wait`.
+    /// one the enclosing
+    /// [`Protected::async_with_barrier`](crate::sync::Protected::async_with_barrier)
+    /// future parks on. Return the marker as `BarrierResult::Wait`.
     pub fn async_arm(&'static self) -> AsyncWaitMarker<L> {
         AsyncWaitMarker::new(self)
     }
 
     /// Queue `entry` at `priority`. `key` holds `L`.
     fn link_entry(&'static self, key: L::Key<'_>, entry: Pin<&WaitQueueEntry>, priority: Priority) {
-        Pin::static_ref(&self.wait_list).with_pin_key(key, |_, mut list: Pin<&mut WaitList>| {
+        Pin::static_ref(&self.wait_list).with_key(key, |_, mut list: Pin<&mut WaitList>| {
             list.as_mut().push_priority(priority, entry);
         });
     }
 
     /// Remove `entry` while it is still queued. `key` holds `L`.
     fn unlink_entry(&'static self, key: L::Key<'_>, entry: Pin<&WaitQueueEntry>) {
-        Pin::static_ref(&self.wait_list).with_pin_key(key, |_, mut list: Pin<&mut WaitList>| {
+        Pin::static_ref(&self.wait_list).with_key(key, |_, mut list: Pin<&mut WaitList>| {
             if entry.wait_queue_link.in_list() {
                 list.as_mut().remove(entry);
             }
@@ -361,7 +368,7 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// remove a queued `entry`, or, for one a notifier popped, pass the
     /// wake on to the next queued waiter. Acquires `L`.
     fn release_entry(&'static self, entry: Pin<&WaitQueueEntry>) {
-        Pin::static_ref(&self.wait_list).with_pin(|_, mut list: Pin<&mut WaitList>| {
+        Pin::static_ref(&self.wait_list).with(|_, mut list: Pin<&mut WaitList>| {
             if entry.wait_queue_link.in_list() {
                 list.as_mut().remove(entry);
             } else if let Some(next) = list.as_mut().pop_front() {

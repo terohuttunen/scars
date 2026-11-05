@@ -531,7 +531,7 @@ impl RawCeilingLock {
                 });
 
                 // A thread leaving a wait-list closure clears the
-                // `Protected` in-use guard that may have deferred a
+                // `PinProtected` in-use guard that may have deferred a
                 // kernel wake; retry it. Only the thread path can have
                 // blocked the drain — the service call cannot preempt
                 // an interrupt-context holder.
