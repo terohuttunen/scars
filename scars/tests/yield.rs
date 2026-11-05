@@ -5,7 +5,7 @@
 use scars::Stack;
 use scars::prelude::*;
 use scars::sync::CeilingChannel;
-use scars::sync::channel::CeilingSender;
+use scars::sync::channel::Sender;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_test::stack;
@@ -44,11 +44,7 @@ static THREAD3: Thread<THREAD1_PRIORITY, Thread3F> = Thread::new("thread3");
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER_THREAD: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-fn send_numbers_and_sleep(
-    sender: &mut CeilingSender<u32, CAPACITY, CEILING>,
-    number: u32,
-    count: usize,
-) {
+fn send_numbers_and_sleep(sender: &mut Sender<u32>, number: u32, count: usize) {
     for _i in 0..count {
         sender.send(number);
         scars::thread_yield();

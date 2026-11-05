@@ -62,6 +62,13 @@ impl<T, L: NestingLock> Protected<T, L> {
         }
     }
 
+    /// The wrapped value, through exclusive access to the `Protected`:
+    /// no section is open while the caller holds it, and no lock is
+    /// taken.
+    pub fn get_mut(&mut self) -> &mut T {
+        self.inner.get_mut()
+    }
+
     /// Run `f` with exclusive access to the wrapped value, using a key
     /// the caller already holds.
     pub fn with_key<R>(&self, key: L::Key<'_>, f: impl FnOnce(L::Key<'_>, &mut T) -> R) -> R {

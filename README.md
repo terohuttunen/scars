@@ -40,7 +40,7 @@ allocates the thread state, including the thread stack. The thread is created by
 the thread function, and started with the `start` method.
 ```ignore
 #![feature(impl_trait_in_assoc_type)]
-use scars::sync::channel::{CeilingChannel, CeilingSender};
+use scars::sync::channel::{CeilingChannel, Sender};
 use scars::prelude::*;
 
 const THREAD_PRIO: Priority = Priority::thread(2);
@@ -49,7 +49,7 @@ const CEILING_PRIO: Priority = THREAD_PRIO;
 const CHANNEL_CAPACITY: usize = 1;
 
 #[scars::thread(name = "thread", priority = THREAD_PRIO, stack_size = THREAD_STACK_SIZE)]
-fn thread(sender: CeilingSender<u32, CHANNEL_CAPACITY, CEILING_PRIO>) -> ! {
+fn thread(sender: Sender<u32>) -> ! {
     let mut counter: u32 = 0;
     loop {
         sender.send(counter);
@@ -101,7 +101,7 @@ macro.
 ```ignore
 #![feature(impl_trait_in_assoc_type)]
 use scars::khal::{Interrupt, Peripherals, pac::EXTI};
-use scars::sync::channel::{CeilingChannel, CeilingSender};
+use scars::sync::channel::{CeilingChannel, Sender};
 use scars::prelude::*;
 
 const INTERRUPT_PRIO: Priority = Priority::interrupt(2);
@@ -109,7 +109,7 @@ const CEILING_PRIO: Priority = INTERRUPT_PRIO;
 const CHANNEL_CAPACITY: usize = 10;
 
 #[scars::interrupt_handler(interrupt = Interrupt::EXTI0, priority = INTERRUPT_PRIO)]
-fn exti0_handler(sender: CeilingSender<u32, CHANNEL_CAPACITY, CEILING_PRIO>, mut counter: u32, exti: EXTI) {
+fn exti0_handler(sender: Sender<u32>, mut counter: u32, exti: EXTI) {
     // Interrupt handler closure captures `sender` and `counter`
     counter += 1;
     // Must use non-blocking `try_send` in interrupt

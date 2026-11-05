@@ -5,6 +5,7 @@ use crate::sync::{
     BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected, TimedOut,
 };
 use crate::time::Instant;
+use core::mem::MaybeUninit;
 use static_cell::ConstStaticCell;
 
 pub type CeilingChannel<
@@ -13,25 +14,9 @@ pub type CeilingChannel<
     const CEILING: Priority,
     const CORE: CoreId = { CoreId::DEFAULT },
 > = LockedChannel<T, CAPACITY, CeilingLock<CEILING, CORE>>;
-pub type CeilingSender<
-    T,
-    const CAPACITY: usize,
-    const CEILING: Priority,
-    const CORE: CoreId = { CoreId::DEFAULT },
-> = LockedSender<T, CAPACITY, CeilingLock<CEILING, CORE>>;
-pub type CeilingReceiver<
-    T,
-    const CAPACITY: usize,
-    const CEILING: Priority,
-    const CORE: CoreId = { CoreId::DEFAULT },
-> = LockedReceiver<T, CAPACITY, CeilingLock<CEILING, CORE>>;
 
 pub type Channel<T, const CAPACITY: usize, const CORE: CoreId = { CoreId::DEFAULT }> =
     LockedChannel<T, CAPACITY, PreemptLock<CORE>>;
-pub type Sender<T, const CAPACITY: usize, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedSender<T, CAPACITY, PreemptLock<CORE>>;
-pub type Receiver<T, const CAPACITY: usize, const CORE: CoreId = { CoreId::DEFAULT }> =
-    LockedReceiver<T, CAPACITY, PreemptLock<CORE>>;
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum TryRecvError {
@@ -54,32 +39,49 @@ pub enum SendUntilError<T> {
 /// under the nesting lock `L`, claimed once by [`split`](Self::split).
 /// Use the [`Channel`] / [`CeilingChannel`] aliases for the supported
 /// configurations.
-pub struct LockedChannel<T, const CAPACITY: usize, L: NestingLock> {
-    raw: ConstStaticCell<RawChannel<T, CAPACITY, L>>,
+pub struct LockedChannel<T: 'static, const CAPACITY: usize, L: NestingLock> {
+    /// The channel and its slots, which its ring borrows once
+    /// [`split`](Self::split) claims them.
+    cell: ConstStaticCell<(RawChannel<T, L>, [MaybeUninit<T>; CAPACITY])>,
 }
 
 impl<T, const CAPACITY: usize, L: NestingLock> LockedChannel<T, CAPACITY, L> {
+    /// Fails compilation where evaluated for a zero `CAPACITY`, a channel
+    /// that is always full.
+    const CAPACITY_NONZERO: () = assert!(CAPACITY > 0, "Channel CAPACITY must be at least 1");
+
     /// An empty channel of `CAPACITY` slots. `CAPACITY` must be at least
     /// 1; zero fails to compile.
     pub const fn new() -> LockedChannel<T, CAPACITY, L> {
+        let () = Self::CAPACITY_NONZERO;
         LockedChannel {
-            raw: ConstStaticCell::new(RawChannel::new()),
+            cell: ConstStaticCell::new((
+                RawChannel::new(),
+                [const { MaybeUninit::uninit() }; CAPACITY],
+            )),
         }
     }
 
     /// Claim the channel and return its sending and receiving halves.
     /// The sender clones; the receiver is the channel's only one. Panics
     /// on a second call.
-    pub fn split(&'static self) -> (LockedSender<T, CAPACITY, L>, LockedReceiver<T, CAPACITY, L>) {
-        let channel: &'static RawChannel<T, CAPACITY, L> = self.raw.take();
-        (LockedSender { channel }, LockedReceiver { channel })
+    pub fn split(&'static self) -> (Sender<T>, Receiver<T>)
+    where
+        T: Send,
+        L: Sync,
+    {
+        let (channel, slots) = self.cell.take();
+        *channel.fifo.get_mut() = FIFO::from_slice(slots);
+        let channel: &'static RawChannel<T, L> = channel;
+        (Sender { channel }, Receiver { channel })
     }
 }
 
 /// The ring and the two wait queues, reached through the halves that
 /// [`LockedChannel::split`] returns.
-struct RawChannel<T, const CAPACITY: usize, L: NestingLock> {
-    fifo: Protected<FIFO<T, CAPACITY>, L>,
+struct RawChannel<T: 'static, L: NestingLock> {
+    /// The ring; over no slots until `split` lends it the channel's.
+    fifo: Protected<FIFO<T, &'static mut [MaybeUninit<T>]>, L>,
     senders: Notify<L>,
     receivers: Notify<L>,
 }
@@ -88,18 +90,36 @@ struct RawChannel<T, const CAPACITY: usize, L: NestingLock> {
 // `LockedChannel::new`, inside the cell; it moves only as that unclaimed
 // value, whose ring and wait queues are empty: an item and a waiter
 // arrive only through the halves `split` returns, which reach the channel
-// by `&'static` and never move it. The ring holds `T`, which is `Send`.
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock> Send for RawChannel<T, CAPACITY, L> {}
+// by `&'static` and never move it. The ring's slots hold `T`, which is
+// `Send`.
+unsafe impl<T: Send, L: NestingLock> Send for RawChannel<T, L> {}
 
-impl<T, const CAPACITY: usize, L: NestingLock> RawChannel<T, CAPACITY, L> {
-    const fn new() -> RawChannel<T, CAPACITY, L> {
+impl<T, L: NestingLock> RawChannel<T, L> {
+    const fn new() -> RawChannel<T, L> {
         RawChannel {
-            fifo: Protected::new(FIFO::new()),
+            fifo: Protected::new(FIFO::empty_slice()),
             senders: Notify::new(),
             receivers: Notify::new(),
         }
     }
+}
 
+/// A channel's operations over its item type. [`Sender`] and
+/// [`Receiver`] dispatch through it; the lock stays in the implementing
+/// [`RawChannel`].
+trait ChannelOps<T>: Sync {
+    fn send(&'static self, item: T);
+    fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>>;
+    fn try_send(&'static self, item: T) -> Result<(), TrySendError<T>>;
+    fn recv(&'static self) -> T;
+    fn recv_until(&'static self, deadline: Instant) -> Result<T, TimedOut>;
+    fn try_recv(&'static self) -> Result<T, TryRecvError>;
+    fn capacity(&self) -> usize;
+    fn free(&self) -> usize;
+    fn used(&self) -> usize;
+}
+
+impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
     fn try_recv(&'static self) -> Result<T, TryRecvError> {
         self.fifo.with(|_, fifo| match fifo.pop() {
             Some(item) => {
@@ -178,6 +198,10 @@ impl<T, const CAPACITY: usize, L: NestingLock> RawChannel<T, CAPACITY, L> {
         })
     }
 
+    fn capacity(&self) -> usize {
+        self.fifo.with(|_, fifo| fifo.capacity())
+    }
+
     fn free(&self) -> usize {
         self.fifo.with(|_, fifo| fifo.free())
     }
@@ -187,11 +211,13 @@ impl<T, const CAPACITY: usize, L: NestingLock> RawChannel<T, CAPACITY, L> {
     }
 }
 
-pub struct LockedSender<T: 'static, const CAPACITY: usize, L: NestingLock + 'static> {
-    channel: &'static RawChannel<T, CAPACITY, L>,
+/// Sending half of a channel, returned by [`LockedChannel::split`].
+/// Every clone sends into the same channel.
+pub struct Sender<T: 'static> {
+    channel: &'static dyn ChannelOps<T>,
 }
 
-impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
+impl<T> Sender<T> {
     pub fn send(&self, t: T) {
         self.channel.send(t)
     }
@@ -208,8 +234,8 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
         self.channel.try_send(item)
     }
 
-    pub const fn capacity(&self) -> usize {
-        CAPACITY
+    pub fn capacity(&self) -> usize {
+        self.channel.capacity()
     }
 
     pub fn free(&self) -> usize {
@@ -221,33 +247,20 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedSender<T, CAPACITY, L> {
     }
 }
 
-// SAFETY: the halves reach the channel through `&'static`, from the
-// contexts they move to; `L: Sync` excludes those contexts from one
-// another on the value, and `T: Send` moves items between them.
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Send
-    for LockedSender<T, CAPACITY, L>
-{
-}
-
-// SAFETY: as for `Send`.
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Sync
-    for LockedSender<T, CAPACITY, L>
-{
-}
-
-impl<T, const CAPACITY: usize, L: NestingLock> Clone for LockedSender<T, CAPACITY, L> {
+impl<T> Clone for Sender<T> {
     fn clone(&self) -> Self {
-        LockedSender {
+        Sender {
             channel: self.channel,
         }
     }
 }
 
-pub struct LockedReceiver<T: 'static, const CAPACITY: usize, L: NestingLock + 'static> {
-    channel: &'static RawChannel<T, CAPACITY, L>,
+/// Receiving half of a channel, returned by [`LockedChannel::split`].
+pub struct Receiver<T: 'static> {
+    channel: &'static dyn ChannelOps<T>,
 }
 
-impl<T, const CAPACITY: usize, L: NestingLock> LockedReceiver<T, CAPACITY, L> {
+impl<T> Receiver<T> {
     pub fn recv(&self) -> T {
         self.channel.recv()
     }
@@ -263,8 +276,8 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedReceiver<T, CAPACITY, L> {
         self.channel.try_recv()
     }
 
-    pub const fn capacity(&self) -> usize {
-        CAPACITY
+    pub fn capacity(&self) -> usize {
+        self.channel.capacity()
     }
 
     pub fn free(&self) -> usize {
@@ -274,12 +287,6 @@ impl<T, const CAPACITY: usize, L: NestingLock> LockedReceiver<T, CAPACITY, L> {
     pub fn used(&self) -> usize {
         self.channel.used()
     }
-}
-
-// SAFETY: as for `LockedSender`.
-unsafe impl<T: Send, const CAPACITY: usize, L: NestingLock + Sync> Send
-    for LockedReceiver<T, CAPACITY, L>
-{
 }
 
 /// `LockedChannel::new` rejects a zero `CAPACITY`.

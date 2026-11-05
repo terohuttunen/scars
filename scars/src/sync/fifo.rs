@@ -1,22 +1,30 @@
-//! Fixed-capacity single-threaded ring buffer shared by the blocking
+//! Bounded single-threaded ring buffer shared by the blocking
 //! [`Channel`](crate::sync::channel) and the async
-//! [`AsyncChannel`](crate::sync::async_channel). Mutual exclusion is the
-//! caller's responsibility (a `Protected` for the blocking channel, the
-//! executor's cooperative poll for the async one).
+//! [`AsyncChannel`](crate::sync::async_channel). The slots are a storage
+//! `S`: an inline array, or a `'static` slice the ring borrows from its
+//! owner. Mutual exclusion is the caller's responsibility (a `Protected`
+//! for the blocking channel, the executor's cooperative poll for the
+//! async one).
 
+use core::borrow::BorrowMut;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-pub struct FIFO<T, const CAPACITY: usize> {
+pub struct FIFO<T, S: BorrowMut<[MaybeUninit<T>]>> {
     // Where new data can be written (unless full)
     head: usize,
 
     // Where data can be read from (unless empty)
     tail: usize,
 
-    // how many entries out of CAPACITY has been used
+    // how many entries out of the capacity has been used
     used: usize,
 
-    fifo: [MaybeUninit<T>; CAPACITY],
+    /// The slots; their count is the capacity. Live from `tail` for
+    /// `used` slots, wrapping.
+    slots: S,
+
+    _item: PhantomData<T>,
 }
 
 // Function to push into slice, in order to avoid monomorphization
@@ -61,37 +69,65 @@ fn pop_from_slice<T>(tail: &mut usize, used: &mut usize, fifo: &[MaybeUninit<T>]
     Some(item)
 }
 
-impl<T, const CAPACITY: usize> FIFO<T, CAPACITY> {
+impl<T, const CAPACITY: usize> FIFO<T, [MaybeUninit<T>; CAPACITY]> {
     /// Fails compilation where evaluated for a zero `CAPACITY`, a ring
     /// that is always full.
     const CAPACITY_NONZERO: () = assert!(CAPACITY > 0, "FIFO CAPACITY must be at least 1");
 
-    /// An empty ring of `CAPACITY` slots. `CAPACITY` must be at least 1;
-    /// zero fails to compile.
-    pub const fn new() -> FIFO<T, CAPACITY> {
+    /// An empty ring of `CAPACITY` inline slots. `CAPACITY` must be at
+    /// least 1; zero fails to compile.
+    pub const fn new() -> Self {
         let () = Self::CAPACITY_NONZERO;
         FIFO {
             head: 0,
             tail: 0,
             used: 0,
-            fifo: unsafe { MaybeUninit::uninit().assume_init() },
+            slots: [const { MaybeUninit::uninit() }; CAPACITY],
+            _item: PhantomData,
+        }
+    }
+}
+
+#[cfg(feature = "multithreading")]
+impl<T> FIFO<T, &'static mut [MaybeUninit<T>]> {
+    /// An empty ring over `slots`.
+    pub(crate) const fn from_slice(slots: &'static mut [MaybeUninit<T>]) -> Self {
+        FIFO {
+            head: 0,
+            tail: 0,
+            used: 0,
+            slots,
+            _item: PhantomData,
         }
     }
 
+    /// A ring over no slots: `push` hands every item back and `pop`
+    /// finds none.
+    pub(crate) const fn empty_slice() -> Self {
+        Self::from_slice(&mut [])
+    }
+}
+
+impl<T, S: BorrowMut<[MaybeUninit<T>]>> FIFO<T, S> {
     /// Append `item`. Returns it in `Err` if the ring is full.
     #[inline]
     pub fn push(&mut self, item: T) -> Result<(), T> {
-        push_to_slice(&mut self.head, &mut self.used, &mut self.fifo[..], item)
+        push_to_slice(
+            &mut self.head,
+            &mut self.used,
+            self.slots.borrow_mut(),
+            item,
+        )
     }
 
     #[inline]
     pub fn pop(&mut self) -> Option<T> {
-        pop_from_slice(&mut self.tail, &mut self.used, &self.fifo[..])
+        pop_from_slice(&mut self.tail, &mut self.used, self.slots.borrow())
     }
 
     #[inline]
     pub fn capacity(&self) -> usize {
-        CAPACITY
+        self.slots.borrow().len()
     }
 
     #[inline]
@@ -101,7 +137,7 @@ impl<T, const CAPACITY: usize> FIFO<T, CAPACITY> {
 
     #[inline]
     pub fn free(&self) -> usize {
-        CAPACITY - self.used
+        self.capacity() - self.used
     }
 
     #[inline]
@@ -111,11 +147,11 @@ impl<T, const CAPACITY: usize> FIFO<T, CAPACITY> {
 
     #[inline]
     pub fn is_full(&self) -> bool {
-        self.used == CAPACITY
+        self.used == self.capacity()
     }
 }
 
-impl<T, const CAPACITY: usize> Drop for FIFO<T, CAPACITY> {
+impl<T, S: BorrowMut<[MaybeUninit<T>]>> Drop for FIFO<T, S> {
     fn drop(&mut self) {
         while self.pop().is_some() {}
     }

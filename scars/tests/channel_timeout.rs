@@ -28,7 +28,7 @@ static PRODUCER: Thread<PRODUCER_PRIORITY, ProducerF> = Thread::new("producer");
 static CHECKER_STACK: Stack<{ stack::SMALL }> = Stack::new();
 static CHECKER: Thread<CHECKER_PRIORITY, CheckerF> = Thread::new("checker");
 
-/// Exercises `LockedChannel::recv_until` and `send_until` on both
+/// Exercises `Receiver::recv_until` and `Sender::send_until` on both
 /// paths: timeout-expires-first and operation-completes-before-deadline.
 #[scars::init]
 #[define_opaque(WaiterF, ProducerF, CheckerF)]

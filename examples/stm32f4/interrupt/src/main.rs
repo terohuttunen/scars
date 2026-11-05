@@ -9,7 +9,6 @@ use scars::Stack;
 use scars::events::Events;
 use scars::khal::{Interrupt, Peripherals, pac::EXTI};
 use scars::sync::CeilingChannel;
-use scars::sync::channel::CeilingSender;
 use scars::task::{
     self, EventHandlerExecutor, LocalExecutor, Sleep, WaitForEvents, task_pool::TaskPool,
 };

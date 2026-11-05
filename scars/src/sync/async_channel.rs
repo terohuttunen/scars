@@ -13,9 +13,10 @@
 use crate::sync::async_condvar::AsyncCondvar;
 use crate::sync::async_mutex::AsyncMutex;
 use crate::sync::fifo::FIFO;
+use core::mem::MaybeUninit;
 
 pub struct AsyncChannel<T, const CAPACITY: usize> {
-    buf: AsyncMutex<FIFO<T, CAPACITY>>,
+    buf: AsyncMutex<FIFO<T, [MaybeUninit<T>; CAPACITY]>>,
     cond: AsyncCondvar,
 }
 
