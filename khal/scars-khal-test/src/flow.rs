@@ -10,6 +10,9 @@ impl CoreController for TestHal {
     const MIN_STACK_SIZE: usize = 0;
     type Context = TestContext;
     type HardwareError = TestError;
+    /// `pump` runs the service call with the threshold unmasked, below
+    /// every interrupt priority.
+    const SERVICE_CALL_PRIORITY: Option<u8> = None;
 
     const NUM_CORES: usize = 1;
 

@@ -17,6 +17,9 @@ impl CoreController for Simulator {
     const MIN_STACK_SIZE: usize = 0;
     type Context = VirtualContext;
     type HardwareError = crate::error::SimulatorError;
+    /// The service call's signal leaves the interrupt signal unmasked:
+    /// every interrupt preempts it.
+    const SERVICE_CALL_PRIORITY: Option<u8> = None;
 
     const NUM_CORES: usize = 1;
 

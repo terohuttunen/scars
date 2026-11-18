@@ -287,6 +287,9 @@ macro_rules! impl_core_controller {
             const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
             type Context = $crate::Context;
             type HardwareError = $crate::CortexMFault;
+            /// PendSV runs at the lowest hardware priority, the level of
+            /// interrupt priority 0.
+            const SERVICE_CALL_PRIORITY: Option<u8> = Some(0);
 
             const NUM_CORES: usize = 1;
 

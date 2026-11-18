@@ -269,6 +269,7 @@ impl CoreController for Esp32C6 {
     type HardwareError = <RISCV32 as CoreController>::HardwareError;
     type StackAlignment = <RISCV32 as CoreController>::StackAlignment;
     const MIN_STACK_SIZE: usize = <RISCV32 as CoreController>::MIN_STACK_SIZE;
+    const SERVICE_CALL_PRIORITY: Option<u8> = <RISCV32 as CoreController>::SERVICE_CALL_PRIORITY;
 
     const NUM_CORES: usize = 1;
 

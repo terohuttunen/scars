@@ -6,7 +6,7 @@
 
 use super::{InterruptNumber, vector::InterruptVector};
 use crate::events::raw::RawEventHandler;
-use crate::kernel::hal::{CoreId, NUM_CORES};
+use crate::kernel::hal::{CoreId, NUM_CORES, SERVICE_CALL_PRIORITY};
 #[cfg(feature = "raii-locks")]
 use crate::kernel::list::LinkedList;
 use crate::local::LocalStorage;
@@ -191,7 +191,6 @@ impl RawInterruptHandler {
     }
 
     // Priority and lock management methods
-    #[allow(dead_code)] // read only through `update_priority`
     pub fn nesting_lock_priority(&self) -> PriorityOpt {
         self.nesting_lock_priority.load(Ordering::Acquire)
     }
@@ -202,7 +201,6 @@ impl RawInterruptHandler {
     }
 
     #[cfg(feature = "raii-locks")]
-    #[allow(dead_code)] // read only through `update_priority`
     pub fn lock_priority(&self) -> PriorityOpt {
         self.lock_priority.load(Ordering::Acquire)
     }
@@ -211,6 +209,45 @@ impl RawInterruptHandler {
     #[allow(dead_code)] // written only through `ceiling_lock_{acquired,released}`
     pub fn set_lock_priority(&self, prio: PriorityOpt) {
         self.lock_priority.store(prio, Ordering::Release);
+    }
+
+    /// Whether the threshold holds a running handler's own level: where
+    /// the service call runs below every interrupt priority, the
+    /// threshold alone masks interrupts, and `claim_interrupt` raises it
+    /// to the handler's level. Otherwise the controller masks that level,
+    /// and the threshold holds the ceilings alone.
+    const fn threshold_holds_level() -> bool {
+        SERVICE_CALL_PRIORITY.is_none()
+    }
+
+    /// The interrupt threshold the running context holds while it holds
+    /// no ceiling. A running event handler's is its priority, which
+    /// `process_pending_events` raises the threshold to. Otherwise it is
+    /// the base priority's where the threshold holds the handler's level,
+    /// and `None` where it does not. There, the service call runs below
+    /// every interrupt priority, and its context's base, above every
+    /// thread and below every interrupt, maps to `None`.
+    fn floor(&self) -> PriorityOpt {
+        // SAFETY: `current_event_handler` is null or set by
+        // `switch_event_handler` to a `'static` event handler.
+        if let Some(event_handler) = unsafe { self.current_event_handler.get().as_ref() } {
+            return PriorityOpt::from(event_handler.priority());
+        }
+        if Self::threshold_holds_level() {
+            PriorityOpt::from(self.base_priority)
+        } else {
+            PriorityOpt::none()
+        }
+    }
+
+    /// The interrupt threshold of the running context: its floor, raised
+    /// to the ceilings it holds, of its open nesting section and of its
+    /// scoped locks.
+    pub(crate) fn threshold(&self) -> PriorityOpt {
+        let held = self.nesting_lock_priority();
+        #[cfg(feature = "raii-locks")]
+        let held = held.max(self.lock_priority());
+        self.floor().max(held)
     }
 
     /// Get owned locks list (unsafe - caller must ensure proper synchronization)

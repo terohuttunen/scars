@@ -33,6 +33,9 @@ impl CoreController for RP2350 {
     const MIN_STACK_SIZE: usize = scars_arch_cortex_m::MIN_STACK_SIZE;
     type Context = CortexMContext;
     type HardwareError = CortexMFault;
+    /// PendSV runs at the lowest hardware priority, the level of
+    /// interrupt priority 0.
+    const SERVICE_CALL_PRIORITY: Option<u8> = Some(0);
 
     /// RP2350 ships with two Cortex-M33 cores. Both run the SCARS
     /// kernel under their own per-core scheduler; cross-core ops

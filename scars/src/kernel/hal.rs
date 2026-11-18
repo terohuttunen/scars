@@ -31,6 +31,8 @@ pub const MAX_INTERRUPT_NUMBER: usize =
     <kernel_hal::HAL as InterruptController>::MAX_INTERRUPT_NUMBER;
 pub(crate) const KERNEL_INTERRUPTS: &[u16] =
     <kernel_hal::HAL as InterruptController>::KERNEL_INTERRUPTS;
+pub(crate) const SERVICE_CALL_PRIORITY: Option<u8> =
+    <kernel_hal::HAL as CoreController>::SERVICE_CALL_PRIORITY;
 #[allow(dead_code)]
 pub const MAX_INTERRUPT_PRIORITY: usize =
     <kernel_hal::HAL as InterruptController>::MAX_INTERRUPT_PRIORITY;

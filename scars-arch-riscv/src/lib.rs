@@ -454,6 +454,10 @@ impl CoreController for RISCV32 {
     const MIN_STACK_SIZE: usize = 0;
     type Context = RISCVTrapFrame;
     type HardwareError = RISCFault;
+    /// The service call runs as the outermost trap returns, with
+    /// interrupts enabled and the threshold unmasked: every interrupt
+    /// preempts it.
+    const SERVICE_CALL_PRIORITY: Option<u8> = None;
 
     const NUM_CORES: usize = 1;
 

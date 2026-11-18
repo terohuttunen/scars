@@ -23,10 +23,11 @@
 //! Two forms enter a ceiling:
 //!
 //! - The closure-scoped section, [`CeilingLock::with`], needs no
-//!   instance. It raises the
-//!   calling core's threshold and the caller's nesting ceiling for the
-//!   closure and restores both on return; sections nest, in
-//!   non-decreasing ceiling order. Its key opens cells keyed by the
+//!   instance. It raises the calling core's threshold and the caller's
+//!   nesting ceiling for the closure. On return it restores the
+//!   nesting ceiling and sets the threshold to the ceilings the caller
+//!   still holds, over the masking it was dispatched at; sections nest,
+//!   in non-decreasing ceiling order. Its key opens cells keyed by the
 //!   lock type.
 //! - The scoped guard, [`CeilingLock::lock`], acts on a
 //!   [`RawCeilingLock`] instance: it records the holder in
@@ -366,11 +367,9 @@ impl RawCeilingLock {
             )
             .unwrap_or_else(|_| runtime_error!(RuntimeError::LockOwnerViolation));
 
-        // The handler's active priority, with this lock gone, is the
-        // threshold to leave in force.
-        let new_priority = current_interrupt.priority();
-        let new_ceiling_priority_opt = PriorityOpt::from(new_priority);
-        Scheduler::set_ceiling(new_ceiling_priority_opt);
+        // The handler's floor, raised to the ceilings it still holds, is
+        // the threshold to leave in force.
+        Scheduler::set_ceiling(current_interrupt.threshold());
     }
 
     /// # Safety
@@ -471,14 +470,10 @@ impl RawCeilingLock {
                 if current_interrupt.priority() > ceiling {
                     return Err(());
                 }
-                let saved_ceiling = Scheduler::get_ceiling();
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
                 let saved_priority = current_interrupt.raise_nesting_lock_priority(ceiling);
-                Ok(CeilingLockRestoreState {
-                    saved_priority,
-                    saved_ceiling,
-                })
+                Ok(CeilingLockRestoreState { saved_priority })
             }
             // Under the preempt lock against the scheduler's reads of the
             // thread's priority.
@@ -497,19 +492,18 @@ impl RawCeilingLock {
                 if current_thread.holds_inheritance_lock(pkey) {
                     runtime_error!(RuntimeError::CeilingLockNotAllowed);
                 }
-                let saved_ceiling = Scheduler::get_ceiling();
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
                 let saved_priority = current_thread.raise_nesting_lock_priority(ceiling);
-                Ok(CeilingLockRestoreState {
-                    saved_priority,
-                    saved_ceiling,
-                })
+                Ok(CeilingLockRestoreState { saved_priority })
             }),
         }
     }
 
-    /// Leave the ceiling section `restore_state` was returned for.
+    /// Leave the ceiling section `restore_state` was returned for. The
+    /// threshold left in force covers the scoped locks held at the
+    /// release, wherever they were taken: a thread's is the ceiling it
+    /// holds, a handler's its floor raised to the ceilings it holds.
     ///
     /// # Safety
     /// `restore_state` is from the innermost open section on the calling
@@ -520,13 +514,13 @@ impl RawCeilingLock {
         match Scheduler::current_execution_context() {
             ExecutionContext::Interrupt(current_interrupt) => {
                 current_interrupt.set_nesting_lock_priority(restore_state.saved_priority);
-                Scheduler::set_ceiling(restore_state.saved_ceiling);
+                Scheduler::set_ceiling(current_interrupt.threshold());
             }
             ExecutionContext::Thread(current_thread) => {
                 current_thread.set_nesting_lock_priority(restore_state.saved_priority);
 
                 CorePreemptLock::with(|pkey| {
-                    Scheduler::set_ceiling(restore_state.saved_ceiling);
+                    Scheduler::set_ceiling(current_thread.held_ceiling(pkey));
                     Scheduler::cond_reschedule(pkey);
                 });
 
@@ -565,24 +559,16 @@ impl RawCeilingLock {
         }
         match Scheduler::current_execution_context() {
             ExecutionContext::Interrupt(current_interrupt) => {
-                let saved_ceiling = Scheduler::get_ceiling();
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
                 let saved_priority = current_interrupt.raise_nesting_lock_priority(ceiling);
-                Ok(CeilingLockRestoreState {
-                    saved_priority,
-                    saved_ceiling,
-                })
+                Ok(CeilingLockRestoreState { saved_priority })
             }
             ExecutionContext::Thread(current_thread) => {
-                let saved_ceiling = Scheduler::get_ceiling();
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
                 let saved_priority = current_thread.raise_nesting_lock_priority(ceiling);
-                Ok(CeilingLockRestoreState {
-                    saved_priority,
-                    saved_ceiling,
-                })
+                Ok(CeilingLockRestoreState { saved_priority })
             }
         }
     }
@@ -647,10 +633,6 @@ pub struct CeilingLockRestoreState {
     /// The acquirer's nesting ceiling before the section; `None` outside
     /// any section.
     saved_priority: PriorityOpt,
-    /// The core's interrupt threshold before the section, which a
-    /// scoped lock held across the section may have set below the
-    /// acquirer's own priority.
-    saved_ceiling: PriorityOpt,
 }
 
 /// Ceiling lock at `CEILING` on core `CORE`; see the
@@ -885,5 +867,67 @@ impl<'key, const CEILING: Priority, const CORE: CoreId> CeilingLockKey<'key, CEI
         CeilingLockKey {
             _private: PhantomData,
         }
+    }
+}
+
+#[cfg(all(test, feature = "khal-test", feature = "raii-locks"))]
+mod tests {
+    use super::*;
+    use crate::interrupt::{InterruptHandler, InterruptHandlerFn, InterruptNumber};
+    use crate::kernel::hal::get_interrupt_threshold;
+    use crate::khal;
+    use crate::sync::atomic::{AtomicU8, Ordering};
+
+    const IRQ: InterruptNumber = 9;
+    const HANDLER: Priority = Priority::interrupt(1);
+    const CEILING: Priority = Priority::interrupt(2);
+
+    static LOCK: CeilingLock<CEILING> = CeilingLock::new();
+
+    /// The threshold, encoded as 0 for `None` and `t + 1` for `Some(t)`.
+    fn encoded_threshold() -> u8 {
+        get_interrupt_threshold().map_or(0, |t| t + 1)
+    }
+
+    fn decoded(threshold: &AtomicU8) -> Option<u8> {
+        threshold.load(Ordering::SeqCst).checked_sub(1)
+    }
+
+    type CrossingF = impl InterruptHandlerFn;
+
+    /// A handler leaves a ceiling section at the threshold of the
+    /// ceilings it still holds over its own level: a scoped lock taken
+    /// inside the section and held past it stays masked, and one
+    /// released inside it leaves the handler's own level.
+    #[test_case]
+    #[define_opaque(CrossingF)]
+    fn a_handler_leaves_a_section_at_the_ceilings_it_holds() {
+        static HELD_PAST: AtomicU8 = AtomicU8::new(u8::MAX);
+        static RELEASED_AFTER: AtomicU8 = AtomicU8::new(u8::MAX);
+        static RELEASED_INSIDE: AtomicU8 = AtomicU8::new(u8::MAX);
+        static HANDLER_CELL: InterruptHandler<HANDLER, CrossingF> = InterruptHandler::new();
+
+        khal::reset();
+        let handler = HANDLER_CELL.init(IRQ).attach(|| {
+            let guard = CeilingLock::<CEILING>::with(|_| Pin::static_ref(&LOCK).lock());
+            HELD_PAST.store(encoded_threshold(), Ordering::SeqCst);
+            drop(guard);
+            RELEASED_AFTER.store(encoded_threshold(), Ordering::SeqCst);
+
+            let guard = Pin::static_ref(&LOCK).lock();
+            CeilingLock::<CEILING>::with(move |_| drop(guard));
+            RELEASED_INSIDE.store(encoded_threshold(), Ordering::SeqCst);
+        });
+        handler.enable();
+        khal::pend_interrupt(IRQ);
+        khal::pump();
+
+        assert_eq!(decoded(&HELD_PAST), Some(2), "a lock held past the section");
+        assert_eq!(decoded(&RELEASED_AFTER), Some(1), "the lock's release");
+        assert_eq!(
+            decoded(&RELEASED_INSIDE),
+            Some(1),
+            "a lock released inside the section"
+        );
     }
 }

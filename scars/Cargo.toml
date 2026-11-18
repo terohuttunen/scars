@@ -653,6 +653,16 @@ harness = false
 required-features = ["multithreading", "raii-locks"]
 
 [[test]]
+name = "condvar_interrupt_ceiling"
+harness = false
+required-features = ["multithreading", "raii-locks"]
+
+[[test]]
+name = "ceiling_scoped_lock_across_section"
+harness = false
+required-features = ["multithreading", "raii-locks"]
+
+[[test]]
 name = "interrupt_mask_guard_order"
 harness = false
 required-features = ["khal-sim", "multithreading", "raii-locks"]

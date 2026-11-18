@@ -258,6 +258,7 @@
 //!     const MIN_STACK_SIZE: usize = 0;
 //!     type Context = ThreadContext;
 //!     type HardwareError = HardwareError;
+//!     const SERVICE_CALL_PRIORITY: Option<u8> = None;
 //!
 //!     const NUM_CORES: usize = 1;
 //!
@@ -566,6 +567,15 @@ pub trait CoreController: Sync {
     const MIN_STACK_SIZE: usize;
     type Context: ContextInfo;
     type HardwareError: Fault;
+
+    /// The interrupt priority the service call runs at. `Some(p)`: the
+    /// interrupt controller runs it at priority `p`, and masks the
+    /// interrupts at or below the priority of the handler it runs,
+    /// whatever the threshold. `None`: the service call runs below every
+    /// interrupt priority, and the threshold alone masks interrupts:
+    /// [`claim_interrupt`](InterruptController::claim_interrupt) raises
+    /// it to the claimed interrupt's priority for its handler.
+    const SERVICE_CALL_PRIORITY: Option<u8>;
 
     /// Number of independently scheduled cores on the platform.
     ///

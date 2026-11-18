@@ -133,11 +133,20 @@ pub fn delay_until(time: Instant) {
     };
 }
 
+/// Base priority of the syscall and service-call context: the khal's
+/// `SERVICE_CALL_PRIORITY`. A service call below every interrupt
+/// priority has a base above every thread and below every interrupt,
+/// which maps to the threshold `None` it runs at.
+const SERVICE_CALL_BASE_PRIORITY: Priority = match hal::SERVICE_CALL_PRIORITY {
+    Some(priority) => Priority::interrupt(priority),
+    None => Priority::THREAD_MAX,
+};
+
 /// Per-core syscall/service-call interrupt context. Each core runs
 /// its own syscall handler under its own preempt and ceiling state, and
 /// every erased key the handler takes is checked against its `core`.
 static SYSCALL_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
-    crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(Priority::interrupt(0));
+    crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(SERVICE_CALL_BASE_PRIORITY);
 
 #[inline]
 fn local_syscall_handler() -> *mut RawInterruptHandler {
