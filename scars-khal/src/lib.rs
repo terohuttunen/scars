@@ -243,6 +243,7 @@
 //! // Implement AlarmClockController
 //! impl AlarmClockController for MyHardware {
 //!     const TICK_FREQ_HZ: u64 = 1_000_000;
+//!     const ALARM_PRIORITY: u8 = 0;
 //!
 //!     fn clock_ticks() -> u64 {
 //!         0
@@ -457,9 +458,8 @@ pub trait InterruptController: Sync {
     ///
     /// `Some(t)` blocks the interrupts with priority `t` or lower and
     /// services those above it; `t` is at most `MAX_INTERRUPT_PRIORITY`.
-    /// `None` blocks no interrupt. The service call and the kernel
-    /// alarm run at the lowest priority, so every `Some` blocks them
-    /// too.
+    /// `None` blocks no interrupt. The service call runs at the lowest
+    /// priority, so every `Some` blocks it too.
     ///
     /// # Safety
     ///
@@ -509,6 +509,10 @@ pub type Ticks = u64;
 pub trait AlarmClockController: Sync {
     /// Timer frequency as Ticks per second
     const TICK_FREQ_HZ: Ticks;
+
+    /// The interrupt priority of the kernel alarm: every threshold
+    /// `Some(t)` with `t` at or above it masks the alarm.
+    const ALARM_PRIORITY: u8;
 
     /// Monotonously growing tick counter since some earlier epoch
     fn clock_ticks() -> Ticks;

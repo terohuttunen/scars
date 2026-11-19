@@ -244,6 +244,9 @@ scars_khal::idle_thread_hooks!(E310x; 0);
 
 impl AlarmClockController for E310x {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
+    /// Every threshold but `None` masks the machine timer interrupt,
+    /// the alarm, in `mie`.
+    const ALARM_PRIORITY: u8 = 0;
 
     #[inline(always)]
     fn clock_ticks() -> u64 {

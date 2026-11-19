@@ -15,7 +15,7 @@
 //! is the SIO doorbell in `ipi`.
 
 use scars_arch_cortex_m::{init_pendsv_priority, nvic};
-use scars_khal::{InterruptController, KernelCallbacks};
+use scars_khal::{AlarmClockController, InterruptController, KernelCallbacks};
 
 use crate::{RP2350, pac};
 
@@ -193,7 +193,7 @@ unsafe extern "C" fn core1_entry() -> ! {
         );
         <RP2350 as InterruptController>::set_interrupt_priority(
             pac::Interrupt::TIMER0_IRQ_1 as u16,
-            0,
+            <RP2350 as AlarmClockController>::ALARM_PRIORITY,
         );
     }
 

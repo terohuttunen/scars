@@ -10,6 +10,7 @@ pub(crate) const NO_WAKEUP: u64 = u64::MAX;
 
 impl AlarmClockController for TestHal {
     const TICK_FREQ_HZ: u64 = self::TICK_FREQ_HZ;
+    const ALARM_PRIORITY: u8 = 0;
 
     fn clock_ticks() -> u64 {
         hal().now.load(Ordering::SeqCst)

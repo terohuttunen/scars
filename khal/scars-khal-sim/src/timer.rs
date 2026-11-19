@@ -122,6 +122,9 @@ extern "C" fn timer_thread(arg: *mut libc::c_void) -> *mut libc::c_void {
 
 impl AlarmClockController for Simulator {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
+    /// `handle_alarm` defers the kernel alarm while the threshold is
+    /// other than `None`.
+    const ALARM_PRIORITY: u8 = 0;
 
     fn clock_ticks() -> u64 {
         let mut time = core::mem::MaybeUninit::uninit();

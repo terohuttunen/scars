@@ -157,7 +157,10 @@ impl STM32F1 {
             hal.setup_clock();
             // SAFETY: TIM2 is the kernel alarm's line, in
             // `KERNEL_INTERRUPTS`, which no handler is attached to.
-            <Self as InterruptController>::set_interrupt_priority(pac::Interrupt::TIM2 as u16, 0);
+            <Self as InterruptController>::set_interrupt_priority(
+                pac::Interrupt::TIM2 as u16,
+                <Self as AlarmClockController>::ALARM_PRIORITY,
+            );
         }
     }
 }
@@ -288,6 +291,8 @@ fn arm_compare(target: u64) {
 
 impl AlarmClockController for STM32F1 {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
+    /// The priority `init` gives TIM2, the alarm's line.
+    const ALARM_PRIORITY: u8 = 0;
 
     #[inline(always)]
     fn clock_ticks() -> u64 {

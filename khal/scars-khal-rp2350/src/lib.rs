@@ -149,7 +149,7 @@ impl RP2350 {
             // `KERNEL_INTERRUPTS`, which no handler is attached to.
             <Self as InterruptController>::set_interrupt_priority(
                 pac::Interrupt::TIMER0_IRQ_0 as u16,
-                0,
+                <Self as AlarmClockController>::ALARM_PRIORITY,
             );
         }
 

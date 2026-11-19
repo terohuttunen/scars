@@ -71,6 +71,9 @@ fn read_ticks() -> u64 {
 
 impl AlarmClockController for RP2350 {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
+    /// The priority each core gives its alarm line, `TIMER0_IRQ_0` or
+    /// `TIMER0_IRQ_1`.
+    const ALARM_PRIORITY: u8 = 0;
 
     #[inline(always)]
     fn clock_ticks() -> u64 {

@@ -17,7 +17,8 @@ pub(crate) unsafe fn _kernel_wakeup_handler() {
     /// Per-core kernel-timer interrupt context: each core's alarm runs
     /// in the handler bound to that core.
     static TIMER_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
-        crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(Priority::interrupt(0));
+        crate::kernel::hal::NUM_CORES] =
+        RawInterruptHandler::per_core(Priority::interrupt(crate::kernel::hal::ALARM_PRIORITY));
 
     // Read ahead of `interrupt_context`, which publishes the handler.
     let outermost = !in_interrupt();

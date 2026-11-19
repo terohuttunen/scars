@@ -115,7 +115,10 @@ impl Esp32C6 {
             Self::map_source(SYSTIMER_TARGET0_SOURCE, ALARM_CPU_INT);
             // SAFETY: the alarm's CPU line, in `KERNEL_INTERRUPTS`, which no
             // handler is attached to.
-            Self::set_interrupt_priority(ALARM_CPU_INT, 0);
+            Self::set_interrupt_priority(
+                ALARM_CPU_INT,
+                <Self as AlarmClockController>::ALARM_PRIORITY,
+            );
             Self::enable_interrupt(ALARM_CPU_INT);
         }
     }
@@ -514,6 +517,8 @@ scars_khal::idle_thread_hooks!(Esp32C6; 0);
 
 impl AlarmClockController for Esp32C6 {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
+    /// The priority `init` gives `ALARM_CPU_INT`, the alarm's line.
+    const ALARM_PRIORITY: u8 = 0;
 
     /// Latched read: trigger an update, wait for the capture, then read
     /// the halves. `LO` is re-read to catch a capture landing between
