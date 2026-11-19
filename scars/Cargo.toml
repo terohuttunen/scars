@@ -663,6 +663,21 @@ harness = false
 required-features = ["multithreading", "raii-locks"]
 
 [[test]]
+name = "fault_executor_task_holds_ceiling_guard"
+harness = false
+required-features = ["async", "raii-locks"]
+
+[[test]]
+name = "fault_executor_task_holds_interrupt_guard"
+harness = false
+required-features = ["async", "raii-locks"]
+
+[[test]]
+name = "fault_interrupt_handler_returns_holding_lock"
+harness = false
+required-features = ["khal-sim", "multithreading", "raii-locks"]
+
+[[test]]
 name = "interrupt_mask_guard_order"
 harness = false
 required-features = ["khal-sim", "multithreading", "raii-locks"]

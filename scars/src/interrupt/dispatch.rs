@@ -5,7 +5,9 @@ use super::{
     interrupt_context,
 };
 use crate::kernel::exception::{RuntimeError, handle_runtime_error};
-use crate::kernel::hal::{claim_interrupt, complete_interrupt, set_interrupt_threshold};
+use crate::kernel::hal::{
+    claim_interrupt, complete_interrupt, local_lock_depth, set_interrupt_threshold,
+};
 use crate::kernel::tracing;
 use crate::priority::PriorityOpt;
 use scars_khal::GetInterruptNumber;
@@ -69,7 +71,9 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
     // whose context the wrapper runs in.
     unsafe {
         interrupt_context(context_ptr, || {
+            let local_lock_depth = local_lock_depth();
             handler_fn(context_ptr);
+            (*context_ptr).check_handler_return(local_lock_depth);
         });
     }
 

@@ -20,7 +20,9 @@
 //! exclude each other across cores, and a core holding one takes
 //! another without waiting. A waiter spins for the whole of the
 //! holder's section, with no ceiling or inheritance protocol bounding
-//! it. Keep sections short and do not block while holding one.
+//! it. Keep sections short and do not block while holding one. A guard
+//! that an interrupt or event handler holds at its return raises
+//! `LockHeldAtHandlerReturn`.
 //!
 //! The instance's flag marks it held. Only the core holding the global
 //! lock reaches it, so a set flag means the calling core holds this

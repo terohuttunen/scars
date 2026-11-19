@@ -80,6 +80,15 @@ pub enum RuntimeError {
     /// interrupts they mask.
     BlockingForbidden,
 
+    /// An interrupt handler or an event handler returned holding a scoped
+    /// ceiling lock, an interrupt lock or a spin lock: a guard it forgot
+    /// or kept, or one that a task on an event-handler executor holds
+    /// across an `.await` returning `Pending`. The return restores the
+    /// threshold of the context the handler preempted, below a held
+    /// ceiling, and an interrupt or spin lock leaves every interrupt
+    /// masked with no context to release it.
+    LockHeldAtHandlerReturn,
+
     /// Attempt to use ceiling locking in idle task
     IdleThreadCeilingLock,
 

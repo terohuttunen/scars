@@ -44,9 +44,11 @@
 //! caller above the ceiling, `IdleThreadCeilingLock` from the idle
 //! thread, `CeilingLockNotAllowed` from a thread holding an inheritance
 //! lock, `RecursiveLock` for a holder acquiring again,
-//! `LockOwnerViolation` for a release by another context, and
-//! `WrongCore`. A scoped acquisition and release are O(n) in the locks
-//! the holder already holds, for the ordered list insertion.
+//! `LockOwnerViolation` for a release by another context,
+//! `LockHeldAtHandlerReturn` for an interrupt or event handler returning
+//! with a scoped guard held, and `WrongCore`. A scoped acquisition and
+//! release are O(n) in the locks the holder already holds, for the
+//! ordered list insertion.
 //!
 //! A section keying a cell shared by an interrupt handler and a thread:
 //!

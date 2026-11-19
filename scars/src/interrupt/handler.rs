@@ -11,6 +11,10 @@ pub trait InterruptHandlerFn: FnMut() + Send + 'static {}
 impl<F: FnMut() + Send + 'static> InterruptHandlerFn for F {}
 
 /// Static interrupt handler container
+///
+/// The closure runs in the handler's interrupt context. A scoped ceiling
+/// lock, an interrupt lock or a spin lock it holds at its return raises
+/// `RuntimeError::LockHeldAtHandlerReturn`.
 pub struct InterruptHandler<
     const PRIO: Priority,
     F: InterruptHandlerFn,

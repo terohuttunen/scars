@@ -58,7 +58,9 @@
 //! naming a core the target does not have fails to compile.
 //!
 //! The closure runs in interrupt context and must return; it cannot wait
-//! for events or block on anything else.
+//! for events or block on anything else. A scoped ceiling lock, an
+//! interrupt lock or a spin lock it holds at its return raises
+//! `RuntimeError::LockHeldAtHandlerReturn`.
 
 use super::{builder::EventHandlerBuilder, raw::RawEventHandler};
 

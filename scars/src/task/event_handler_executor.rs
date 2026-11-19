@@ -5,7 +5,10 @@
 //! raise the handler with `EXECUTOR_WAKEUP_EVENT`; sleep deadlines arm an
 //! [`EventTimer`] that sends the same event. Tasks on it may wait for
 //! events through [`WaitForEvents`](crate::task::WaitForEvents), and may
-//! not block.
+//! not block. A task holds no guard of a scoped ceiling lock, an
+//! interrupt lock or a spin lock across an `.await` that returns
+//! `Pending`: the handler returns with the guard held, which raises
+//! `RuntimeError::LockHeldAtHandlerReturn`.
 
 use super::JoinHandle;
 use super::executor::{ExecutorHandle, ExecutorVTable, RawExecutor};

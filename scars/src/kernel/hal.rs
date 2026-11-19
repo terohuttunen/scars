@@ -193,6 +193,13 @@ pub(crate) fn interrupt_status() -> bool {
     <kernel_hal::HAL as InterruptController>::interrupt_status()
 }
 
+/// The calling core's local-lock nesting; see
+/// [`InterruptController::local_lock_depth`].
+#[inline(always)]
+pub(crate) fn local_lock_depth() -> u32 {
+    <kernel_hal::HAL as InterruptController>::local_lock_depth()
+}
+
 /// # Safety
 /// As [`InterruptController::acquire_local_lock`].
 #[inline(always)]

@@ -250,6 +250,21 @@ impl RawInterruptHandler {
         self.floor().max(held)
     }
 
+    /// Raise `LockHeldAtHandlerReturn` when the handler running in this
+    /// context returns holding a scoped ceiling lock, or the local lock
+    /// through an interrupt or spin lock: a local-lock nesting other than
+    /// `local_lock_depth`, the nesting at the handler's entry. In the
+    /// handler's context, after its body.
+    pub(crate) fn check_handler_return(&self, local_lock_depth: u32) {
+        #[cfg(feature = "raii-locks")]
+        if self.lock_priority().is_some() {
+            crate::runtime_error!(RuntimeError::LockHeldAtHandlerReturn);
+        }
+        if crate::kernel::hal::local_lock_depth() != local_lock_depth {
+            crate::runtime_error!(RuntimeError::LockHeldAtHandlerReturn);
+        }
+    }
+
     /// Get owned locks list (unsafe - caller must ensure proper synchronization)
     #[cfg(feature = "raii-locks")]
     #[allow(dead_code)]

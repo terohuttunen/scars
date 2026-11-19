@@ -96,7 +96,9 @@ impl<'lock> CoreInterruptLockKey<'lock> {
 /// raise `WrongCore` on another core; [`with_core`](Self::with_core),
 /// [`try_with_core`](Self::try_with_core),
 /// [`lock_with_core`](Self::lock_with_core) and
-/// [`try_lock_with_core`](Self::try_lock_with_core) take that token.
+/// [`try_lock_with_core`](Self::try_lock_with_core) take that token. A
+/// guard that an interrupt or event handler holds at its return raises
+/// `LockHeldAtHandlerReturn`.
 pub struct InterruptLock<const CORE: CoreId = { CoreId::DEFAULT }> {
     /// Set while a guard holds the lock. Swapped by `acquire_scoped_lock`
     /// and `release_scoped_lock` on `CORE` alone, with its interrupts
