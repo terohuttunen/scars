@@ -15,12 +15,10 @@
 //! suppress every IRQ — over-restrictive but correct.
 //!
 //! PRIMASK also carries the local lock, so the threshold is kept in
-//! `THRESHOLD_MASKED`, and PRIMASK masks while the threshold is set
-//! or the local lock is held: either releases its mask only when the
-//! other holds none, in whatever order the two are released.
-//! `get_threshold` reports the threshold, `Some(0)` while it is set and
-//! `None` while it is not; the kernel uses get and set as a
-//! save/restore pair, so that is the whole round-trip it needs.
+//! `THRESHOLD`, and PRIMASK masks while the threshold is set or the
+//! local lock is held: either releases its mask only when the other
+//! holds none, in whatever order the two are released.
+//! `get_threshold` returns the threshold last set.
 //!
 //! A thread switch runs at the tail of a kernel exception, at the
 //! lowest priority, which the threshold masks: at a switch the
@@ -28,13 +26,19 @@
 //! per-thread `Context.primask` field saves and restores PRIMASK across
 //! switches, mirroring how the M3+ crate stores `basepri`.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use cortex_m::peripheral::{NVIC, SCB};
 
-/// Whether the interrupt threshold is set. Written by `set_threshold`
-/// alone. The core's one copy, read and written on that core alone, so
-/// `Relaxed` suffices.
-static THRESHOLD_MASKED: AtomicBool = AtomicBool::new(false);
+/// The interrupt threshold: 0 for `None`, `t + 1` for `Some(t)`.
+/// Written by `set_threshold` alone. The core's one copy, read and
+/// written on that core alone, so `Relaxed` suffices.
+static THRESHOLD: AtomicU16 = AtomicU16::new(0);
+
+/// Whether the interrupt threshold is set, which masks every interrupt.
+#[inline]
+fn threshold_masked() -> bool {
+    THRESHOLD.load(Ordering::Relaxed) != 0
+}
 
 /// 2-priority-bit NVIC math. Cortex-M0 reserves the upper 2 bits of
 /// the 8-bit priority byte; we keep the same scars convention
@@ -75,11 +79,13 @@ impl<const PRIO_BITS: u8> Nvic<PRIO_BITS> {
         old
     }
 
-    /// The threshold: `Some(0)` while it is set, `None` while it is
-    /// not.
+    /// The threshold last set.
     #[inline]
     pub fn get_threshold() -> Option<u8> {
-        THRESHOLD_MASKED.load(Ordering::Relaxed).then_some(0)
+        match THRESHOLD.load(Ordering::Relaxed) {
+            0 => None,
+            threshold => Some((threshold - 1) as u8),
+        }
     }
 
     /// Set the threshold for `Some` and clear it for `None`. `Some`
@@ -88,14 +94,14 @@ impl<const PRIO_BITS: u8> Nvic<PRIO_BITS> {
     #[inline]
     pub fn set_threshold(threshold: Option<u8>, depth: &AtomicU32) {
         match threshold {
-            Some(_) => {
+            Some(threshold) => {
                 // Masked before the threshold reads as set, so no
                 // interrupt runs with the threshold set and unmasked.
                 cortex_m::interrupt::disable();
-                THRESHOLD_MASKED.store(true, Ordering::Relaxed);
+                THRESHOLD.store(threshold as u16 + 1, Ordering::Relaxed);
             }
             None => {
-                THRESHOLD_MASKED.store(false, Ordering::Relaxed);
+                THRESHOLD.store(0, Ordering::Relaxed);
                 if depth.load(Ordering::Relaxed) == 0 {
                     // SAFETY: neither the threshold nor the local lock
                     // masks interrupts any longer.
@@ -173,9 +179,8 @@ pub unsafe fn acquire_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
     let was_enabled = mask_interrupts();
     let nesting = depth.load(Ordering::Relaxed);
     if nesting == 0 {
-        // The threshold keeps its own mask through `THRESHOLD_MASKED`.
-        let threshold_masked = THRESHOLD_MASKED.load(Ordering::Relaxed);
-        saved.store(was_enabled || threshold_masked, Ordering::Relaxed);
+        // The threshold keeps its own mask through `THRESHOLD`.
+        saved.store(was_enabled || threshold_masked(), Ordering::Relaxed);
     }
     depth.store(nesting + 1, Ordering::Relaxed);
 }
@@ -196,8 +201,6 @@ pub unsafe fn release_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
     let nesting = nesting - 1;
     depth.store(nesting, Ordering::Relaxed);
     if nesting == 0 {
-        restore_interrupts(
-            saved.load(Ordering::Relaxed) && !THRESHOLD_MASKED.load(Ordering::Relaxed),
-        );
+        restore_interrupts(saved.load(Ordering::Relaxed) && !threshold_masked());
     }
 }

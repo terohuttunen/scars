@@ -49,9 +49,9 @@ hardware priority `3 - p`, for `p` from 0 to `MAX_INTERRUPT_PRIORITY`, 3.
   A handler at interrupt priority 0 shares it.
 - ARMv6-M has no BASEPRI, and the threshold is binary: `Some(_)`, at any
   ceiling, masks every interrupt through PRIMASK, and `None` unmasks them
-  unless the local lock holds them. `get_interrupt_threshold` reads back
-  `Some(0)` while the threshold is set. A section of an interrupt ceiling
-  holds off every interrupt handler, whatever the ceiling.
+  unless the local lock holds them. `get_interrupt_threshold` returns the
+  threshold last set. A section of an interrupt ceiling holds off every
+  interrupt handler, whatever the ceiling.
 - `MAX_INTERRUPT_NUMBER` is 32, which covers the STM32F051's IRQ numbers.
 
 The threshold and the local lock share PRIMASK, and each unmasks only
