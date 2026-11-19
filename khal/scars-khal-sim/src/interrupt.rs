@@ -326,6 +326,11 @@ impl InterruptController for Simulator {
             Simulator::deliver_deferred_service_call();
         }
     }
+
+    fn local_lock_depth() -> u32 {
+        // Relaxed: written by the simulated core alone.
+        LOCAL_LOCK_DEPTH.load(Ordering::Relaxed)
+    }
 }
 
 /// Local-lock nesting of the simulated core, counted by `acquire_local_lock` and

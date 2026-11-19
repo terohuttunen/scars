@@ -137,4 +137,8 @@ impl InterruptController for TestHal {
             hal().interrupts_enabled.store(true, Ordering::SeqCst);
         }
     }
+
+    fn local_lock_depth() -> u32 {
+        hal().local_lock_depth.load(Ordering::SeqCst)
+    }
 }

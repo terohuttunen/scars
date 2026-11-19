@@ -5,7 +5,7 @@
 //! (4 bits → 16 levels) and the size of the per-IRQ kernel table
 //! ([`MAX_INTERRUPT_NUMBER`]).
 
-use core::sync::atomic::{AtomicBool, AtomicU32};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars_arch_cortex_m::nvic;
 use scars_khal::{CoreController, GetInterruptNumber, InterruptController};
 
@@ -87,6 +87,12 @@ impl InterruptController for RP2350 {
         let core = sio_cpuid() as usize;
         // SAFETY: the caller's pairing contract, over this core's count.
         unsafe { nvic::release_local_lock(&LOCAL_LOCK_DEPTH[core], &LOCAL_LOCK_SAVED[core]) }
+    }
+
+    #[inline(always)]
+    fn local_lock_depth() -> u32 {
+        // Relaxed: written by this core alone.
+        LOCAL_LOCK_DEPTH[sio_cpuid() as usize].load(Ordering::Relaxed)
     }
 }
 

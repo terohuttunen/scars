@@ -5,7 +5,7 @@ use const_env::env_item;
 use core::arch::global_asm;
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, AtomicU32};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use defmt_semihosting as _;
 use riscv::register::mstatus;
 use scars_arch_riscv::RISCV32;
@@ -229,6 +229,12 @@ impl InterruptController for E310x {
         // SAFETY: the caller's pairing contract, over this core's count.
         unsafe { scars_arch_riscv::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) };
         scars_arch_riscv::deliver_service_call();
+    }
+
+    #[inline(always)]
+    fn local_lock_depth() -> u32 {
+        // Relaxed: written by this core alone.
+        LOCAL_LOCK_DEPTH.load(Ordering::Relaxed)
     }
 }
 

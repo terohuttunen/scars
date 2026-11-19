@@ -4,7 +4,7 @@
 
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, AtomicU32};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use cortex_m_rt::entry;
 pub use defmt::println as printk;
 pub use defmt::println as printkln;
@@ -265,6 +265,12 @@ impl InterruptController for STM32F4 {
     unsafe fn release_local_lock() {
         // SAFETY: the caller's pairing contract, over this core's count.
         unsafe { nvic::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
+    }
+
+    #[inline(always)]
+    fn local_lock_depth() -> u32 {
+        // Relaxed: written by this core alone.
+        LOCAL_LOCK_DEPTH.load(Ordering::Relaxed)
     }
 }
 

@@ -238,6 +238,12 @@ impl InterruptController for STM32F1 {
         // SAFETY: the caller's pairing contract, over this core's count.
         unsafe { nvic::release_local_lock(&LOCAL_LOCK_DEPTH, &LOCAL_LOCK_SAVED) }
     }
+
+    #[inline(always)]
+    fn local_lock_depth() -> u32 {
+        // Relaxed: written by this core alone.
+        LOCAL_LOCK_DEPTH.load(Ordering::Relaxed)
+    }
 }
 
 /// Local-lock nesting of the core, counted by `acquire_local_lock` and

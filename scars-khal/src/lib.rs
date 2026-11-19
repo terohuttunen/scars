@@ -238,6 +238,10 @@
 //!
 //!     unsafe fn release_local_lock() {
 //!     }
+//!
+//!     fn local_lock_depth() -> u32 {
+//!         0
+//!     }
 //! }
 //!
 //! // Implement AlarmClockController
@@ -502,6 +506,12 @@ pub trait InterruptController: Sync {
     /// that no other release has paired with: an unpaired release ends
     /// another holder's lock early.
     unsafe fn release_local_lock();
+
+    /// The calling core's local-lock nesting: its
+    /// [`acquire_local_lock`](Self::acquire_local_lock) calls that no
+    /// [`release_local_lock`](Self::release_local_lock) has paired with.
+    /// Any context.
+    fn local_lock_depth() -> u32;
 }
 
 pub type Ticks = u64;
