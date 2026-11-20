@@ -20,7 +20,7 @@ use crate::interrupt::RawInterruptHandler;
 /// lock, an interrupt lock or a spin lock.
 #[inline]
 pub unsafe fn event_handler_context<R>(
-    interrupt: &mut RawInterruptHandler,
+    interrupt: &RawInterruptHandler,
     raw_ptr: *mut RawEventHandler,
     f: impl FnOnce() -> R,
 ) -> R {

@@ -61,7 +61,9 @@ impl PendingEventsQueue {
 
         let interrupt = match crate::interrupt::current_interrupt() {
             // SAFETY: the service call's own handler, live for the call.
-            Some(mut interrupt) => unsafe { interrupt.as_mut() },
+            // Shared: the handlers it runs reach it through the
+            // current-interrupt slot, and its state is in cells.
+            Some(interrupt) => unsafe { interrupt.as_ref() },
             _ => panic!("Not in interrupt context"),
         };
 
