@@ -77,8 +77,17 @@ pub trait TimerFn: FnMut(Instant) -> Option<Instant> + Send + 'static {}
 
 impl<F: FnMut(Instant) -> Option<Instant> + Send + 'static> TimerFn for F {}
 
+mod sealed {
+    /// Supertrait of [`TimerTuple`](super::TimerTuple), implemented by the
+    /// tuples of this module. A type outside the crate implements no
+    /// `TimerTuple`.
+    pub trait Sealed {}
+}
+
 /// A tuple of closures, `(F0,)` through `(F0, …, F11)`, one timer each.
-pub trait TimerTuple: Send + 'static {
+/// Sealed: a set's builder and its handler reach
+/// [`States`](Self::States) from different contexts.
+pub trait TimerTuple: sealed::Sealed + Send + 'static {
     /// One [`TimerState`] per element, in tuple order.
     type States: AsRef<[TimerState]> + 'static;
 
@@ -145,11 +154,12 @@ struct RawTimerSet<Fns: TimerTuple> {
     fns: UnsafeCell<MaybeUninit<Fns>>,
 }
 
-// SAFETY: the slots in `states` are reached through the set's handles,
-// which check the set's core, and by its handler, which runs there; a
-// context holding the set elsewhere, the builder's, writes `fns` and
-// the handler's storage and reaches no slot. `handler` and
-// `event_timer` are `Send`, and `fns` holds `Fns: Send`.
+// SAFETY: `states` is a tuple's `[TimerState; N]`, `TimerTuple` being
+// sealed. Its slots are reached through the set's handles, which check
+// the set's core, and by its handler, which runs there; a context
+// holding the set elsewhere, the builder's, writes `fns` and the
+// handler's storage and reaches no slot. `handler` and `event_timer` are
+// `Send`, and `fns` holds `Fns: Send`.
 unsafe impl<Fns: TimerTuple> Send for RawTimerSet<Fns> {}
 
 impl<Fns: TimerTuple> RawTimerSet<Fns> {
@@ -533,10 +543,12 @@ macro_rules! timer_ty {
     };
 }
 
-/// `TimerTuple` for one tuple arity. The attributes go on the impl, see
-/// [`for_each_arity!`].
+/// `TimerTuple` and its `Sealed` supertrait for one tuple arity. The
+/// attributes go on the `TimerTuple` impl, see [`for_each_arity!`].
 macro_rules! impl_timer_tuple {
     ([$(#[$attr:meta])*] $($idx:tt $F:ident),+) => {
+        impl<$($F: TimerFn),+> sealed::Sealed for ($($F,)+) {}
+
         $(#[$attr])*
         impl<$($F: TimerFn),+> TimerTuple for ($($F,)+) {
             type States = [TimerState; [$($idx),+].len()];
@@ -560,6 +572,61 @@ macro_rules! impl_timer_tuple {
 }
 
 for_each_arity!(impl_timer_tuple; 0 F, 1 F1, 2 F2, 3 F3, 4 F4, 5 F5, 6 F6, 7 F7, 8 F8, 9 F9, 10 F10, 11 F11);
+
+/// A type outside the crate implements no `TimerTuple`: a set's builder
+/// and its handler reach its `States` from different contexts.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+/// #![no_main]
+///
+/// use core::cell::Cell;
+/// use scars::Priority;
+/// use scars::time::Instant;
+/// use scars::timer::{TimerHandle, TimerSet, TimerState, TimerTuple};
+///
+/// struct States {
+///     slots: [TimerState; 1],
+///     reads: Cell<u32>,
+/// }
+///
+/// impl AsRef<[TimerState]> for States {
+///     fn as_ref(&self) -> &[TimerState] {
+///         self.reads.set(self.reads.get() + 1);
+///         &self.slots
+///     }
+/// }
+///
+/// struct Forged;
+///
+/// impl TimerTuple for Forged {
+///     type States = States;
+///
+///     const INIT: States = States {
+///         slots: <(fn(Instant) -> Option<Instant>,) as TimerTuple>::INIT,
+///         reads: Cell::new(0),
+///     };
+///
+///     type Timers = TimerHandle;
+///
+///     fn timers(timer: &dyn Fn(usize) -> TimerHandle) -> TimerHandle {
+///         timer(0)
+///     }
+///
+///     fn run(&mut self, _index: usize, _deadline: Instant) -> Option<Instant> {
+///         None
+///     }
+/// }
+///
+/// static SET: TimerSet<{ Priority::interrupt(1) }, Forged> = TimerSet::new();
+///
+/// #[unsafe(no_mangle)]
+/// fn attach() -> TimerHandle {
+///     SET.init().attach(Forged)
+/// }
+/// ```
+#[cfg(doctest)]
+struct SealedTimerTuple;
 
 #[cfg(all(test, feature = "khal-test"))]
 mod tests {
