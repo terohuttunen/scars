@@ -25,9 +25,18 @@ use core::cell::UnsafeCell;
 use core::future::Future;
 use core::ptr::NonNull;
 
+mod sealed {
+    /// Supertrait of [`TaskTuple`](super::TaskTuple), and so of
+    /// [`TaskAt`](super::TaskAt) and [`TaskOf`](super::TaskOf),
+    /// implemented by the tuples of this module. A type outside the crate
+    /// implements none of them.
+    pub trait Sealed {}
+}
+
 /// A tuple of future types, `(F0,)` through `(F0, …, F11)`, with one
-/// task cell per element.
-pub trait TaskTuple {
+/// task cell per element. Sealed: [`TaskSet`] claims the cell that
+/// [`TaskAt::cell`] returns.
+pub trait TaskTuple: sealed::Sealed {
     /// One `UnsafeCell<Task<F>>` per element, in tuple order.
     type Cells;
 
@@ -150,13 +159,15 @@ impl<F: Future> TaskAlloc for TaskSlot<F> {
     }
 }
 
-/// `TaskTuple` for one tuple arity, and `TaskAt<I>` and `TaskOf<F, I>`
-/// for each of its indices. The attributes go on the `TaskTuple` impl;
-/// the per-index impls are hidden, see [`for_each_arity!`]. The `@at`
-/// arm walks the `index type` pairs, carrying the whole tuple for the
-/// impl headers.
+/// `TaskTuple` and its `Sealed` supertrait for one tuple arity, and
+/// `TaskAt<I>` and `TaskOf<F, I>` for each of its indices. The
+/// attributes go on the `TaskTuple` impl; the per-index impls are
+/// hidden, see [`for_each_arity!`]. The `@at` arm walks the
+/// `index type` pairs, carrying the whole tuple for the impl headers.
 macro_rules! impl_task_tuple {
     ([$(#[$attr:meta])*] $($idx:tt $F:ident),+) => {
+        impl<$($F: Future),+> sealed::Sealed for ($($F,)+) {}
+
         $(#[$attr])*
         impl<$($F: Future),+> TaskTuple for ($($F,)+) {
             type Cells = ($(UnsafeCell<Task<$F>>,)+);
@@ -185,6 +196,42 @@ macro_rules! impl_task_tuple {
 }
 
 for_each_arity!(impl_task_tuple; 0 F, 1 F1, 2 F2, 3 F3, 4 F4, 5 F5, 6 F6, 7 F7, 8 F8, 9 F9, 10 F10, 11 F11);
+
+/// A type outside the crate implements neither `TaskTuple` nor `TaskAt`:
+/// `TaskSet` claims the cell `TaskAt::cell` returns.
+///
+/// ```compile_fail,E0277
+/// #![no_std]
+/// #![no_main]
+///
+/// use core::future::Ready;
+/// use scars::task::{Task, TaskAt, TaskSet, TaskTuple};
+///
+/// struct Forged;
+///
+/// impl TaskTuple for Forged {
+///     type Cells = ();
+///
+///     const INIT: () = ();
+/// }
+///
+/// impl TaskAt<0> for Forged {
+///     type Future = Ready<()>;
+///
+///     fn cell(_cells: &()) -> *mut Task<Ready<()>> {
+///         core::ptr::dangling_mut()
+///     }
+/// }
+///
+/// static SET: TaskSet<Forged> = TaskSet::new();
+///
+/// #[unsafe(no_mangle)]
+/// fn claim() {
+///     let _ = SET.alloc::<0>();
+/// }
+/// ```
+#[cfg(doctest)]
+struct SealedTaskTuple;
 
 #[cfg(test)]
 mod tests {
