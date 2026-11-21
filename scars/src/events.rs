@@ -33,8 +33,8 @@
 //! # Senders
 //!
 //! [`EventSender`] is a `Copy` handle that delivers to the recipient which
-//! produced it, with that recipient's type erased. Any `'static` type
-//! implementing [`EventReceiver`] produces one through `sender()`. The
+//! produced it, with that recipient's type erased. Any `'static`, `Sync`
+//! type implementing [`EventReceiver`] produces one through `sender()`. The
 //! kernel implements the trait for threads and for event handlers; the
 //! async executors forward to it.
 //!
