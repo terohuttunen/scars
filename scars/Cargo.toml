@@ -643,6 +643,11 @@ harness = false
 required-features = ["khal-stm32h7", "multithreading"]
 
 [[test]]
+name = "syscall_under_interrupt"
+harness = false
+required-features = ["khal-stm32f0", "multithreading"]
+
+[[test]]
 name = "condvar_wait_after_inherited_boost"
 harness = false
 required-features = ["multithreading", "priority-inheritance", "raii-locks"]

@@ -168,10 +168,11 @@ impl CoreController for RP2350 {
 // single-core KHALs, but RP2350 needs the slot load to read the
 // per-core `CURRENT_THREAD_CONTEXT[cpuid]` array.
 
-/// SVCall handler. r0-r3 hold the syscall id + args at entry; the
-/// inline slot load targets r4 (and r5 as scratch for the CPUID +
-/// array dance), so r0-r3 are never disturbed before the kernel
-/// handler call.
+/// SVCall handler. Calls `_kernel_syscall_handler` with the syscall id
+/// and args the SVC site passed in r0-r3, read from the caller's
+/// exception frame on PSP: SVCall tail-chains from an exception taken
+/// ahead of it with r0-r3 as that handler left them, and the frame
+/// holds the caller's. The caller is a thread, on PSP.
 #[unsafe(naked)]
 #[unsafe(export_name = "SVCall")]
 #[unsafe(link_section = ".SVCall.user")]
@@ -183,6 +184,8 @@ pub unsafe extern "C" fn _scars_rp2350_svcall() {
         "ldr    r4, [r5]",                  // r4 = cpuid (0 or 1)
         "ldr    r5, ={array}",              // r5 = &CURRENT_THREAD_CONTEXT
         "ldr    r4, [r5, r4, lsl #2]",      // r4 = ARRAY[cpuid] (AtomicPtr value)
+        "mrs    r3, psp",
+        "ldm    r3, {{r0-r3}}",             // frame's r0-r3; base in list, no writeback
         "bl     _kernel_syscall_handler",
         "mrs    r1, psp",
         "str    r0, [r1]",                  // write return value to PSP[0]

@@ -359,38 +359,33 @@ macro_rules! impl_core_controller {
     };
 }
 
-/// SVC exception handler — ARMv6-M version. The handler must call
-/// `_kernel_syscall_handler(id, arg0, arg1, arg2)` with the original
-/// r0–r3 from the SVC site, and on return tail-jump to `_switch_context`
-/// with r0 = OLD context, r1 = NEW context.
+/// SVC exception handler — ARMv6-M version. Calls
+/// `_kernel_syscall_handler(id, arg0, arg1, arg2)` with the r0–r3 of
+/// the SVC site, read from the caller's exception frame on PSP, and on
+/// return tail-jumps to `_switch_context` with r0 = OLD context, r1 =
+/// NEW context.
 ///
-/// The M3+ analogue achieves this by `push {r0, lr}` and then
-/// `str lr, [sp]` (overwriting the saved-r0 slot with the OLD context
-/// pointer, while keeping r0-the-register intact for the handler).
-/// ARMv6-M cannot encode `str` with `lr` as the source register, so
-/// the trick here is the same shape but uses `r4` as the staging
-/// register, with the thread's original `r4` saved/restored on the
-/// stack around the use.
+/// SVCall runs at the lowest priority, so an interrupt that becomes
+/// pending while SVCall is entered is taken first, and SVCall
+/// tail-chains from it with r0–r3 as that handler left them. The frame
+/// holds the caller's. The caller is a thread, on PSP.
 #[unsafe(naked)]
 #[unsafe(export_name = "SVCall")]
 #[unsafe(link_section = ".SVCall.user")]
 pub unsafe extern "C" fn svcall() {
     naked_asm!(
-        // Stack the syscall id and EXC_RETURN cookie. After this:
-        //   SP[0] = r0_saved (= syscall id), SP[4] = lr_saved.
-        // r0 (the register) still holds the syscall id for the handler.
+        // Stack the OLD context pointer and the EXC_RETURN cookie:
+        //   SP[0] = OLD context, SP[4] = lr_saved.
         "push   {{r0, lr}}",
+        "ldr    r0, ={ctx}",
+        "ldr    r0, [r0]",
+        "str    r0, [sp]",
 
-        // Use r4 as a scratch to overwrite the SP[0] slot with the
-        // OLD context pointer. Save r4 first so we don't lose the
-        // thread's value of it.
-        "push   {{r4}}",
-        "ldr    r4, ={ctx}",
-        "ldr    r4, [r4]",
-        "str    r4, [sp, #4]",
-        "pop    {{r4}}",
-
-        // r0–r3 still hold the original syscall args; call the handler.
+        // The syscall id and arguments from the frame's r0–r3 slots.
+        // The base `r3` is in the list, so the load writes no base
+        // back.
+        "mrs    r3, psp",
+        "ldm    r3, {{r0-r3}}",
         "bl     _kernel_syscall_handler",
         // r0 = syscall return value; r4–r11 preserved by AAPCS.
 

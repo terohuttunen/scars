@@ -382,9 +382,12 @@ macro_rules! impl_core_controller {
         static CURRENT_THREAD_CONTEXT: ::core::sync::atomic::AtomicPtr<$crate::Context> =
             ::core::sync::atomic::AtomicPtr::new(::core::ptr::null_mut());
 
-        /// SVC exception handler. `r0`–`r3` arrive holding the syscall
-        /// id + 3 args (the exception frame pushed them on PSP; they
-        /// remain in registers across SVC entry).
+        /// SVC exception handler. Calls `_kernel_syscall_handler` with
+        /// the syscall id and 3 args the SVC site passed in r0–r3, read
+        /// from the caller's exception frame on PSP: SVCall tail-chains
+        /// from an exception taken ahead of it with r0–r3 as that
+        /// handler left them, and the frame holds the caller's. The
+        /// caller is a thread, on PSP.
         #[unsafe(naked)]
         #[unsafe(export_name = "SVCall")]
         #[unsafe(link_section = ".SVCall.user")]
@@ -393,6 +396,8 @@ macro_rules! impl_core_controller {
                 "push   {{r4, r5, r6, lr}}",        // r5, r6 alignment padding
                 "ldr    r4, ={slot}",
                 "ldr    r4, [r4]",                  // r4 = old Context*
+                "mrs    r3, psp",
+                "ldm    r3, {{r0-r3}}",             // frame's r0–r3; base in list, no writeback
                 "bl     _kernel_syscall_handler",
                 "mrs    r1, psp",
                 "str    r0, [r1]",                  // write return value to PSP[0]
