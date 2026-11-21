@@ -241,20 +241,17 @@ pub unsafe fn syscall(id: usize, arg0: usize, arg1: usize, arg2: usize) -> usize
     rval
 }
 
+/// Pend PendSV, the service call. Any context. The ICSR write carries
+/// `PENDSVSET` alone: a write of 1 to both `PENDSVSET` and `PENDSVCLR`
+/// is UNPREDICTABLE.
 pub fn pend_service_call() {
-    const SCB_ICSR_PENDSVSET: u32 = 1 << 28;
-    unsafe {
-        let scb = &*cortex_m::peripheral::SCB::PTR;
-        scb.icsr.modify(|r| r | SCB_ICSR_PENDSVSET);
-    }
+    cortex_m::peripheral::SCB::set_pendsv();
 }
 
+/// Remove PendSV's pending state. Any context. The ICSR write carries
+/// `PENDSVCLR` alone; see `pend_service_call`.
 pub fn clear_service_call() {
-    const SCB_ICSR_PENDSVCLR: u32 = 1 << 27;
-    unsafe {
-        let scb = &*cortex_m::peripheral::SCB::PTR;
-        scb.icsr.modify(|r| r | SCB_ICSR_PENDSVCLR);
-    }
+    cortex_m::peripheral::SCB::clear_pendsv();
 }
 
 /// Pin every kernel-owned exception (SVCall, PendSV) to the lowest

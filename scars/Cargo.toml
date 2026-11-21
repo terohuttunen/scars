@@ -643,6 +643,35 @@ harness = false
 required-features = ["khal-stm32h7", "multithreading"]
 
 [[test]]
+name = "clear_service_call"
+harness = false
+required-features = ["khal-stm32f4"]
+
+[[test]]
+name = "clear_service_call_stm32f1"
+path = "tests/clear_service_call.rs"
+harness = false
+required-features = ["khal-stm32f1"]
+
+[[test]]
+name = "clear_service_call_stm32h7"
+path = "tests/clear_service_call.rs"
+harness = false
+required-features = ["khal-stm32h7"]
+
+[[test]]
+name = "clear_service_call_rp2350"
+path = "tests/clear_service_call.rs"
+harness = false
+required-features = ["khal-rp2350"]
+
+[[test]]
+name = "clear_service_call_stm32f0"
+path = "tests/clear_service_call.rs"
+harness = false
+required-features = ["khal-stm32f0"]
+
+[[test]]
 name = "syscall_under_interrupt"
 harness = false
 required-features = ["khal-stm32f0", "multithreading"]
