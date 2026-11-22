@@ -132,7 +132,8 @@ impl LocalStorage {
     }
 
     /// Link a previously-initialized cell into the current context's
-    /// storage. Consumes the handle. Panics if a cell of type `T` is
+    /// storage. Consumes the handle. Raises
+    /// `RuntimeError::LocalStorageDuplicate` if a cell of type `T` is
     /// already present.
     #[inline(always)]
     pub fn put<T: 'static>(handle: LocalHandle<T>) {
@@ -140,9 +141,9 @@ impl LocalStorage {
     }
 
     /// Unlink the entry of type `T` from the current context's storage,
-    /// returning its owning handle. Panics if `T` is borrowed. The cell
-    /// stays initialized; the handle can be `put` here or into any
-    /// other storage.
+    /// returning its owning handle. Raises `RuntimeError::BorrowConflict`
+    /// if `T` is borrowed. The cell stays initialized; the handle can be
+    /// `put` here or into any other storage.
     #[inline(always)]
     pub fn remove<T: 'static>() -> Option<LocalHandle<T>> {
         let node = Self::current_unlink_by_key(TypeId::of::<T>())?;
@@ -328,9 +329,10 @@ pub struct StorageGroupBuilder<const PRIO: Priority, const CORE: CoreId = { Core
 }
 
 impl<const PRIO: Priority, const CORE: CoreId> StorageGroupBuilder<PRIO, CORE> {
-    /// Initialize `cell` with `init` and link it into the group. Panics
-    /// if the group holds an entry of type `T`. `init` runs in the
-    /// calling context and its value moves to the members'.
+    /// Initialize `cell` with `init` and link it into the group. Raises
+    /// `RuntimeError::LocalStorageDuplicate` if the group holds an entry of
+    /// type `T`. `init` runs in the calling context and its value moves to
+    /// the members'.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
@@ -340,8 +342,9 @@ impl<const PRIO: Priority, const CORE: CoreId> StorageGroupBuilder<PRIO, CORE> {
         self
     }
 
-    /// Take `cell` and link it into the group. Panics if the group holds
-    /// an entry of type `T`.
+    /// Take `cell` and link it into the group. Raises
+    /// `RuntimeError::LocalStorageDuplicate` if the group holds an entry of
+    /// type `T`.
     pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
         self.storage.head().put_take(cell);
         self

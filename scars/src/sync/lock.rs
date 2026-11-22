@@ -134,7 +134,7 @@ struct SealedLockTraits;
 /// time, so a caller may abandon a guard between the two.
 ///
 /// `relock` re-acquires a guard that was unlocked. On a guard that still
-/// holds the lock it raises `RecursiveLock`.
+/// holds the lock it raises `LockAlreadyHeld`.
 pub trait Unlock {
     /// Release the lock this guard holds; a guard that holds none
     /// releases nothing.

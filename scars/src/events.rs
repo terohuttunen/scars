@@ -55,7 +55,7 @@
 //! handler has returned, and an interrupt ceiling held by a thread delays
 //! it. A handler does not preempt another event handler. A handler must
 //! run to completion; waiting for events or otherwise blocking raises
-//! [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation).
+//! [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread).
 //!
 //! # Waiting
 //!
@@ -73,7 +73,7 @@
 //!
 //! Waiting is permitted only from a thread. From an interrupt handler
 //! these raise
-//! [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation).
+//! [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread).
 //! A wait able to suspend is further forbidden to the idle thread, and so
 //! to code running in its context such as `init`.
 //!
@@ -441,7 +441,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: cannot wait in an interrupt handler
-                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::NotInThread);
             }
         }
     }
@@ -562,7 +562,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: cannot wait in an interrupt handler
-                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::NotInThread);
             }
         }
     }
@@ -710,7 +710,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: cannot wait in an interrupt handler
-                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::NotInThread);
             }
         }
     }
@@ -750,7 +750,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: there is no waiting thread whose events to peek at
-                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::NotInThread);
             }
         }
     }

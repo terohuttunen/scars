@@ -1,5 +1,5 @@
 //! `WaitEvents::wait_until` inside an interrupt-lock section raises
-//! `BlockingForbidden`: the switch away from the holder runs the next
+//! `BlockedUnderLock`: the switch away from the holder runs the next
 //! thread with interrupts enabled while the section is open. Exercises
 //! the fault hook: the expected fault ends the test successfully, and
 //! returning from the wait fails it.

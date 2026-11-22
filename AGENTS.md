@@ -165,7 +165,7 @@ channel, so `test` and `bench` skip the board.
 7. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every
    interrupt number it dispatches to the kernel itself: the alarm's line,
    a cross-core doorbell. Attaching a handler to one raises
-   `RuntimeError::KernelInterrupt`.
+   `RuntimeError::InterruptReserved`.
 
 ### Adding an example
 

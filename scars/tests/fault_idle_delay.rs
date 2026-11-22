@@ -1,4 +1,4 @@
-//! A delay from the idle thread raises `IdleThreadSuspend`: `init`
+//! A delay from the idle thread raises `IdleThreadBlocked`: `init`
 //! runs in the idle thread, which must stay ready. Exercises the fault
 //! hook: the fault ends the test successfully, and returning from
 //! `delay` fails it.

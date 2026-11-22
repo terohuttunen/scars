@@ -60,9 +60,9 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S: OwnStor
     InterruptBuilder<PRIO, F, CORE, S>
 {
     /// Initialize `cell` with `init` and link it into this handler's
-    /// storage. Panics if the storage holds an entry of type `T`.
-    /// `init` runs in the calling context and its value moves to the
-    /// handler's.
+    /// storage. Raises `RuntimeError::LocalStorageDuplicate` if the storage
+    /// holds an entry of type `T`. `init` runs in the calling context and
+    /// its value moves to the handler's.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
@@ -72,8 +72,9 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S: OwnStor
         self.into_state()
     }
 
-    /// Take `cell` and link it into this handler's storage. Panics if the
-    /// storage holds an entry of type `T`.
+    /// Take `cell` and link it into this handler's storage. Raises
+    /// `RuntimeError::LocalStorageDuplicate` if the storage holds an entry
+    /// of type `T`.
     pub fn with_const_local<T: 'static>(
         self,
         cell: &'static ConstLocalCell<T>,
@@ -110,8 +111,8 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S>
     /// storage the handler's context points at, then set the interrupt's
     /// vector and priority. The interrupt stays disabled until
     /// [`InterruptHandlerHandle::enable`]. Thread context and `init`
-    /// only: raises `InterruptHandlerViolation` from an interrupt or event
-    /// handler. Raises `KernelInterrupt` if the interrupt is one the khal
+    /// only: raises `NotInThread` from an interrupt or event
+    /// handler. Raises `InterruptReserved` if the interrupt is one the khal
     /// dispatches to the kernel itself, and `InterruptAlreadyAttached` if
     /// another handler is attached to the interrupt on `CORE`.
     pub fn attach(self, closure: F) -> InterruptHandlerHandle<PRIO, CORE> {

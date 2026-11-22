@@ -1,5 +1,5 @@
 //! Releasing a ceiling lock from a thread that does not own it raises
-//! `LockOwnerViolation`. Exercises the fault hook: the expected fault ends
+//! `LockNotOwned`. Exercises the fault hook: the expected fault ends
 //! the test successfully, and reaching the end without one fails it.
 //!
 //! RELEASER sits *above* the ceiling, which is the only way a second
@@ -52,7 +52,7 @@ fn init() {
     RELEASER
         .init(RELEASER_STACK.init())
         .attach(move || {
-            // Not the owner: must raise LockOwnerViolation.
+            // Not the owner: must raise LockNotOwned.
             unsafe { Pin::static_ref(&LOCK).unlock() };
             scars_test::test_fail()
         })

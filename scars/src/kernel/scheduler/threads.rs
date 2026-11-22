@@ -130,7 +130,7 @@ impl RawScheduler {
     }
 
     /// Set `thread` `Blocked` and link it into the blocked list at its
-    /// held ceiling. Raises `IdleThreadSuspend` for the idle thread.
+    /// held ceiling. Raises `IdleThreadBlocked` for the idle thread.
     /// Bounded by the blocked threads ahead of it.
     fn insert_to_blocked_queue(
         self: Pin<&mut Self>,
@@ -139,7 +139,7 @@ impl RawScheduler {
     ) {
         thread.set_state(pkey, ThreadExecutionState::Blocked);
         if thread.thread_id == self.idle_thread.thread_id {
-            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+            crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
 
         let thread_priority = thread.held_ceiling(pkey);
@@ -186,7 +186,7 @@ impl RawScheduler {
     /// thread ready when it is blocked. `Err(())` when a preempted
     /// thread holds the wait list; nothing has changed, and the caller
     /// defers the wake.
-    /// Raises `IdleThreadSuspend` for the idle thread. Pends a yield
+    /// Raises `IdleThreadBlocked` for the idle thread. Pends a yield
     /// when the woken thread outranks the current thread and every
     /// held ceiling.
     pub(crate) fn try_wakeup_thread(
@@ -195,7 +195,7 @@ impl RawScheduler {
         thread: Pin<&'static RawThread>,
     ) -> Result<(), ()> {
         if thread.thread_id == self.idle_thread.thread_id {
-            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+            crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
 
         // The timed-out flag is set only when this wake unlinked the
@@ -453,8 +453,8 @@ impl RawScheduler {
     }
 
     /// Block the current thread until `wakeup_time` and switch to the
-    /// next eligible thread. Raises `IdleThreadSuspend` for the idle
-    /// thread and `BlockingForbidden` for a thread holding an interrupt
+    /// next eligible thread. Raises `IdleThreadBlocked` for the idle
+    /// thread and `BlockedUnderLock` for a thread holding an interrupt
     /// ceiling.
     pub(super) fn delay_thread_until(
         self: Pin<&mut Self>,
@@ -462,10 +462,10 @@ impl RawScheduler {
         wakeup_time: Instant,
     ) {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
-            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+            crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
         if self.current_thread.held_ceiling(pkey).is_interrupt() {
-            crate::runtime_error!(RuntimeError::BlockingForbidden);
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
 
         self.suspend_current(pkey, Some(wakeup_time));
@@ -478,10 +478,10 @@ impl RawScheduler {
     /// disarmed the wait between the request and the drain, in which
     /// case the deadline is dropped and the timed-out flag stays as the
     /// wake left it.
-    /// Raises `IdleThreadSuspend` for the idle thread.
+    /// Raises `IdleThreadBlocked` for the idle thread.
     fn block_current(self: Pin<&mut Self>, pkey: CorePreemptLockKey<'_>) -> bool {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
-            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+            crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
 
         if self.current_thread.wait_queue(pkey).is_none() {
@@ -502,7 +502,7 @@ impl RawScheduler {
     /// when they satisfy it, report `WouldBlock` when they do not and
     /// the call may not suspend, and block the current thread until
     /// `deadline` otherwise. A wait that may suspend raises
-    /// `IdleThreadSuspend` for the idle thread and `BlockingForbidden`
+    /// `IdleThreadBlocked` for the idle thread and `BlockedUnderLock`
     /// for a thread holding an interrupt ceiling; whether it may follows
     /// from `nonblocking` and the wait's options alone, never from the
     /// events pending at the call.
@@ -530,10 +530,10 @@ impl RawScheduler {
         let may_suspend = !nonblocking && !wait_events.no_wait();
 
         if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
-            crate::runtime_error!(RuntimeError::IdleThreadSuspend);
+            crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
         if may_suspend && self.current_thread.held_ceiling(pkey).is_interrupt() {
-            crate::runtime_error!(RuntimeError::BlockingForbidden);
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
 
         let waiting_thread = self.current_thread;

@@ -1,5 +1,5 @@
 //! An interrupt enabled at the controller with no handler attached
-//! raises `UnattachedInterrupt` when it is taken. Exercises the fault
+//! raises `InterruptNotAttached` when it is taken. Exercises the fault
 //! hook: the expected fault ends the test successfully, and a thread
 //! running on after the pend fails it.
 #![no_std]

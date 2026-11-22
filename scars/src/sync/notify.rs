@@ -141,13 +141,13 @@ impl<L: NestingLock> Notify<L> {
     /// lifetime, so it does not leave the section `key` belongs to.
     ///
     /// Must be called from a thread context. Raises
-    /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
+    /// [`RuntimeError::NotInThread`] in an interrupt
     /// handler.
     pub fn arm<'k>(&'static self, key: L::Key<'k>) -> WaitMarker<'k> {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t,
             ExecutionContext::Interrupt(_) => {
-                runtime_error!(RuntimeError::InterruptHandlerViolation);
+                runtime_error!(RuntimeError::NotInThread);
             }
         };
         Pin::static_ref(self).arm_current_thread(key, thread);
@@ -160,7 +160,7 @@ impl<L: NestingLock> Notify<L> {
     /// separately.
     ///
     /// Must be called from a thread context. Raises
-    /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
+    /// [`RuntimeError::NotInThread`] in an interrupt
     /// handler.
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn arm_current(self: Pin<&Self>) {
@@ -170,12 +170,12 @@ impl<L: NestingLock> Notify<L> {
     /// Run `release`, then arm the current thread on this notify, in
     /// one section of `L`, without committing the block. Every notifier
     /// takes `L`, so none runs between the two. Raises
-    /// `InterruptHandlerViolation` in an interrupt handler.
+    /// `NotInThread` in an interrupt handler.
     fn arm_current_after(self: Pin<&Self>, release: impl FnOnce()) {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t,
             ExecutionContext::Interrupt(_) => {
-                runtime_error!(RuntimeError::InterruptHandlerViolation);
+                runtime_error!(RuntimeError::NotInThread);
             }
         };
         L::with(|key| {
@@ -199,7 +199,7 @@ impl<L: NestingLock> Notify<L> {
     /// lets the lock's ceiling threshold drop before the drain runs.
     ///
     /// Must be called from a thread context. Raises
-    /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
+    /// [`RuntimeError::NotInThread`] in an interrupt
     /// handler.
     pub fn wait_with(&'static self, release: impl FnOnce()) {
         Pin::static_ref(self).arm_current_after(release);
@@ -227,7 +227,7 @@ impl<L: NestingLock> Notify<L> {
     /// instead.
     ///
     /// Must be called from a thread context. Raises
-    /// [`RuntimeError::InterruptHandlerViolation`] in an interrupt
+    /// [`RuntimeError::NotInThread`] in an interrupt
     /// handler.
     pub fn wait(&'static self) {
         self.wait_with(|| {});
@@ -401,7 +401,7 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// [`notify_all`](Self::notify_all) wakes it. The async
     /// counterpart of [`wait`](Self::wait). A poll with a waker other
     /// than a running task's, or outside a poll cycle of that task's
-    /// executor, raises `ForeignWaker`.
+    /// executor, raises `WrongWaker`.
     pub async fn async_wait(&'static self) {
         self.async_wait_with(|| {}).await
     }
@@ -412,7 +412,7 @@ impl<L: NestingLock + 'static> Notify<L> {
     /// of [`wait_with`](Self::wait_with); a condvar passes
     /// `|| guard.unlock()` as `release`. A poll with a waker other than
     /// a running task's, or outside a poll cycle of that task's
-    /// executor, raises `ForeignWaker`.
+    /// executor, raises `WrongWaker`.
     pub async fn async_wait_with(&'static self, release: impl FnOnce()) {
         let mut waiter = pin!(AsyncWaiter::<L>::new());
         let mut release = Some(release);
@@ -495,7 +495,7 @@ impl<L: NestingLock + 'static> AsyncWaiter<L> {
 
     /// Queue the unlinked entry on the notify `marker` names, for the
     /// task `cx` polls, at its executor's priority. `key` holds `L`.
-    /// Raises `ForeignWaker` unless `cx`'s waker is a running task's and
+    /// Raises `WrongWaker` unless `cx`'s waker is a running task's and
     /// the call is nested in a poll cycle of that task's executor.
     pub(crate) fn link(
         self: Pin<&mut Self>,

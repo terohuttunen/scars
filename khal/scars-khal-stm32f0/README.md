@@ -11,7 +11,7 @@ in the `scars` crate).
 | --- | --- |
 | TIM2 (32-bit) | Low word of the monotonic clock; its CC1 compare is the kernel alarm |
 | TIM3 (16-bit) | Bits 32 to 47 of the clock, counting TIM2's update events |
-| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
 | PendSV | The service call, at the lowest hardware priority |
 | SVCall | Syscalls, at the lowest hardware priority |
 | PRIMASK | The interrupt threshold and the local lock |

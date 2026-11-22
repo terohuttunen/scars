@@ -14,7 +14,7 @@
 //! default core's idle thread, after the khal brings up the hardware. It
 //! runs at the idle thread's priority, so a thread it starts preempts it
 //! at once, and it must not block: a blocking call raises
-//! [`RuntimeError::IdleThreadSuspend`](fault::RuntimeError::IdleThreadSuspend).
+//! [`RuntimeError::IdleThreadBlocked`](fault::RuntimeError::IdleThreadBlocked).
 //!
 //! # Priorities
 //!
@@ -36,10 +36,10 @@
 //! | Task | its executor's context | through `.await` alone | its executor's context's |
 //!
 //! A blocking call outside these bounds raises a
-//! [`RuntimeError`](fault::RuntimeError): `IdleThreadSuspend`
-//! from the idle thread, `InterruptHandlerViolation` from a handler,
-//! `BlockingForbidden` from a thread inside an interrupt ceiling, an
-//! interrupt lock or the preempt lock.
+//! [`RuntimeError`](fault::RuntimeError): `IdleThreadBlocked` from the
+//! idle thread, `NotInThread` from a handler, `BlockedUnderLock` from a
+//! thread inside an interrupt ceiling, an interrupt lock or the preempt
+//! lock.
 //!
 //! # Modules
 //!

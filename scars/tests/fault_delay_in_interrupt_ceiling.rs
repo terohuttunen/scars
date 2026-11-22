@@ -1,5 +1,5 @@
 //! A delay inside an interrupt-ceiling section raises
-//! `BlockingForbidden`: the switch away from the holder restores the
+//! `BlockedUnderLock`: the switch away from the holder restores the
 //! incoming thread's threshold, which admits the interrupts the section
 //! masks. The thread sends an event handler at the ceiling an event
 //! inside the section and delays there. Exercises the fault hook: the

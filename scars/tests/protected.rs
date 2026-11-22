@@ -47,7 +47,7 @@ fn init() {
             assert!(matches!(P.try_with(|_, t| *t * 2), Ok(22)));
 
             // try_with: same-task re-entry reports WouldBlock instead
-            // of tripping RecursiveLock.
+            // of tripping LockAlreadyHeld.
             let r = P.with(|_, _| P.try_with(|_, _| ()));
             assert!(matches!(r, Err(TryLockError::WouldBlock)));
 

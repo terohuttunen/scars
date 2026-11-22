@@ -16,7 +16,7 @@ use core::task::{Context, Poll};
 /// queue with this deadline; a task already parked keeps the earlier of
 /// its deadline and this one. A poll with a waker other than a running
 /// task's, or outside a poll cycle of that task's executor, raises
-/// `ForeignWaker`.
+/// `WrongWaker`.
 pub struct Sleep {
     deadline: Instant,
 }

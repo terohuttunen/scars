@@ -1,5 +1,5 @@
 //! `Notify::wait_until` inside an interrupt-ceiling section raises
-//! `BlockingForbidden`: the threshold masks the service call that
+//! `BlockedUnderLock`: the threshold masks the service call that
 //! commits the block. Exercises the fault hook: the expected fault ends
 //! the test successfully, and returning from the wait fails it.
 #![no_std]

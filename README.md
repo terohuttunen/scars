@@ -160,7 +160,7 @@ program's threads and handlers and returns.
 `init` runs at the idle thread's priority, `Thread(0)`. Starting a thread
 from `init` preempts `init` at once; the remainder of `init` runs when no
 started thread is ready. `init` must not block: a delay or blocking wait
-there raises `RuntimeError::IdleThreadSuspend`.
+there raises `RuntimeError::IdleThreadBlocked`.
 
 Every kernel object follows one shape:
 
@@ -204,9 +204,9 @@ Code runs in one of five contexts:
 | Async task | its executor's | as its executor's context; `.await` suspends the task alone | as its executor's context |
 
 A blocking call from a context that may not block raises a runtime error:
-`IdleThreadSuspend` from the idle thread, `InterruptHandlerViolation`
-from a handler, `BlockingForbidden` from a thread inside an interrupt
-ceiling, an interrupt lock or the preempt lock.
+`IdleThreadBlocked` from the idle thread, `NotInThread` from a handler,
+`BlockedUnderLock` from a thread inside an interrupt ceiling, an
+interrupt lock or the preempt lock.
 
 ## Threads
 
@@ -256,7 +256,7 @@ fn idle_thread_hook() {
 
 The hook may use `InterruptLock` and `PreemptLock`. A `CeilingLock`
 raises `IdleThreadCeilingLock`, an `InheritanceLock`
-`IdleThreadInheritanceLock`, and a blocking call `IdleThreadSuspend`.
+`IdleThreadInheritanceLock`, and a blocking call `IdleThreadBlocked`.
 
 ## Interrupt handlers
 
@@ -282,13 +282,13 @@ exti0.enable();
 - `init(number)` claims the handler for an interrupt line.
 - `attach` installs the closure and sets the line's vector and priority.
   It runs in a thread or `init`, and raises:
-  - `KernelInterrupt` for a line the khal dispatches to the kernel itself
+  - `InterruptReserved` for a line the khal dispatches to the kernel itself
     (the khal's `KERNEL_INTERRUPTS`);
   - `InterruptAlreadyAttached` for a line with a handler on that core.
 - The line stays disabled until `enable`. `enable` and `disable` raise
   `WrongCore` on another core.
 - An interrupt on a line with no handler attached raises
-  `UnattachedInterrupt`.
+  `InterruptNotAttached`.
 - A handler that returns holding a scoped ceiling lock, an interrupt
   lock or a spin lock raises `LockHeldAtHandlerReturn`.
 
@@ -325,7 +325,7 @@ first.send_events(RAISE);
 - A handler does not preempt another event handler, and an interrupt
   ceiling held by a thread delays it.
 - A handler must return; blocking in it raises
-  `InterruptHandlerViolation`.
+  `NotInThread`.
 
 `sender()` gives a `Copy` `EventSender` that delivers to the handler from
 any context. A thread waits for events with `WaitEvents` (`multithreading`):
@@ -365,7 +365,7 @@ ceiling:
 - An **interrupt ceiling** sets the core's interrupt threshold, which
   masks every interrupt at or below the ceiling and the service call with
   them. A thread inside the section does not switch out, and its delays,
-  waits and yields raise `BlockingForbidden`.
+  waits and yields raise `BlockedUnderLock`.
 - A **thread ceiling** holds the scheduler off every thread at or below
   it.
 
@@ -394,11 +394,11 @@ A misuse of a ceiling lock raises a runtime error:
 
 | Error | Misuse |
 | --- | --- |
-| `CeilingPriorityViolation` | a caller above the ceiling |
+| `CeilingBelowPriority` | a caller above the ceiling |
 | `IdleThreadCeilingLock` | the idle thread |
-| `CeilingLockNotAllowed` | a thread holding an inheritance lock |
-| `RecursiveLock` | the holder acquiring again |
-| `LockOwnerViolation` | a release by another context |
+| `CeilingLockUnderInheritance` | a thread holding an inheritance lock |
+| `LockAlreadyHeld` | the holder acquiring again |
+| `LockNotOwned` | a release by another context |
 | `LockHeldAtHandlerReturn` | a handler returning with a scoped guard held |
 
 A ceiling above `MAX_INTERRUPT_PRIORITY` fails to compile, in
@@ -416,7 +416,7 @@ aliases name the supported locks:
   the owner releases its last inheritance lock. Lock order is the
   program's to keep; mutexes taken in opposite orders deadlock. The idle
   thread and `init` raise `IdleThreadInheritanceLock`, and a thread
-  holding a ceiling lock raises `InheritanceLockNotAllowed`.
+  holding a ceiling lock raises `InheritanceLockUnderCeiling`.
 - **`CeilingMutex<T, CEILING>`** is a `CeilingLock`: never contended,
   never blocking.
 - **`InterruptMutex<T>`** is an `InterruptLock`.
@@ -598,7 +598,9 @@ Each thread, interrupt handler and event handler owns a type-keyed
 namespace. `LocalStorage::get::<T>()`, `with`, `with_mut`, `borrow` and
 `borrow_mut` reach the entry of type `T` in the running context's
 namespace. Each entry carries a borrow flag: any number of shared
-borrows or one exclusive borrow, and a conflicting borrow panics.
+borrows or one exclusive borrow, and a conflicting borrow raises
+`BorrowConflict`. Linking a second entry of one type raises
+`LocalStorageDuplicate`.
 
 A builder links entries during `init` with `with_local(&CELL, init)` for
 a `LocalCell<T>` or `with_const_local(&CELL)` for a `ConstLocalCell<T>`.
@@ -760,8 +762,8 @@ SCARS provides that model to Rust programs, with no language runtime.
 | Ravenscar | SCARS |
 | --- | --- |
 | `Task_Dispatching_Policy (FIFO_Within_Priorities)` | Fixed-priority preemptive scheduling. Threads at one priority run in arrival order, and a preempted thread resumes ahead of them. |
-| `Locking_Policy (Ceiling_Locking)` | `CeilingLock` raises the holder to the ceiling at once, as do the types built on it: `CeilingMutex`, `CeilingCondvar`, `CeilingChannel`, and `Protected` and `LockedCell` over a `CeilingLock`. A caller above the ceiling raises `CeilingPriorityViolation`. |
-| `Detect_Blocking` | A blocking call raises `BlockingForbidden` inside an interrupt-ceiling section, an interrupt lock or the preempt lock; `InterruptHandlerViolation` in a handler; `IdleThreadSuspend` in the idle thread. |
+| `Locking_Policy (Ceiling_Locking)` | `CeilingLock` raises the holder to the ceiling at once, as do the types built on it: `CeilingMutex`, `CeilingCondvar`, `CeilingChannel`, and `Protected` and `LockedCell` over a `CeilingLock`. A caller above the ceiling raises `CeilingBelowPriority`. |
+| `Detect_Blocking` | A blocking call raises `BlockedUnderLock` inside an interrupt-ceiling section, an interrupt lock or the preempt lock; `NotInThread` in a handler; `IdleThreadBlocked` in the idle thread. |
 | `No_Task_Allocators`, `No_Task_Hierarchy`, `No_Implicit_Heap_Allocations` | Threads, stacks and every other kernel object are statics. The kernel has no allocator. |
 | `No_Task_Termination` | A thread's closure returns `!`. |
 | `No_Abort_Statements` | No operation aborts a thread. |

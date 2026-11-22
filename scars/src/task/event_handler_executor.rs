@@ -324,9 +324,9 @@ impl<const PRIO: Priority, const CORE: CoreId, S: OwnStorage>
     EventHandlerExecutorBuilder<PRIO, CORE, S>
 {
     /// Initialize `cell` with `init` and link it into the executor's
-    /// storage. Panics if the storage holds an entry of type `T`.
-    /// `init` runs in the calling context and its value moves to the
-    /// executor's.
+    /// storage. Raises `RuntimeError::LocalStorageDuplicate` if the storage
+    /// holds an entry of type `T`. `init` runs in the calling context and
+    /// its value moves to the executor's.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
@@ -340,8 +340,9 @@ impl<const PRIO: Priority, const CORE: CoreId, S: OwnStorage>
         self.into_state()
     }
 
-    /// Take `cell` and link it into the executor's storage. Panics if
-    /// the storage holds an entry of type `T`.
+    /// Take `cell` and link it into the executor's storage. Raises
+    /// `RuntimeError::LocalStorageDuplicate` if the storage holds an entry
+    /// of type `T`.
     pub fn with_const_local<T: 'static>(
         self,
         cell: &'static ConstLocalCell<T>,

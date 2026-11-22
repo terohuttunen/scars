@@ -4,7 +4,7 @@
 //! passed to [`Protected::with`] or [`Protected::with_key`]. Mutual
 //! exclusion is provided by acquiring `L` for the duration of the
 //! closure. Same-task re-entry raises
-//! [`RuntimeError::RecursiveLock`].
+//! [`RuntimeError::LockAlreadyHeld`].
 //!
 //! [`PinProtected<T, L>`] is the pinned form: its closures receive the
 //! value as `Pin<&mut T>`, and no accessor hands it out unpinned, so a
@@ -77,7 +77,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// the caller already holds.
     pub fn with_key<R>(&self, key: L::Key<'_>, f: impl FnOnce(L::Key<'_>, &mut T) -> R) -> R {
         if self.in_use.replace(key, true) {
-            runtime_error!(RuntimeError::RecursiveLock);
+            runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         // SAFETY: `key` witnesses `L` is held on this core; `in_use`
         // rejects same-task re-entry; the `&mut T` lifetime is bound
@@ -181,7 +181,7 @@ impl<T, L: NestingLock + 'static> Protected<T, L> {
     /// [`Notify::async_arm`](crate::sync::Notify::async_arm). `f` runs
     /// in the executor's context and must not block. A poll with a waker
     /// other than a running task's, or outside a poll cycle of that
-    /// task's executor, raises `ForeignWaker`.
+    /// task's executor, raises `WrongWaker`.
     pub async fn async_with_barrier<R, F>(&self, mut f: F) -> R
     where
         F: FnMut(L::Key<'_>, &mut T) -> BarrierResult<R, AsyncWaitMarker<L>>,
@@ -274,7 +274,7 @@ unsafe impl<T: Send, L: NestingLock + Sync> Sync for Protected<T, L> {}
 
 /// A value under the nesting lock `L`, reached pinned: `T` is
 /// structurally pinned, and the closures that hold `L` receive it as
-/// `Pin<&mut T>`. Same-task re-entry raises `RecursiveLock`.
+/// `Pin<&mut T>`. Same-task re-entry raises `LockAlreadyHeld`.
 pub struct PinProtected<T, L: NestingLock> {
     /// The value. Never moved: reached as `Pin<&mut T>` inside a section
     /// of `L` with `in_use` set, and through `as_ptr`.
@@ -300,7 +300,7 @@ impl<T, L: NestingLock> PinProtected<T, L> {
         f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
     ) -> R {
         if self.in_use.replace(key, true) {
-            runtime_error!(RuntimeError::RecursiveLock);
+            runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         // SAFETY: `T` is structurally pinned in `PinProtected` — the
         // wrapper never moves it, the `UnsafeCell` shares the wrapper's
@@ -341,7 +341,7 @@ impl<T, L: NestingLock> PinProtected<T, L> {
 
     /// Like [`with_key`](Self::with_key), but returns
     /// `Err(TryLockError::WouldBlock)` instead of raising
-    /// `RecursiveLock` when the value is already borrowed. For kernel
+    /// `LockAlreadyHeld` when the value is already borrowed. For kernel
     /// paths that may legitimately be reached while the value is in
     /// use and can skip their work in that case.
     #[cfg(feature = "multithreading")]

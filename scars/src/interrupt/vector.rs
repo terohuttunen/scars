@@ -31,16 +31,16 @@ impl VectorTable {
         self.0[key.core.as_usize()].as_array_of_cells()[number as usize].get(key)
     }
 
-    /// Raises `InterruptHandlerViolation` from interrupt context,
-    /// `KernelInterrupt` if `number` is one of the khal's
+    /// Raises `NotInThread` from interrupt context,
+    /// `InterruptReserved` if `number` is one of the khal's
     /// `KERNEL_INTERRUPTS`, and `InterruptAlreadyAttached` if the entry for
     /// `number` is not empty.
     fn set(&self, number: InterruptNumber, key: CoreInterruptLockKey<'_>, vector: InterruptVector) {
         if in_interrupt() {
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            crate::runtime_error!(RuntimeError::NotInThread);
         }
         if KERNEL_INTERRUPTS.contains(&number) {
-            crate::runtime_error!(RuntimeError::KernelInterrupt { number });
+            crate::runtime_error!(RuntimeError::InterruptReserved { number });
         }
         let entry = &self.0[key.core.as_usize()].as_array_of_cells()[number as usize];
         // Under the interrupt lock `key` proves held: another `set` of
@@ -86,8 +86,8 @@ pub(crate) unsafe fn get_dispatched_vector(number: InterruptNumber) -> Interrupt
 }
 
 /// Set the interrupt vector for `number` on the core named by `key`.
-/// Raises `InterruptHandlerViolation` from interrupt context,
-/// `KernelInterrupt` if `number` is one of the khal's
+/// Raises `NotInThread` from interrupt context,
+/// `InterruptReserved` if `number` is one of the khal's
 /// `KERNEL_INTERRUPTS`, and `InterruptAlreadyAttached` if `number` has a
 /// vector on that core.
 pub(crate) fn set_interrupt_vector(

@@ -26,7 +26,7 @@
 //!
 //! The instance's flag marks it held. Only the core holding the global
 //! lock reaches it, so a set flag means the calling core holds this
-//! lock already: `lock` raises `RecursiveLock` and `try_lock` returns
+//! lock already: `lock` raises `LockAlreadyHeld` and `try_lock` returns
 //! `WouldBlock`. `try_lock` also returns `WouldBlock` while another
 //! core holds the global lock.
 //!
@@ -64,7 +64,7 @@ impl SpinLock {
     }
 
     /// Mask interrupts, take the global lock, and mark this lock held.
-    /// Raises `RecursiveLock` when the calling core holds it already.
+    /// Raises `LockAlreadyHeld` when the calling core holds it already.
     fn acquire(&self) {
         // SAFETY: paired with `SpinLockGuard::release`, on this core: the
         // guard is `!Send`.
@@ -74,7 +74,7 @@ impl SpinLock {
         // this acquisition pairs with.
         unsafe { acquire_global_lock() };
         if self.locked.swap(true, Ordering::Relaxed) {
-            crate::runtime_error!(RuntimeError::RecursiveLock);
+            crate::runtime_error!(RuntimeError::LockAlreadyHeld);
         }
     }
 
@@ -164,7 +164,7 @@ impl Unlock for SpinLockGuard<'_> {
 
     fn relock(&mut self) {
         if self.held {
-            crate::runtime_error!(RuntimeError::RecursiveLock);
+            crate::runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         self.lock.acquire();
         self.held = true;

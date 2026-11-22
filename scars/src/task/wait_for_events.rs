@@ -19,8 +19,8 @@ use core::task::{Context, Poll};
 /// and takes the set in one atomic step. Each poll that finds nothing
 /// re-queues the task, so the next poll cycle polls it again. A poll with
 /// a waker other than a running task's, or outside a poll cycle of that
-/// task's executor, raises `ForeignWaker`; panics on an
-/// executor without an event source.
+/// task's executor, raises `WrongWaker`, and a poll on an executor
+/// without an event source raises `WrongExecutor`.
 ///
 /// # Example
 ///
@@ -73,7 +73,7 @@ impl Future for WaitForEvents {
         let (task, executor) = task_and_executor(cx);
 
         if !executor.supports_events() {
-            panic!("WaitForEvents requires an event-handler executor");
+            crate::runtime_error!(RuntimeError::WrongExecutor);
         }
 
         // One atomic step in either mode: `any` takes whatever of the set

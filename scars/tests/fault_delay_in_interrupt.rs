@@ -1,5 +1,5 @@
 //! Calling `delay` from an interrupt handler raises
-//! `InterruptHandlerViolation`. Exercises the fault hook: the expected
+//! `NotInThread`. Exercises the fault hook: the expected
 //! fault ends the test successfully, and returning from `delay` fails
 //! it.
 //!

@@ -252,7 +252,7 @@ impl<const CORE: CoreId> NestingLock for PreemptLock<CORE> {
 unsafe fn acquire_nesting_lock_inner() -> PreemptLockRestoreState {
     match Scheduler::current_execution_context() {
         ExecutionContext::Interrupt(_current_interrupt) => {
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation)
+            crate::runtime_error!(RuntimeError::NotInThread)
         }
         ExecutionContext::Thread(current_thread) => {
             let core = CoreId::current();

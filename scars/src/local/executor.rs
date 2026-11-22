@@ -89,7 +89,10 @@ impl LocalExecutor {
     /// The executor of the calling context. Panics when the context has
     /// none.
     pub fn borrow() -> LocalExecutorHandle {
-        Self::current().expect("no executor in this context")
+        match Self::current() {
+            Some(executor) => executor,
+            None => crate::runtime_error!(RuntimeError::NoExecutor),
+        }
     }
 
     /// Park `task` on the sleep queue of the calling context's executor
@@ -122,7 +125,7 @@ impl LocalExecutor {
         let executor = Self::borrow();
 
         if let Err(BlockOnError::NotSupported) = executor.block_on(task_handle.as_raw()) {
-            panic!("block_on() is not supported in this context")
+            crate::runtime_error!(RuntimeError::NotInThread);
         }
 
         let mut output = Poll::Pending;

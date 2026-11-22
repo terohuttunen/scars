@@ -385,7 +385,7 @@ impl RawInterruptHandler {
             .swap(new_priority.into(), Ordering::SeqCst);
 
         if old_priority > new_priority.into() {
-            crate::runtime_error!(crate::fault::RuntimeError::CeilingPriorityViolation);
+            crate::runtime_error!(crate::fault::RuntimeError::CeilingBelowPriority);
         }
 
         self.update_priority();
@@ -398,8 +398,8 @@ impl RawInterruptHandler {
     }
 
     /// Set the interrupt's vector, with this handler as the vector's
-    /// context, and its priority. Raises `InterruptHandlerViolation` from
-    /// interrupt context, `KernelInterrupt` if the line is one of the
+    /// context, and its priority. Raises `NotInThread` from
+    /// interrupt context, `InterruptReserved` if the line is one of the
     /// khal's `KERNEL_INTERRUPTS`, and `InterruptAlreadyAttached` if the
     /// line has a vector on `CORE`; each leaves the line's priority
     /// unchanged.

@@ -1,5 +1,5 @@
 //! Restarting an execution-time monitor window from an interrupt handler
-//! raises `InterruptHandlerViolation`. Exercises the fault hook: the
+//! raises `NotInThread`. Exercises the fault hook: the
 //! expected fault ends the test successfully, and reaching the end
 //! without one fails it.
 //!
@@ -42,7 +42,7 @@ fn init() {
     let handler_sender = HANDLER
         .init()
         .attach(move || {
-            // Interrupt context: must raise InterruptHandlerViolation.
+            // Interrupt context: must raise NotInThread.
             TARGET.get().unwrap().restart_execution_time_monitor();
             scars_test::test_fail()
         })

@@ -1,5 +1,5 @@
 //! `block_on` on a thread executor from a thread other than its owner
-//! raises `ExecutorOwnerViolation`. Exercises the fault hook: the expected
+//! raises `WrongThread`. Exercises the fault hook: the expected
 //! fault ends the test successfully, and returning from `block_on` fails it.
 //!
 //! OWNER runs first and parks, so its executor exists while FOREIGN runs.
@@ -70,7 +70,7 @@ fn init() {
             // SAFETY: OWNER wrote the handle before parking. The handle
             // crosses threads only to show that the executor rejects it.
             let executor = unsafe { (*HANDLE.0.get()).assume_init_ref() };
-            // Not the owner: must raise ExecutorOwnerViolation.
+            // Not the owner: must raise WrongThread.
             let _ = executor.block_on(POOL.alloc().unwrap().attach(task));
             scars_test::test_fail()
         })

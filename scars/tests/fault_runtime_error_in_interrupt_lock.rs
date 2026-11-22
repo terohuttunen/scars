@@ -1,6 +1,6 @@
 //! A runtime error raised with interrupts disabled reaches the fault
 //! path as that runtime error. `init` locks an `InterruptLock` twice,
-//! which raises `RecursiveLock` while the first lock holds interrupts
+//! which raises `LockAlreadyHeld` while the first lock holds interrupts
 //! disabled. The fault hook tells a runtime error, which carries the
 //! location that raised it, from a hardware fault, which carries none.
 #![no_std]

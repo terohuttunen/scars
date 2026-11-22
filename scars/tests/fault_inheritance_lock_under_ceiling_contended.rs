@@ -1,5 +1,5 @@
 //! A thread holding a scoped ceiling lock that locks a contended
-//! inheritance lock raises `InheritanceLockNotAllowed`, as an
+//! inheritance lock raises `InheritanceLockUnderCeiling`, as an
 //! uncontended lock does. Exercises the fault hook: the fault ends the
 //! test successfully, and the checker fails it when none occurs.
 //!
@@ -59,7 +59,7 @@ fn init() {
         .attach(move || {
             scars::delay_until(start + Duration::from_millis(10));
             let _ceiling = Pin::static_ref(&CEILING_LOCK).lock();
-            // Must raise InheritanceLockNotAllowed.
+            // Must raise InheritanceLockUnderCeiling.
             let _guard = MUTEX.lock();
             scars_test::test_fail()
         })

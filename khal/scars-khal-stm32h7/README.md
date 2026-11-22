@@ -13,7 +13,7 @@ turns on `khal-stm32h7` and selects the chip's PAC.
 | --- | --- |
 | TIM2 (32-bit) | Low word of the monotonic clock; its CC1 compare is the kernel alarm |
 | TIM3 (16-bit) | Bits 32 to 47 of the clock, counting TIM2's update events; its CCR1 holds the alarm's high word |
-| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0 |
 | BASEPRI | The interrupt threshold |

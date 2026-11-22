@@ -43,7 +43,7 @@ pub mod timers;
 mod work_queue;
 use crate::cell::{LockedCell, LockedRefCell, RefMut};
 use crate::events::raw::RawEventHandler;
-use crate::fault::{KernelPanic, RuntimeError, handle_runtime_error, kernel_panic};
+use crate::fault::{KernelPanic, RuntimeError, kernel_panic, runtime_error};
 use crate::interrupt::{
     RawInterruptHandler, current_interrupt, in_interrupt, set_ceiling_threshold,
 };
@@ -597,7 +597,7 @@ impl Scheduler {
     /// changed: a ready thread at its new band, a blocked thread at its
     /// new ceiling rank and its new wait-list rank. Pends a yield when
     /// the ready queue's head outranks the current thread. Raises
-    /// `RecursiveLock` from inside a scheduler borrow.
+    /// `LockAlreadyHeld` from inside a scheduler borrow.
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn thread_priority_changed<'key>(
         pkey: CorePreemptLockKey<'key>,
@@ -649,7 +649,7 @@ impl Scheduler {
 
     /// Request a reschedule of `kind` on the calling core. Any context.
     /// Pends the service call when the preempt lock is free; a held
-    /// lock's release pends it. Raises `BlockingForbidden` for
+    /// lock's release pends it. Raises `BlockedUnderLock` for
     /// `RESCHEDULE_KIND_BLOCK_CURRENT` while the lock is held, the
     /// threshold is raised or interrupts are disabled, each of which
     /// holds off the service call.
@@ -660,7 +660,7 @@ impl Scheduler {
                 || hal::get_interrupt_threshold().is_some()
                 || !hal::interrupt_status())
         {
-            crate::runtime_error!(RuntimeError::BlockingForbidden);
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
 
         let scheduler = Scheduler::instance();
@@ -810,16 +810,16 @@ impl Scheduler {
     }
 
     /// Block the current thread until `wakeup_time`. Runs in the
-    /// syscall handler. Raises `BlockingForbidden` when the calling
+    /// syscall handler. Raises `BlockedUnderLock` when the calling
     /// thread holds the preempt lock or an interrupt ceiling and
-    /// `IdleThreadSuspend` from the idle thread.
+    /// `IdleThreadBlocked` from the idle thread.
     pub(crate) fn delay_thread_until(wakeup_time: Instant) {
         if Self::pin_instance()
             .raw_pin()
             .try_with(|pkey, raw| raw.delay_thread_until(pkey, wakeup_time))
             .is_err()
         {
-            crate::runtime_error!(RuntimeError::BlockingForbidden);
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
     }
 }
@@ -844,25 +844,25 @@ impl Scheduler {
 
     /// Record `deadline` for the current thread's next drain-driven
     /// block; `block_current` takes it. Thread context; raises
-    /// `InterruptHandlerViolation` from an interrupt handler.
+    /// `NotInThread` from an interrupt handler.
     pub(crate) fn set_current_pending_block_deadline(deadline: Option<Instant>) {
         CorePreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t.set_pending_block_deadline(pkey, deadline),
             ExecutionContext::Interrupt(_) => {
-                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(RuntimeError::NotInThread);
             }
         });
     }
 
     /// Unlink the current thread from the wait list it armed on and
     /// clear the arm, for an arm abandoned without a block. Thread
-    /// context; raises `InterruptHandlerViolation` from an interrupt
+    /// context; raises `NotInThread` from an interrupt
     /// handler. Returns for an unarmed thread. The wake paths disarm
     /// the arms they consume.
     pub(crate) fn disarm_current_wait() {
         CorePreemptLock::with(|pkey| {
             let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
-                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(RuntimeError::NotInThread);
             };
             let Some(handle) = thread.wait_queue(pkey) else {
                 return;
@@ -879,7 +879,7 @@ impl Scheduler {
 
     /// Take the current thread's timed-out flag: `Err(TimedOut)` when
     /// the timer ended its last block. Thread context; raises
-    /// `InterruptHandlerViolation` from an interrupt handler.
+    /// `NotInThread` from an interrupt handler.
     pub(crate) fn take_last_wait_timed_out() -> Result<(), TimedOut> {
         CorePreemptLock::with(|pkey| match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => {
@@ -890,15 +890,15 @@ impl Scheduler {
                 }
             }
             ExecutionContext::Interrupt(_) => {
-                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(RuntimeError::NotInThread);
             }
         })
     }
 
     /// Wait for events on the current thread. Runs in the syscall
-    /// handler. Raises `BlockingForbidden` when the calling thread
+    /// handler. Raises `BlockedUnderLock` when the calling thread
     /// holds the preempt lock, or an interrupt ceiling when the wait
-    /// may suspend, and `IdleThreadSuspend` from the idle thread when
+    /// may suspend, and `IdleThreadBlocked` from the idle thread when
     /// the wait may suspend.
     pub(crate) fn wait_current_thread_event_isr(
         wait_events: *mut crate::WaitEvents,
@@ -912,13 +912,13 @@ impl Scheduler {
             })
             .is_err()
         {
-            crate::runtime_error!(RuntimeError::BlockingForbidden);
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
     }
 }
 
 /// Print every thread of the calling core. Any context outside a
-/// scheduler borrow; raises `RecursiveLock` inside one.
+/// scheduler borrow; raises `LockAlreadyHeld` inside one.
 #[allow(dead_code)]
 pub fn print_threads() {
     println!("NAME       PRI  STATUS ENTRY");

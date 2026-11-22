@@ -23,7 +23,7 @@
 //!
 //! The blocking operations run in thread context only and block
 //! without bound; `Notify::arm` raises
-//! `RuntimeError::InterruptHandlerViolation` from an interrupt
+//! `RuntimeError::NotInThread` from an interrupt
 //! handler. The async operations run on any SCARS executor. Every
 //! operation acquires `L` in the context it runs in, which bounds the
 //! choice of `L` by the contexts of the two sides. A task on a thread

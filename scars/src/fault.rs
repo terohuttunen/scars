@@ -31,7 +31,7 @@ macro_rules! runtime_error {
     ($kind:expr) => {{
         #[allow(unused)]
         use $crate::fault::RuntimeError;
-        $crate::fault::handle_runtime_error(&$kind);
+        $crate::fault::runtime_error(&$kind);
     }};
 }
 
@@ -82,6 +82,11 @@ pub enum KernelPanic {
     #[fault("Interrupt {number} enabled with no handler attached")]
     HandlerNotAttached { number: u16 },
 
+    /// A thread started from a state other than `Created`. Only the
+    /// thread builder's `start`, which consumes the builder, starts a
+    /// thread.
+    ThreadAlreadyStarted,
+
     /// A task cell's lifecycle transition from a state other than
     /// `expected`; `found` is the state the cell holds.
     #[fault("Task state {found} where the transition requires {expected}")]
@@ -98,55 +103,36 @@ pub enum KernelPanic {
     WaitListDropped,
 }
 
-/// Runtime errors are errors that can happen at runtime, and are not
-/// related to the kernel or hardware. They are caused by incorrect usage
-/// of the kernel API by the application.
+/// A misuse of the kernel API by the application, raised in the context
+/// that made the call.
 #[derive(Fault)]
 pub enum RuntimeError {
-    /// Attempt to block the idle thread, which must stay ready so the
-    /// core always has a thread to run. Raised by every blocking wait
-    /// and delay reached from the idle thread, `init` included.
-    IdleThreadSuspend,
+    /// A blocking wait or delay from the idle thread, `init` included.
+    /// The idle thread stays ready so the core always has a thread to
+    /// run.
+    IdleThreadBlocked,
 
-    /// Attempt to access mutex from a thread with higher than mutex ceiling
-    /// priority.
-    CeilingPriorityViolation,
+    /// An operation that runs in a thread, called from an interrupt
+    /// handler or an event handler.
+    NotInThread,
 
-    /// Attempt to release lock from different task than from where it was
-    /// acquired.
-    LockOwnerViolation,
+    /// A block while holding the preempt lock, or a wait, delay or yield
+    /// with interrupts disabled or an interrupt ceiling held. The preempt
+    /// lock holds off the service call that commits a block, and disabled
+    /// interrupts or an interrupt ceiling mask it; a thread switch away
+    /// from their holder restores the incoming thread's threshold and
+    /// interrupt enable, which admit the interrupts they mask.
+    BlockedUnderLock,
 
-    /// Locks cannot be locked recursively
-    RecursiveLock,
+    /// A ceiling lock taken by a context whose priority is above the
+    /// lock's ceiling.
+    CeilingBelowPriority,
 
-    /// Forbidden operation in interrupt handler
-    InterruptHandlerViolation,
+    /// A lock released by a context other than the one that holds it.
+    LockNotOwned,
 
-    /// An interrupt taken on a line with no handler attached: the line
-    /// was enabled at the interrupt controller other than through an
-    /// attached handler.
-    #[fault("Interrupt {number} has no handler attached")]
-    UnattachedInterrupt { number: u16 },
-
-    /// Attempt to attach an interrupt handler to a line that has a
-    /// handler attached on the handler's core.
-    #[fault("Interrupt {number} already has a handler attached")]
-    InterruptAlreadyAttached { number: u16 },
-
-    /// Attempt to attach an interrupt handler to a line the khal
-    /// dispatches to the kernel itself, one of
-    /// `InterruptController::KERNEL_INTERRUPTS`.
-    #[fault("Interrupt {number} is the kernel's")]
-    KernelInterrupt { number: u16 },
-
-    /// Attempt to block while holding the preempt lock, or to wait,
-    /// delay or yield with interrupts disabled or an interrupt ceiling
-    /// held. The preempt lock holds off the service call that commits a
-    /// block, and disabled interrupts or an interrupt ceiling mask it; a
-    /// thread switch away from their holder restores the incoming
-    /// thread's threshold and interrupt enable, which admit the
-    /// interrupts they mask.
-    BlockingForbidden,
+    /// A lock taken by the context that holds it.
+    LockAlreadyHeld,
 
     /// An interrupt handler or an event handler returned holding a scoped
     /// ceiling lock, an interrupt lock or a spin lock: a guard it forgot
@@ -157,60 +143,93 @@ pub enum RuntimeError {
     /// masked with no context to release it.
     LockHeldAtHandlerReturn,
 
-    /// Attempt to use ceiling locking in idle task
+    /// A ceiling lock taken in the idle thread, `init` included.
     IdleThreadCeilingLock,
 
-    /// Attempt to lock an inheritance lock in the idle thread, and so in
-    /// `init`. The idle thread is never queued, so a waiter's boost
-    /// cannot raise it.
+    /// An inheritance lock taken in the idle thread, `init` included. The
+    /// idle thread is never queued, so a waiter's boost cannot raise it.
     #[cfg(feature = "priority-inheritance")]
     IdleThreadInheritanceLock,
+
+    /// An inheritance lock taken by a thread that holds a ceiling lock.
+    #[cfg(feature = "priority-inheritance")]
+    InheritanceLockUnderCeiling,
+
+    /// A ceiling lock taken by a thread that holds an inheritance lock.
+    /// Priority inheritance can boost the holder above the ceiling lock's
+    /// ceiling, which breaks the immediate ceiling protocol's
+    /// `priority <= ceiling` invariant.
+    #[cfg(feature = "priority-inheritance")]
+    CeilingLockUnderInheritance,
+
+    /// An interrupt taken on a line with no handler attached: the line
+    /// was enabled at the interrupt controller other than through an
+    /// attached handler.
+    #[fault("Interrupt {number} has no handler attached")]
+    InterruptNotAttached { number: u16 },
+
+    /// An interrupt handler attached to a line that has a handler
+    /// attached on the handler's core.
+    #[fault("Interrupt {number} already has a handler attached")]
+    InterruptAlreadyAttached { number: u16 },
+
+    /// An interrupt handler attached to a line the khal dispatches to the
+    /// kernel itself, one of `InterruptController::KERNEL_INTERRUPTS`.
+    #[fault("Interrupt {number} is reserved for the kernel")]
+    InterruptReserved { number: u16 },
+
+    /// A thread, lock or other core-bound object used from a core other
+    /// than the one its `CORE` parameter names.
+    WrongCore,
+
+    /// An executor-bound async primitive used from an executor other
+    /// than the one it is bound to, or `WaitForEvents` polled on an
+    /// executor without events.
+    WrongExecutor,
+
+    /// A future that queues its task, such as `Sleep` or a `Notify`
+    /// wait, polled with a waker other than a running task's, such as
+    /// `Waker::noop()`, a waker a combinator built or a clone that
+    /// outlived its task, or with a task's waker outside a poll cycle of
+    /// that task's executor.
+    WrongWaker,
+
+    /// A thread executor driven from a thread other than the one that
+    /// owns it.
+    WrongThread,
+
+    /// A thread claiming a `ThreadExecutor` while it polls another one.
+    ThreadExecutorAlreadySet,
+
+    /// An executor polled from inside one of its own polls, such as
+    /// `block_on` called from a task it is running.
+    ExecutorReentered,
+
+    /// A `LocalExecutor` call from a context that has no executor.
+    NoExecutor,
+
+    /// A join of a task on the thread executor the calling thread drives
+    /// itself: the task cannot run while the thread waits for it.
+    JoinOwnExecutor,
+
+    /// A `JoinHandle` polled or joined after its output was taken.
+    PolledAfterCompletion,
 
     /// An async callee dropped an accepted rendezvous call before
     /// replying; its caller waits for a result nothing produces.
     #[cfg(feature = "async")]
     RendezvousAbandoned,
 
-    /// Inheritance locks may not be acquired while holding any ceiling locks.
-    #[cfg(feature = "priority-inheritance")]
-    InheritanceLockNotAllowed,
+    /// A borrow that conflicts with one held on a `RefCell`,
+    /// `PinRefCell`, `LockedRefCell` or local storage entry: a shared
+    /// borrow while it is borrowed exclusively, an exclusive borrow or a
+    /// `LocalStorage::remove` while it is borrowed, or a shared borrow
+    /// count past `isize::MAX`.
+    BorrowConflict,
 
-    /// Ceiling locks may not be acquired while holding any inheritance
-    /// locks. Mirror of [`RuntimeError::InheritanceLockNotAllowed`]:
-    /// priority inheritance can boost the holder above the ceiling
-    /// lock's ceiling, breaking the immediate-ceiling protocol's
-    /// `priority <= ceiling` invariant, so the two protocols may not be
-    /// held simultaneously.
-    #[cfg(feature = "priority-inheritance")]
-    CeilingLockNotAllowed,
-
-    /// Attempt to access a thread or lock from a core other than the one
-    /// it was bound to via its `CORE` const-generic parameter.
-    WrongCore,
-
-    /// Attempt to use an executor-bound async primitive from an executor
-    /// other than the one it is bound to.
-    #[cfg(feature = "async")]
-    WrongExecutor,
-
-    /// Attempt to poll a future that queues its task, such as `Sleep` or
-    /// a `Notify` wait, with a waker other than a running task's, such as
-    /// `Waker::noop()`, a waker a combinator built or a clone that
-    /// outlived its task, or with a task's waker outside a poll cycle of
-    /// that task's executor.
-    ForeignWaker,
-
-    /// Attempt to drive a thread executor from a thread other than the one
-    /// that owns it.
-    ExecutorOwnerViolation,
-
-    /// Attempt to poll an executor from inside one of its own polls, such
-    /// as `block_on` called from a task it is running.
-    ExecutorReentered,
-
-    /// Attempt to join a task on the thread executor the calling thread
-    /// drives itself: the task cannot run while the thread waits for it.
-    JoinOwnExecutor,
+    /// A local storage entry linked for a type the storage holds an entry
+    /// of. Local storage is indexed by type.
+    LocalStorageDuplicate,
 
     /// A `Duration` or `Instant` operation whose result falls outside its
     /// type: a difference below zero, a sum, product or quotient past the
@@ -222,7 +241,7 @@ pub enum RuntimeError {
 /// Report `error` through the fault path with the caller's location.
 /// Any context.
 #[track_caller]
-pub fn handle_runtime_error(error: &dyn Fault) -> ! {
+pub fn runtime_error(error: &dyn Fault) -> ! {
     let info = FaultInfo {
         error,
         location: Some(Location::caller()),

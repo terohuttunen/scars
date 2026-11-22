@@ -89,18 +89,18 @@ impl RawThreadExecutor {
     ///
     /// The queues are the owning thread's alone, and `notify` targets that
     /// thread. Raises
-    /// [`RuntimeError::ExecutorOwnerViolation`](crate::fault::RuntimeError::ExecutorOwnerViolation)
+    /// [`RuntimeError::WrongThread`](crate::fault::RuntimeError::WrongThread)
     /// from another thread and
-    /// [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// from an interrupt handler.
     fn block_on(&'static self, task_handle: &RawTaskHandle) {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(thread) if self.owns(thread) => {}
             ExecutionContext::Thread(_) => {
-                crate::runtime_error!(RuntimeError::ExecutorOwnerViolation);
+                crate::runtime_error!(RuntimeError::WrongThread);
             }
             ExecutionContext::Interrupt(_) => {
-                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(RuntimeError::NotInThread);
             }
         }
 
@@ -252,12 +252,12 @@ impl ThreadExecutor {
     /// Claim the executor for the calling thread, which is the thread
     /// that polls it and resolves it through
     /// [`LocalExecutor`](crate::local::LocalExecutor), and return its
-    /// builder. Thread context only; panics from an interrupt handler, on
-    /// a second call, and on a thread that claimed another
-    /// `ThreadExecutor`.
+    /// builder. Thread context only: raises `RuntimeError::NotInThread`
+    /// from an interrupt handler and `ThreadExecutorAlreadySet` on a thread
+    /// that claimed another `ThreadExecutor`; panics on a second call.
     pub fn init(&'static self) -> ThreadExecutorBuilder {
-        // SAFETY: `ThreadRef::current` states no contract. It panics
-        // outside a thread.
+        // SAFETY: `ThreadRef::current` states no contract. It raises
+        // `NotInThread` outside a thread.
         let thread = unsafe { ThreadRef::current() };
         let this: *mut RawThreadExecutor = self.raw.take();
         // SAFETY: `this` is the executor just claimed from its static
@@ -312,9 +312,9 @@ impl ThreadExecutorHandle {
 
     /// Drive `task_handle` to completion and return its output. Blocks the
     /// owning thread between poll cycles. Raises
-    /// [`RuntimeError::ExecutorOwnerViolation`](crate::fault::RuntimeError::ExecutorOwnerViolation)
+    /// [`RuntimeError::WrongThread`](crate::fault::RuntimeError::WrongThread)
     /// from another thread and
-    /// [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// from an interrupt handler.
     pub fn block_on<F: Future>(&self, task_handle: TaskHandle<F>) -> F::Output {
         let mut output = Poll::Pending;

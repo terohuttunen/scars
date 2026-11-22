@@ -30,7 +30,7 @@ handlers and event handlers.
 
 `TIMER0_IRQ_0`, `TIMER0_IRQ_1` and `SIO_IRQ_BELL` are listed in
 `KERNEL_INTERRUPTS`: attaching a handler to one raises
-`RuntimeError::KernelInterrupt`.
+`RuntimeError::InterruptReserved`.
 
 ## Clock and alarm
 

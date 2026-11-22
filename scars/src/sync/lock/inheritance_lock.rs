@@ -46,7 +46,7 @@ impl CoreInheritanceLock {
     unsafe fn acquire_lock_unchecked(self: Pin<&Self>) {
         let ExecutionContext::Thread(current_thread) = Scheduler::current_execution_context()
         else {
-            runtime_error!(RuntimeError::InterruptHandlerViolation)
+            runtime_error!(RuntimeError::NotInThread)
         };
 
         loop {
@@ -60,7 +60,7 @@ impl CoreInheritanceLock {
                 // holding a ceiling holds the scheduler off every thread at
                 // or below it, the owner included.
                 if current_thread.held_ceiling(pkey).is_some() {
-                    runtime_error!(RuntimeError::InheritanceLockNotAllowed);
+                    runtime_error!(RuntimeError::InheritanceLockUnderCeiling);
                 }
                 match self.owner.take_ownership(current_thread) {
                     Ok(_) => {
@@ -100,7 +100,7 @@ impl CoreInheritanceLock {
     unsafe fn try_acquire_lock_unchecked(self: Pin<&Self>) -> TryLockResult<()> {
         let ExecutionContext::Thread(current_thread) = Scheduler::current_execution_context()
         else {
-            runtime_error!(RuntimeError::InterruptHandlerViolation)
+            runtime_error!(RuntimeError::NotInThread)
         };
 
         // Ownership and the owner's lock list move together, as in
@@ -111,7 +111,7 @@ impl CoreInheritanceLock {
                 runtime_error!(RuntimeError::IdleThreadInheritanceLock);
             }
             if current_thread.held_ceiling(pkey).is_some() {
-                runtime_error!(RuntimeError::InheritanceLockNotAllowed);
+                runtime_error!(RuntimeError::InheritanceLockUnderCeiling);
             }
             match self.owner.take_ownership(current_thread) {
                 Ok(_) => {
@@ -128,7 +128,7 @@ impl CoreInheritanceLock {
     fn release_lock(self: Pin<&Self>) {
         let ExecutionContext::Thread(current_thread) = Scheduler::current_execution_context()
         else {
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            crate::runtime_error!(RuntimeError::NotInThread);
         };
 
         CorePreemptLock::with(|pkey| {
@@ -249,7 +249,7 @@ impl Unlock for CoreInheritanceLockGuard {
 
     fn relock(&mut self) {
         if self.held {
-            runtime_error!(RuntimeError::RecursiveLock);
+            runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         // The guard is `!Send`, so this runs on the lock's core.
         unsafe { self.lock.acquire_lock_unchecked() };
@@ -274,7 +274,7 @@ impl Unlock for CoreInheritanceLockGuard {
 /// `WrongCore` on another core; [`lock_core`](Self::lock_core) and
 /// [`try_lock_core`](Self::try_lock_core) take that token. Each raises
 /// `IdleThreadInheritanceLock` from the idle thread, and so from `init`,
-/// and `InheritanceLockNotAllowed` for a thread holding a ceiling lock
+/// and `InheritanceLockUnderCeiling` for a thread holding a ceiling lock
 /// or inside a ceiling section, whether the lock is free or held.
 ///
 /// The lock is `'static`: it is linked into its holder's lock list
@@ -401,7 +401,7 @@ impl<const CORE: CoreId> Unlock for InheritanceLockGuard<CORE> {
 
     fn relock(&mut self) {
         if self.held {
-            runtime_error!(RuntimeError::RecursiveLock);
+            runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         // The guard is `!Send`, so this runs on CORE.
         unsafe { self.lock.acquire_lock_unchecked() };
@@ -435,7 +435,7 @@ impl AtomicOwner {
             .map(|_| ())
             .map_err(|owner| {
                 if owner == current_thread {
-                    crate::runtime_error!(RuntimeError::RecursiveLock);
+                    crate::runtime_error!(RuntimeError::LockAlreadyHeld);
                 }
                 unsafe { Pin::new_unchecked(&*owner) }
             })
@@ -444,14 +444,14 @@ impl AtomicOwner {
     pub(crate) fn release_ownership(&self, current_thread: Pin<&'static RawThread>) {
         let current_thread = current_thread.get_ref() as *const _ as *mut _;
         if self.owner.load(Ordering::Relaxed) != current_thread {
-            crate::runtime_error!(RuntimeError::LockOwnerViolation);
+            crate::runtime_error!(RuntimeError::LockNotOwned);
         }
 
         self.owner.store(core::ptr::null_mut(), Ordering::Release);
     }
 
     /// Whether `current_thread` holds the lock and may release it.
-    /// `false` when the lock is free. Raises `LockOwnerViolation` when
+    /// `false` when the lock is free. Raises `LockNotOwned` when
     /// another thread holds it, ahead of `inheritance_lock_released`,
     /// whose lock-list membership assert would otherwise fire first.
     pub(crate) fn owned_by_current(&self, current_thread: Pin<&'static RawThread>) -> bool {
@@ -460,7 +460,7 @@ impl AtomicOwner {
             return false;
         }
         if owner != current_thread.get_ref() as *const _ as *mut _ {
-            crate::runtime_error!(RuntimeError::LockOwnerViolation);
+            crate::runtime_error!(RuntimeError::LockNotOwned);
         }
         true
     }

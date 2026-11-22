@@ -32,24 +32,24 @@ pub const SYSCALL_ID_WAIT_EVENT_UNTIL: usize = 4;
 #[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_DELAY_UNTIL: usize = 5;
 
-/// Raise `InterruptHandlerViolation` from an interrupt handler and
-/// `BlockingForbidden` with interrupts disabled or the threshold
+/// Raise `NotInThread` from an interrupt handler and
+/// `BlockedUnderLock` with interrupts disabled or the threshold
 /// raised, which a thread's interrupt ceiling raises. Every wait, delay
 /// and yield checks its caller with this before its syscall.
 #[cfg(feature = "multithreading")]
 fn check_wait_context() {
     if in_interrupt() {
-        crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+        crate::runtime_error!(RuntimeError::NotInThread);
     }
     if !hal::interrupt_status() || hal::get_interrupt_threshold().is_some() {
-        crate::runtime_error!(RuntimeError::BlockingForbidden);
+        crate::runtime_error!(RuntimeError::BlockedUnderLock);
     }
 }
 
 /// Switch to a ready thread at or above the calling thread's priority.
 /// Thread only, with interrupts enabled and the threshold unmasked;
-/// raises `InterruptHandlerViolation` from an interrupt handler and
-/// `BlockingForbidden` otherwise.
+/// raises `NotInThread` from an interrupt handler and
+/// `BlockedUnderLock` otherwise.
 #[cfg(feature = "multithreading")]
 pub fn thread_yield() {
     check_wait_context();
@@ -59,8 +59,8 @@ pub fn thread_yield() {
 
 /// Wait for the events `wait_events` names. Thread only, with
 /// interrupts enabled and the threshold unmasked; raises
-/// `InterruptHandlerViolation` from an interrupt handler and
-/// `BlockingForbidden` otherwise.
+/// `NotInThread` from an interrupt handler and
+/// `BlockedUnderLock` otherwise.
 ///
 /// # Safety
 /// `wait_events` points at a live `WaitEvents` that nothing else
@@ -117,8 +117,8 @@ pub fn delay(duration: Duration) {
 
 /// Block the calling thread until `time`. Thread only, with interrupts
 /// enabled and the threshold unmasked; raises
-/// `InterruptHandlerViolation` from an interrupt handler and
-/// `BlockingForbidden` otherwise.
+/// `NotInThread` from an interrupt handler and
+/// `BlockedUnderLock` otherwise.
 #[cfg(feature = "multithreading")]
 pub fn delay_until(time: Instant) {
     check_wait_context();

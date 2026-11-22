@@ -910,6 +910,44 @@ name = "rendezvous_async"
 harness = false
 required-features = ["async", "multithreading"]
 
+[[test]]
+name = "fault_local_storage_duplicate"
+harness = false
+
+[[test]]
+name = "fault_local_storage_borrow_conflict"
+harness = false
+
+[[test]]
+name = "fault_no_executor"
+harness = false
+required-features = ["async"]
+
+[[test]]
+name = "fault_block_on_in_event_handler"
+harness = false
+required-features = ["async"]
+
+[[test]]
+name = "fault_thread_executor_init_in_handler"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "fault_thread_executor_already_set"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "fault_join_handle_polled_after_completion"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
+name = "fault_wait_for_events_on_thread_executor"
+harness = false
+required-features = ["async", "multithreading"]
+
 [[bench]]
 name = "sched"
 harness = false

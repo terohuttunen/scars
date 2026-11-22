@@ -95,7 +95,7 @@ impl ThreadRef {
     /// [`time::execution_time`](crate::time::execution_time). Thread context on the
     /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn restart_execution_time_monitor(&self) {
@@ -107,7 +107,7 @@ impl ThreadRef {
     /// monitoring. Thread context on the
     /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn cancel_execution_time_monitor(&self) {
@@ -119,7 +119,7 @@ impl ThreadRef {
     /// window; zero before the first. Thread context on the
     /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn wcet(&self) -> crate::time::Duration {
@@ -130,7 +130,7 @@ impl ThreadRef {
     /// Clear [`wcet`](Self::wcet). Thread context on the
     /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn reset_wcet(&self) {
@@ -143,10 +143,14 @@ impl ThreadRef {
         unsafe { self.0.as_ref() }
     }
 
+    /// The calling thread. Raises `RuntimeError::NotInThread` from an
+    /// interrupt handler or an event handler.
     pub unsafe fn current() -> ThreadRef {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(ctx) => ThreadRef::new_from_pin(ctx),
-            ExecutionContext::Interrupt(_) => panic!("No current thread"),
+            ExecutionContext::Interrupt(_) => {
+                crate::runtime_error!(RuntimeError::NotInThread);
+            }
         }
     }
 }

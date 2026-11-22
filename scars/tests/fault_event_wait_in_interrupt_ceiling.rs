@@ -1,5 +1,5 @@
 //! `WaitEvents::wait_until` inside an interrupt-ceiling section raises
-//! `BlockingForbidden`: the switch away from the holder restores the
+//! `BlockedUnderLock`: the switch away from the holder restores the
 //! incoming thread's threshold, which admits the interrupts the section
 //! masks. Exercises the fault hook: the expected fault ends the test
 //! successfully, and returning from the wait fails it.

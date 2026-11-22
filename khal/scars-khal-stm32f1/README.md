@@ -12,7 +12,7 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 | TIM2 (16-bit) | Bits 0 to 15 of the monotonic clock; its CC1 compare is the kernel alarm |
 | TIM3 (16-bit) | Bits 16 to 31 of the clock, counting TIM2's update events |
 | TIM4 (16-bit) | Bits 32 to 47 of the clock, counting TIM3's update events |
-| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | The interrupt threshold |

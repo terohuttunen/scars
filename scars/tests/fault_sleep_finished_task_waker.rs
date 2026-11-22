@@ -1,5 +1,5 @@
 //! Polling a `Sleep` with the waker of a finished task raises
-//! `ForeignWaker`. A task awaits a task that completes on its first poll,
+//! `WrongWaker`. A task awaits a task that completes on its first poll,
 //! then polls a pending `Sleep` with the finished task's waker, taken
 //! from its handle before the spawn, while the executor still holds the
 //! finished task's cell. The fault hook tells a runtime error, which
@@ -30,7 +30,7 @@ fn sleeper(finished: JoinHandle<()>, waker: Waker) -> SleeperF {
     async move {
         finished.await;
         let mut sleep = pin!(Sleep::sleep(Duration::from_secs(1)));
-        // A waker of a finished task: must raise ForeignWaker.
+        // A waker of a finished task: must raise WrongWaker.
         let _ = sleep.as_mut().poll(&mut Context::from_waker(&waker));
         scars_test::test_fail()
     }

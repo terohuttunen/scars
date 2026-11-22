@@ -9,19 +9,15 @@ pub struct BorrowRef<'a>(pub &'a Cell<BorrowFlag>);
 impl<'a> BorrowRef<'a> {
     pub(crate) fn new_mutable(flag: &'a Cell<BorrowFlag>) -> BorrowRef<'a> {
         if flag.get() != 0 {
-            panic!("already borrowed");
+            crate::runtime_error!(RuntimeError::BorrowConflict);
         }
         flag.set(-1);
         BorrowRef(flag)
     }
 
     pub(crate) fn new_immutable(flag: &'a Cell<BorrowFlag>) -> BorrowRef<'a> {
-        if flag.get() < 0 {
-            panic!("already borrowed mutably");
-        }
-
-        if flag.get() == isize::MAX {
-            panic!("overflow");
+        if flag.get() < 0 || flag.get() == isize::MAX {
+            crate::runtime_error!(RuntimeError::BorrowConflict);
         }
 
         flag.set(flag.get() + 1);

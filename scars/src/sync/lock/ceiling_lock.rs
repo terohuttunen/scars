@@ -18,7 +18,7 @@
 //! behind such a lock is shared between the two kinds of context
 //! without a wait on either side, which no blocking mutex offers a
 //! handler. A thread inside an interrupt-ceiling section does not
-//! block: its delays, waits and yields raise `BlockingForbidden`.
+//! block: its delays, waits and yields raise `BlockedUnderLock`.
 //!
 //! Two forms enter a ceiling:
 //!
@@ -40,11 +40,11 @@
 //! core once at entry through a [`CoreToken<CORE>`]. See the
 //! [`lock`](super) module for the rule.
 //!
-//! Errors, each a `RuntimeError`: `CeilingPriorityViolation` for a
+//! Errors, each a `RuntimeError`: `CeilingBelowPriority` for a
 //! caller above the ceiling, `IdleThreadCeilingLock` from the idle
-//! thread, `CeilingLockNotAllowed` from a thread holding an inheritance
-//! lock, `RecursiveLock` for a holder acquiring again,
-//! `LockOwnerViolation` for a release by another context,
+//! thread, `CeilingLockUnderInheritance` from a thread holding an inheritance
+//! lock, `LockAlreadyHeld` for a holder acquiring again,
+//! `LockNotOwned` for a release by another context,
 //! `LockHeldAtHandlerReturn` for an interrupt or event handler returning
 //! with a scoped guard held, and `WrongCore`. A scoped acquisition and
 //! release are O(n) in the locks the holder already holds, for the
@@ -129,7 +129,7 @@ use core::pin::Pin;
 /// with them, so no thread switch occurs; for a thread ceiling the
 /// scheduler runs no thread at or below it. A context whose active
 /// priority is above the ceiling may not acquire the lock
-/// (`CeilingPriorityViolation`), so at most one context on the core
+/// (`CeilingBelowPriority`), so at most one context on the core
 /// ever holds it, and the holder is never preempted by another
 /// candidate. The holder releases it; the idle thread may not acquire
 /// it, and a thread holding an inheritance lock may not either.
@@ -192,7 +192,7 @@ impl RawCeilingLock {
         current_interrupt: Pin<&'static RawInterruptHandler>,
     ) {
         if current_interrupt.priority() > self.ceiling_priority {
-            runtime_error!(RuntimeError::CeilingPriorityViolation);
+            runtime_error!(RuntimeError::CeilingBelowPriority);
         }
 
         // The threshold rises before the ownership write: from then on
@@ -224,7 +224,7 @@ impl RawCeilingLock {
             }
             Err(current_owner) => {
                 if current_owner == current_interrupt_ptr {
-                    runtime_error!(RuntimeError::RecursiveLock);
+                    runtime_error!(RuntimeError::LockAlreadyHeld);
                 } else {
                     kernel_panic(&KernelPanic::CeilingLockContended)
                 }
@@ -249,14 +249,14 @@ impl RawCeilingLock {
             // The thread's active priority includes every ceiling it
             // holds, so a lock below a held ceiling is rejected here.
             if current_thread.priority(pkey) > self.ceiling_priority {
-                runtime_error!(RuntimeError::CeilingPriorityViolation);
+                runtime_error!(RuntimeError::CeilingBelowPriority);
             }
 
             // A later inheritance boost could lift the thread above the
             // ceiling, so the two protocols are not combined.
             #[cfg(feature = "priority-inheritance")]
             if current_thread.holds_inheritance_lock(pkey) {
-                runtime_error!(RuntimeError::CeilingLockNotAllowed);
+                runtime_error!(RuntimeError::CeilingLockUnderInheritance);
             }
 
             // The ceiling rises before the ownership write. The preempt
@@ -290,7 +290,7 @@ impl RawCeilingLock {
                 }
                 Err(current_owner) => {
                     if current_owner == current_thread_ptr {
-                        runtime_error!(RuntimeError::RecursiveLock);
+                        runtime_error!(RuntimeError::LockAlreadyHeld);
                     } else {
                         kernel_panic(&KernelPanic::CeilingLockContended)
                     }
@@ -356,7 +356,7 @@ impl RawCeilingLock {
         // Faults here, before `ceiling_lock_released` reaches the
         // holder's lock list, whose membership assertion would fire.
         if owner != current_interrupt_ptr {
-            runtime_error!(RuntimeError::LockOwnerViolation);
+            runtime_error!(RuntimeError::LockNotOwned);
         }
 
         // The lock leaves the holder's list, and the holder's active
@@ -377,7 +377,7 @@ impl RawCeilingLock {
                 Ordering::AcqRel,
                 Ordering::Relaxed,
             )
-            .unwrap_or_else(|_| runtime_error!(RuntimeError::LockOwnerViolation));
+            .unwrap_or_else(|_| runtime_error!(RuntimeError::LockNotOwned));
 
         // The handler's floor, raised to the ceilings it still holds, is
         // the threshold to leave in force.
@@ -406,7 +406,7 @@ impl RawCeilingLock {
             // Faults here, before `ceiling_lock_released` reaches the
             // holder's lock list, whose membership assertion would fire.
             if owner != current_thread_ptr {
-                runtime_error!(RuntimeError::LockOwnerViolation);
+                runtime_error!(RuntimeError::LockNotOwned);
             }
 
             // The lock leaves the holder's list, and the holder's active
@@ -428,7 +428,7 @@ impl RawCeilingLock {
                     Ordering::AcqRel,
                     Ordering::Relaxed,
                 )
-                .unwrap_or_else(|_| runtime_error!(RuntimeError::LockOwnerViolation));
+                .unwrap_or_else(|_| runtime_error!(RuntimeError::LockNotOwned));
 
             // The thread's active priority, with this lock gone, is the
             // threshold to leave in force: a nesting section still open
@@ -442,7 +442,7 @@ impl RawCeilingLock {
         });
     }
 
-    /// Release for the executing context. Raises `LockOwnerViolation`
+    /// Release for the executing context. Raises `LockNotOwned`
     /// when another context holds the lock; a free lock is left alone.
     ///
     /// # Safety
@@ -462,14 +462,14 @@ impl RawCeilingLock {
     }
 
     /// Enter a ceiling section at `ceiling` on the calling core. Raises
-    /// `CeilingPriorityViolation` when the caller's active priority is
+    /// `CeilingBelowPriority` when the caller's active priority is
     /// above `ceiling`; the thread path raises `IdleThreadCeilingLock`
-    /// from the idle thread and `CeilingLockNotAllowed` from a thread
+    /// from the idle thread and `CeilingLockUnderInheritance` from a thread
     /// holding an inheritance lock. The returned state goes to
     /// [`release_nesting_lock`](Self::release_nesting_lock).
     pub(crate) fn acquire_nesting_lock(ceiling: Priority) -> CeilingLockRestoreState {
         Self::try_acquire_nesting_lock(ceiling)
-            .unwrap_or_else(|_| runtime_error!(RuntimeError::CeilingPriorityViolation))
+            .unwrap_or_else(|_| runtime_error!(RuntimeError::CeilingBelowPriority))
     }
 
     /// [`acquire_nesting_lock`](Self::acquire_nesting_lock), returning
@@ -502,7 +502,7 @@ impl RawCeilingLock {
                 // a ceiling violation.
                 #[cfg(feature = "priority-inheritance")]
                 if current_thread.holds_inheritance_lock(pkey) {
-                    runtime_error!(RuntimeError::CeilingLockNotAllowed);
+                    runtime_error!(RuntimeError::CeilingLockUnderInheritance);
                 }
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
@@ -616,7 +616,7 @@ impl Unlock for RawCeilingLockGuard {
 
     fn relock(&mut self) {
         if self.held {
-            runtime_error!(RuntimeError::RecursiveLock);
+            runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         // SAFETY: as in `unlock`.
         unsafe { self.lock.acquire_scoped_lock() };

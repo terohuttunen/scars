@@ -1,5 +1,5 @@
 //! Attaching an interrupt handler to a line the khal dispatches to the
-//! kernel itself raises `KernelInterrupt` and leaves the line's priority
+//! kernel itself raises `InterruptReserved` and leaves the line's priority
 //! unchanged. Exercises the fault hook: the expected fault ends the test,
 //! successfully if the priority held, and a return from `attach` fails
 //! it. A khal with no such line passes.

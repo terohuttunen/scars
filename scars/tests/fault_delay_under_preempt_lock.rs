@@ -1,4 +1,4 @@
-//! A delay while holding the preempt lock raises `BlockingForbidden`:
+//! A delay while holding the preempt lock raises `BlockedUnderLock`:
 //! the syscall cannot switch the thread out while its lock holds the
 //! scheduler. Exercises the fault hook: the fault ends the test
 //! successfully, and returning from `delay` fails it.

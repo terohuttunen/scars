@@ -1,6 +1,6 @@
 //! A drain-driven block cannot commit while the preempt lock is held —
 //! the service call stays pended — so arming and then pending one must
-//! raise `BlockingForbidden` rather than returning as if it had waited.
+//! raise `BlockedUnderLock` rather than returning as if it had waited.
 //!
 //! Exercises the fault hook: the expected fault ends the test
 //! successfully, and reaching the end without one fails it.

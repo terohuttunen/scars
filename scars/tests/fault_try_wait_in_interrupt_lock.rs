@@ -1,5 +1,5 @@
 //! `WaitEvents::try_wait` inside an interrupt-lock section raises
-//! `BlockingForbidden`: no wait runs with interrupts disabled, whether
+//! `BlockedUnderLock`: no wait runs with interrupts disabled, whether
 //! or not it may suspend. Exercises the fault hook: the expected fault
 //! ends the test successfully, and returning from the wait fails it.
 #![no_std]

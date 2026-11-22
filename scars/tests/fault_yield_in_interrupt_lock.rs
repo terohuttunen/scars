@@ -1,5 +1,5 @@
 //! `thread_yield` inside an interrupt-lock section raises
-//! `BlockingForbidden`. Exercises the fault hook: the expected fault
+//! `BlockedUnderLock`. Exercises the fault hook: the expected fault
 //! ends the test successfully, and returning from the yield fails it.
 #![no_std]
 #![no_main]

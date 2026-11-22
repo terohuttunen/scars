@@ -371,7 +371,7 @@ impl<T> JoinHandle<T> {
     /// when this returns.
     ///
     /// Thread context only. Raises
-    /// [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
+    /// [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread)
     /// from an interrupt handler, and
     /// [`RuntimeError::JoinOwnExecutor`](crate::fault::RuntimeError::JoinOwnExecutor)
     /// for an unfinished task on a [`ThreadExecutor`] this thread drives:
@@ -386,11 +386,13 @@ impl<T> JoinHandle<T> {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(thread) => ThreadRef::new(thread.get_ref()),
             ExecutionContext::Interrupt(_) => {
-                crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(RuntimeError::NotInThread);
             }
         };
 
-        let raw = self.raw.take().expect("JoinHandle already joined");
+        let Some(raw) = self.raw.take() else {
+            crate::runtime_error!(RuntimeError::PolledAfterCompletion);
+        };
         let waker = thread.waker();
         let mut waited = false;
 
@@ -432,7 +434,9 @@ impl<T> JoinHandle<T> {
     /// be woken when it does. Leaves `raw` in place; [`poll`](Future::poll)
     /// clears it once the value is out.
     pub(crate) fn try_read_output(&self, output: &mut Poll<T>, waker: &Waker) {
-        let raw = self.raw.as_ref().expect("JoinHandle already completed");
+        let Some(raw) = self.raw.as_ref() else {
+            crate::runtime_error!(RuntimeError::PolledAfterCompletion);
+        };
         // SAFETY: `T` is the output type the spawn path erased.
         unsafe { raw.try_read_output(output, waker) }
     }
@@ -456,9 +460,6 @@ impl<T> Future for JoinHandle<T> {
     type Output = T;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<Self::Output> {
-        if self.raw.is_none() {
-            panic!("JoinHandle polled after completion");
-        }
         let mut ret = Poll::Pending;
         self.try_read_output(&mut ret, cx.waker());
         if ret.is_ready() {
@@ -469,7 +470,7 @@ impl<T> Future for JoinHandle<T> {
 }
 
 /// Resolve the task being polled and its executor from the poll
-/// [`Context`]. Raises `ForeignWaker` unless `cx`'s waker is a running
+/// [`Context`]. Raises `WrongWaker` unless `cx`'s waker is a running
 /// task's ([`RawTask::waker`]) and the calling code is nested in a poll
 /// cycle of that task's executor. That cycle alone frees the task's cell,
 /// so the cell stays the task's until the caller returns.
@@ -477,7 +478,7 @@ pub(crate) fn task_and_executor<'t>(cx: &Context<'_>) -> (Pin<&'t RawTask>, Exec
     let task: &'t RawTask = RawTask::from_waker(cx.waker());
     let executor = match task.running_executor() {
         Some(executor) if executor.raw().is_polling_here() => executor,
-        _ => crate::runtime_error!(RuntimeError::ForeignWaker),
+        _ => crate::runtime_error!(RuntimeError::WrongWaker),
     };
     // SAFETY: a pool cell never moves.
     (unsafe { Pin::new_unchecked(task) }, executor)

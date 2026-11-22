@@ -42,7 +42,7 @@
 //!
 //! All access methods return `None` / `Err` if no entry of type `T` is
 //! present. A borrowing access that conflicts with a live borrow of the
-//! same `T` panics (see *Mutability*).
+//! same `T` raises `RuntimeError::BorrowConflict` (see *Mutability*).
 //!
 //! # Cell lifecycle
 //!
@@ -83,11 +83,12 @@
 //!   // c dropped here, borrow released
 //!   ```
 //!
-//! Shared borrows of one `T` nest freely. An exclusive borrow of a `T`
-//! that is borrowed, or a shared borrow of a `T` that is exclusively
-//! borrowed, panics. [`LocalStorage::remove`] takes an exclusive borrow
-//! and panics likewise; [`LocalStorage::put`] of a type that is present
-//! panics whether or not the entry is borrowed.
+//! Shared borrows of one `T` nest freely. An exclusive borrow of a `T` that
+//! is borrowed, or a shared borrow of a `T` that is exclusively borrowed,
+//! raises `RuntimeError::BorrowConflict`. [`LocalStorage::remove`] takes an
+//! exclusive borrow and raises it likewise; [`LocalStorage::put`] of a type
+//! that is present raises `RuntimeError::LocalStorageDuplicate` whether or
+//! not the entry is borrowed.
 //!
 //! For `Copy` types, [`LocalStorage::get`] returns the value by copy
 //! under a shared borrow, and [`LocalStorage::set`] /

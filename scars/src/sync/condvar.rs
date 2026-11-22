@@ -49,7 +49,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     {
         if in_interrupt() {
             // Error: cannot wait condition variable in interrupt handler
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            crate::runtime_error!(RuntimeError::NotInThread);
         }
 
         let raw = guard_raw(&mut guard);
@@ -69,7 +69,7 @@ impl<L: NestingLock> LockedCondvar<L> {
     {
         if in_interrupt() {
             // Error: cannot wait condition variable in interrupt handler
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            crate::runtime_error!(RuntimeError::NotInThread);
         }
 
         while condition(&mut *guard) {
@@ -111,7 +111,7 @@ impl<L: NestingLock> LockedCondvar<L> {
         G::Guard: Unlock,
     {
         if in_interrupt() {
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            crate::runtime_error!(RuntimeError::NotInThread);
         }
 
         let raw = guard_raw(&mut guard);
@@ -133,7 +133,7 @@ impl<L: NestingLock> LockedCondvar<L> {
         G::Guard: Unlock,
     {
         if in_interrupt() {
-            crate::runtime_error!(RuntimeError::InterruptHandlerViolation);
+            crate::runtime_error!(RuntimeError::NotInThread);
         }
 
         while condition(&mut *guard) {

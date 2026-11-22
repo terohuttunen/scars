@@ -1,4 +1,4 @@
-//! A delay inside an interrupt-lock section raises `BlockingForbidden`:
+//! A delay inside an interrupt-lock section raises `BlockedUnderLock`:
 //! the switch away from the holder runs the next thread with interrupts
 //! enabled while the section is open. Exercises the fault hook: the
 //! expected fault ends the test successfully, and returning from the

@@ -32,8 +32,8 @@ impl StorageListNode {
 /// exclusive borrow. A shared borrow (`with`, `borrow`, `get`) coexists
 /// with other shared borrows; an exclusive borrow (`with_mut`,
 /// `borrow_mut`, `set`, `replace`, `remove`) requires the value to be
-/// unborrowed. A conflicting borrow panics; an absent type reports
-/// `None` / `Err`.
+/// unborrowed. A conflicting borrow raises `RuntimeError::BorrowConflict`;
+/// an absent type reports `None` / `Err`.
 pub(crate) struct StorageListHead {
     head: Cell<*const StorageListNode>,
 }
@@ -61,15 +61,16 @@ impl StorageListHead {
     }
 
     /// Find the node keyed `key` and take a shared borrow of its value.
-    /// Panics if the value is exclusively borrowed.
+    /// Raises `RuntimeError::BorrowConflict` if the value is exclusively
+    /// borrowed.
     #[inline(never)]
     fn find_shared(&self, key: TypeId) -> Option<(*mut (), BorrowRef<'static>)> {
         let node = self.find(key)?;
         Some((node.value.get(), BorrowRef::new_immutable(&node.borrow)))
     }
 
-    /// Find the node keyed `key` and take an exclusive borrow of its
-    /// value. Panics if the value is borrowed.
+    /// Find the node keyed `key` and take an exclusive borrow of its value.
+    /// Raises `RuntimeError::BorrowConflict` if the value is borrowed.
     #[inline(never)]
     fn find_exclusive(&self, key: TypeId) -> Option<(*mut (), BorrowRef<'static>)> {
         let node = self.find(key)?;
@@ -86,7 +87,7 @@ impl StorageListHead {
         // Storage is indexed by type: a different node already mapping
         // this `TypeId` would shadow lookups and is a configuration bug.
         if self.find(node.key).is_some() {
-            panic!("LocalStorage already contains an entry of this type");
+            crate::runtime_error!(RuntimeError::LocalStorageDuplicate);
         }
         node.next.set(self.head.get());
         self.head.set(node as *const _);
@@ -94,7 +95,8 @@ impl StorageListHead {
 
     /// Walk the list and unlink the node whose key matches `key`. Clears
     /// the unlinked node's `next` pointer so it can be re-pushed later.
-    /// Panics if the node's value is borrowed.
+    /// Raises `RuntimeError::BorrowConflict` if the node's value is
+    /// borrowed.
     #[inline(never)]
     pub(super) fn unlink_by_key(&self, key: TypeId) -> Option<&'static StorageListNode> {
         let mut prev_link: &Cell<*const StorageListNode> = &self.head;
@@ -107,7 +109,7 @@ impl StorageListHead {
             let node: &'static StorageListNode = unsafe { &*cur };
             if node.key == key {
                 if node.borrow.get() != 0 {
-                    panic!("LocalStorage entry is borrowed");
+                    crate::runtime_error!(RuntimeError::BorrowConflict);
                 }
                 prev_link.set(node.next.get());
                 node.next.set(core::ptr::null());
@@ -145,7 +147,8 @@ impl StorageListHead {
     }
 
     /// Read a `Copy` value out of the storage. Takes a shared borrow for
-    /// the read: panics if `T` is exclusively borrowed.
+    /// the read: raises `RuntimeError::BorrowConflict` if `T` is
+    /// exclusively borrowed.
     #[inline]
     pub fn get<T: 'static + Copy>(&self) -> Option<T> {
         let (p, _borrow) = self.find_shared(TypeId::of::<T>())?;
@@ -155,9 +158,9 @@ impl StorageListHead {
     }
 
     /// Write `val` into the stored `T`, dropping the previous value.
-    /// Returns `Err(val)` (handing the input back) if no entry of type
-    /// `T` exists. Takes an exclusive borrow for the write: panics if
-    /// `T` is borrowed.
+    /// Returns `Err(val)` (handing the input back) if no entry of type `T`
+    /// exists. Takes an exclusive borrow for the write: raises
+    /// `RuntimeError::BorrowConflict` if `T` is borrowed.
     #[inline]
     pub fn set<T: 'static>(&self, val: T) -> Result<(), T> {
         match self.find_exclusive(TypeId::of::<T>()) {
@@ -175,9 +178,9 @@ impl StorageListHead {
     }
 
     /// Write `val` into the stored `T`, returning the previous value.
-    /// Returns `Err(val)` (handing the input back) if no entry of type
-    /// `T` exists. Takes an exclusive borrow for the write: panics if
-    /// `T` is borrowed.
+    /// Returns `Err(val)` (handing the input back) if no entry of type `T`
+    /// exists. Takes an exclusive borrow for the write: raises
+    /// `RuntimeError::BorrowConflict` if `T` is borrowed.
     #[inline]
     pub fn replace<T: 'static>(&self, val: T) -> Result<T, T> {
         match self.find_exclusive(TypeId::of::<T>()) {
@@ -189,10 +192,10 @@ impl StorageListHead {
 
     /// Run `f` with shared access to the stored `T`.
     ///
-    /// The value is shared-borrowed while `f` runs: nested `get` /
-    /// `with` / `borrow` of the same type succeed, and a nested
-    /// `with_mut` / `borrow_mut` / `set` / `replace` / `remove` of the
-    /// same type panics.
+    /// The value is shared-borrowed while `f` runs: nested `get` / `with` /
+    /// `borrow` of the same type succeed, and a nested `with_mut` /
+    /// `borrow_mut` / `set` / `replace` / `remove` of the same type raises
+    /// `RuntimeError::BorrowConflict`.
     #[inline]
     pub fn with<T: 'static, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         let (p, _borrow) = self.find_shared(TypeId::of::<T>())?;
@@ -207,7 +210,8 @@ impl StorageListHead {
     /// Run `f` with exclusive mutable access to the stored `T`.
     ///
     /// The value is exclusively borrowed while `f` runs: any nested
-    /// borrowing access of the same type panics.
+    /// borrowing access of the same type raises
+    /// `RuntimeError::BorrowConflict`.
     #[inline]
     pub fn with_mut<T: 'static, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         let (p, _borrow) = self.find_exclusive(TypeId::of::<T>())?;
@@ -224,14 +228,15 @@ impl StorageListHead {
     /// Link a previously-initialized cell into this list. Consumes the
     /// handle.
     ///
-    /// Panics if a different cell already maps this `TypeId` in this list.
+    /// Raises `RuntimeError::LocalStorageDuplicate` if a different cell
+    /// already maps this `TypeId` in this list.
     #[inline]
     pub fn put<T: 'static>(&self, handle: LocalHandle<T>) {
         self.push_node(handle.into_node());
     }
 
     /// Find and unlink the entry of type `T`. Returns the owning handle.
-    /// Panics if `T` is borrowed.
+    /// Raises `RuntimeError::BorrowConflict` if `T` is borrowed.
     ///
     /// The cell stays initialized — the handle can be `put` here or into
     /// any other [`StorageListHead`].
@@ -277,10 +282,7 @@ impl StorageListHead {
     #[inline(never)]
     fn assert_slot_empty<T: 'static>(&self) {
         if self.find(TypeId::of::<T>()).is_some() {
-            panic!(
-                "LocalStorage already contains an entry of type {}",
-                core::any::type_name::<T>()
-            );
+            crate::runtime_error!(RuntimeError::LocalStorageDuplicate);
         }
     }
 

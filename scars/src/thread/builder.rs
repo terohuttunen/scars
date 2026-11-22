@@ -31,10 +31,10 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
         }
     }
 
-    /// Initialize `cell` with `init` and link it into the thread's
-    /// storage. Panics if the storage holds an entry of type `T`.
-    /// `init` runs in the calling context and its value moves to the
-    /// thread's.
+    /// Initialize `cell` with `init` and link it into the thread's storage.
+    /// Raises `RuntimeError::LocalStorageDuplicate` if the storage holds an
+    /// entry of type `T`. `init` runs in the calling context and its value
+    /// moves to the thread's.
     pub fn with_local<T: Send + 'static>(
         self,
         cell: &'static LocalCell<T>,
@@ -44,8 +44,9 @@ impl<const PRIO: Priority, F: ThreadFn> ThreadBuilder<PRIO, F> {
         self
     }
 
-    /// Take `cell` and link it into the thread's storage. Panics if the
-    /// storage holds an entry of type `T`.
+    /// Take `cell` and link it into the thread's storage. Raises
+    /// `RuntimeError::LocalStorageDuplicate` if the storage holds an entry
+    /// of type `T`.
     pub fn with_const_local<T: 'static>(self, cell: &'static ConstLocalCell<T>) -> Self {
         self.thread.local_storage.head().put_take(cell);
         self

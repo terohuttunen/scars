@@ -113,7 +113,7 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
         }
     }
 
-    /// Mask interrupts and mark the lock held. Raises `RecursiveLock` when
+    /// Mask interrupts and mark the lock held. Raises `LockAlreadyHeld` when
     /// a guard holds it already.
     ///
     /// # Safety
@@ -122,7 +122,7 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
         // SAFETY: the caller's pairing, through `release_scoped_lock`.
         unsafe { acquire_interrupt_lock_inner() };
         if self.owned.swap(true, Ordering::Relaxed) {
-            crate::runtime_error!(RuntimeError::RecursiveLock);
+            crate::runtime_error!(RuntimeError::LockAlreadyHeld);
         }
     }
 
@@ -296,7 +296,7 @@ impl<'lock, const CORE: CoreId> Unlock for InterruptLockGuard<'lock, CORE> {
 
     fn relock(&mut self) {
         if self.held {
-            crate::runtime_error!(RuntimeError::RecursiveLock);
+            crate::runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         // Re-acquire in place: `Drop` still performs the release, so
         // this must not mint a second guard.

@@ -1,5 +1,5 @@
 //! Attaching an interrupt handler from an event handler raises
-//! `InterruptHandlerViolation`. Exercises the fault hook: the expected
+//! `NotInThread`. Exercises the fault hook: the expected
 //! fault ends the test successfully, and a return from `attach` fails
 //! it.
 //!

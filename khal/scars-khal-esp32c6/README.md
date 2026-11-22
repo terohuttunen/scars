@@ -10,7 +10,7 @@ RV32IMAC hart, built on `scars-arch-riscv`. The `esp32c6` board runs it
 | --- | --- |
 | SYSTIMER counter unit 0 | The monotonic clock, 52-bit |
 | SYSTIMER comparator 0 | The kernel alarm, in target (one-shot) mode on unit 0 |
-| CPU interrupt line 1 (`ALARM_CPU_INT`) | The alarm's line, at SCARS priority 0, fed by `SYSTIMER_TARGET0_INTR` through the interrupt matrix. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| CPU interrupt line 1 (`ALARM_CPU_INT`) | The alarm's line, at SCARS priority 0, fed by `SYSTIMER_TARGET0_INTR` through the interrupt matrix. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
 | CPU interrupt controller (`PLIC_MX`) | Line enables, priorities and the threshold |
 | Interrupt matrix | Routes peripheral sources to CPU lines |
 | `mstatus.MIE` | The local lock |

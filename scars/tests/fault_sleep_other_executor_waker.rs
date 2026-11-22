@@ -1,5 +1,5 @@
 //! Polling a `Sleep` with the waker of a task whose executor polls in
-//! another context raises `ForeignWaker`. A thread parks a task on its
+//! another context raises `WrongWaker`. A thread parks a task on its
 //! executor and waits in `block_on`; a task on a second thread's
 //! executor polls a pending `Sleep` with the parked task's waker. The
 //! fault hook tells a runtime error, which carries the location that
@@ -47,7 +47,7 @@ fn sleeper(waker: &'static Waker) -> SleeperF {
     async move {
         let mut sleep = pin!(Sleep::sleep(Duration::from_secs(1)));
         // A waker of a task on the parker's executor: must raise
-        // ForeignWaker.
+        // WrongWaker.
         let _ = sleep.as_mut().poll(&mut Context::from_waker(waker));
         scars_test::test_fail()
     }

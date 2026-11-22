@@ -1,5 +1,5 @@
 //! A scoped ceiling lock with a lower ceiling than the nesting ceiling
-//! section it is taken in raises `CeilingPriorityViolation`: the
+//! section it is taken in raises `CeilingBelowPriority`: the
 //! thread's active priority inside the section is the section's
 //! ceiling, above the lock's. Exercises the fault hook: the fault ends
 //! the test successfully, and returning from `lock` fails it.
@@ -35,7 +35,7 @@ fn init() {
         .attach(|| {
             CeilingLock::<OUTER>::with(|_| {
                 // Below the active priority: must raise
-                // CeilingPriorityViolation.
+                // CeilingBelowPriority.
                 let _guard = Pin::static_ref(&INNER_LOCK).lock();
                 scars_test::test_fail()
             })

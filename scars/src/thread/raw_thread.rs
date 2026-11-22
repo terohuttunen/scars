@@ -9,6 +9,8 @@ use crate::cell::LockedCell;
 #[cfg(feature = "execution-time-monitor")]
 use crate::events::sender::EventSender;
 use crate::events::{AtomicEvents, Events, sender::EventReceiver};
+#[cfg(feature = "multithreading")]
+use crate::fault::{KernelPanic, kernel_panic};
 #[cfg(feature = "execution-time")]
 use crate::kernel::core_owned::CoreOwnedU64;
 #[cfg(any(feature = "raii-locks", feature = "priority-inheritance"))]
@@ -379,7 +381,7 @@ impl RawThread {
 
     /// Apply `op` under the preempt lock and re-aim the alarm. Thread context
     /// on the owning core: raises `WrongCore` from another core and
-    /// `InterruptHandlerViolation` from an interrupt handler.
+    /// `NotInThread` from an interrupt handler.
     #[inline(never)]
     fn run_monitor_op(self: Pin<&'static Self>, op: MonitorOp) {
         hal::check_core(self.core);
@@ -449,7 +451,8 @@ impl RawThread {
     }
 
     /// Move the thread from `Created` to `Started` and make it runnable
-    /// on its core. Panics on a second call from the thread's core.
+    /// on its core. Raises `KernelPanic::ThreadAlreadyStarted` on a second
+    /// call from the thread's core.
     ///
     /// # Safety
     /// The thread must be attached: its context and stack initialized.
@@ -472,12 +475,13 @@ impl RawThread {
         }
     }
 
-    /// `Created` to `Started`; panics on any other state. `pkey` is the
+    /// `Created` to `Started`; raises `KernelPanic::ThreadAlreadyStarted`
+    /// from any other state. `pkey` is the
     /// owning core's, which orders the write against a resume through a
     /// [`ThreadRef`] taken before the start.
     fn mark_started(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) {
         if self.state(pkey) != ThreadExecutionState::Created {
-            panic!("Cannot start thread twice");
+            kernel_panic(&KernelPanic::ThreadAlreadyStarted);
         }
         self.set_state(pkey, ThreadExecutionState::Started);
     }
@@ -667,7 +671,7 @@ impl RawThread {
     /// Whether the thread currently owns any inheritance lock. Used to
     /// reject acquiring a ceiling lock while priority inheritance is in
     /// play (the two protocols may not be combined — see
-    /// [`RuntimeError::CeilingLockNotAllowed`]).
+    /// [`RuntimeError::CeilingLockUnderInheritance`]).
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn holds_inheritance_lock<'key>(
         self: Pin<&Self>,
@@ -758,7 +762,7 @@ impl RawThread {
 
         // Priorities can only be increased.
         if old_priority > PriorityOpt::from(new_priority) {
-            crate::runtime_error!(RuntimeError::CeilingPriorityViolation);
+            crate::runtime_error!(RuntimeError::CeilingBelowPriority);
         }
 
         let raised_priority = PriorityOpt::from(new_priority).max(old_priority);
@@ -915,7 +919,8 @@ impl RawThread {
     }
 
     /// Make `executor` the one that `LocalExecutor` resolves in this
-    /// thread's context. Panics if the thread has one already.
+    /// thread's context. Raises `RuntimeError::ThreadExecutorAlreadySet`
+    /// if the thread has one already.
     ///
     /// # Safety
     /// `executor` polls on this thread, which is the calling one.
@@ -932,7 +937,7 @@ impl RawThread {
             )
             .is_err()
         {
-            panic!("A thread polls one ThreadExecutor");
+            crate::runtime_error!(RuntimeError::ThreadExecutorAlreadySet);
         }
     }
 

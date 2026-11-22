@@ -1,5 +1,5 @@
 //! Polling a `Sleep` with a waker other than a SCARS task's raises
-//! `ForeignWaker`. `init` polls a pending `Sleep` with `Waker::noop()`,
+//! `WrongWaker`. `init` polls a pending `Sleep` with `Waker::noop()`,
 //! whose data pointer is null. The fault hook tells a runtime error,
 //! which carries the location that raised it, from a hardware fault,
 //! which carries none; a return from the poll fails the test.

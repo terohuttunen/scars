@@ -601,11 +601,11 @@ impl RawTask {
         }
     }
 
-    /// The task `waker` wakes. Raises `ForeignWaker` for a waker that
+    /// The task `waker` wakes. Raises `WrongWaker` for a waker that
     /// [`waker`](Self::waker) did not build.
     pub(crate) fn from_waker(waker: &Waker) -> &'static RawTask {
         if !core::ptr::eq(waker.vtable(), &TASK_WAKER_VTABLE) {
-            crate::runtime_error!(RuntimeError::ForeignWaker);
+            crate::runtime_error!(RuntimeError::WrongWaker);
         }
         // SAFETY: the vtable is the task wakers', so `waker` built the
         // waker with a control block as its data; the block is `'static`.

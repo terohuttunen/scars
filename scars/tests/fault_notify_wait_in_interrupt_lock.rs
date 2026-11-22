@@ -1,5 +1,5 @@
 //! `Notify::wait_until` inside an interrupt-lock section raises
-//! `BlockingForbidden`: the disabled interrupts hold off the service
+//! `BlockedUnderLock`: the disabled interrupts hold off the service
 //! call that commits the block. Exercises the fault hook: the expected
 //! fault ends the test successfully, and returning from the wait fails
 //! it.

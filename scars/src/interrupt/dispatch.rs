@@ -4,7 +4,7 @@ use super::{
     MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, in_interrupt,
     interrupt_context,
 };
-use crate::fault::{KernelPanic, RuntimeError, handle_runtime_error, kernel_panic};
+use crate::fault::{KernelPanic, RuntimeError, kernel_panic, runtime_error};
 use crate::kernel::hal::{
     claim_interrupt, complete_interrupt, local_lock_depth, set_interrupt_threshold,
 };
@@ -57,7 +57,7 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
     if vector.handler_ptr.is_null() {
         // The exception context is not yet the kernel's interrupt
         // context, so the fault path runs directly.
-        handle_runtime_error(&RuntimeError::UnattachedInterrupt {
+        runtime_error(&RuntimeError::InterruptNotAttached {
             number: interrupt_number as u16,
         });
     }
