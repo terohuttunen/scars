@@ -1,11 +1,18 @@
 #![no_std]
-use bit_field::BitField;
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
 use scars_khal::*;
 
 global_asm!(include_str!("trap.S"));
+
+/// `mstatus.MPIE`: the interrupt enable that `mret` restores into
+/// `mstatus.MIE`.
+const MSTATUS_MPIE: usize = 1 << 7;
+
+/// The lowest bit of `mstatus.MPP`, bits 11..13: the privilege mode that
+/// `mret` returns to.
+const MSTATUS_MPP_SHIFT: usize = 11;
 
 /// Take the local lock: mask machine interrupts on the calling hart (`mstatus.MIE`) and
 /// count the nesting in `depth`; the outermost call saves in `saved`
@@ -94,12 +101,10 @@ impl ContextInfo for RISCVTrapFrame {
         _stack_size: usize,
         context: *mut Self,
     ) {
-        let mut mstatus: usize = 0;
-        // Set machine previous interrupt enable to enable user mode interrupts
-        // when entering the user mode thread.
-        mstatus.set_bit(7, true);
-        // Set machine previous privilege bits to stay in machine mode
-        mstatus.set_bits(11..13, riscv::register::mstatus::MPP::Machine as usize);
+        // The `mret` into the thread enables interrupts and stays in
+        // machine mode.
+        let mstatus: usize =
+            MSTATUS_MPIE | ((riscv::register::mstatus::MPP::Machine as usize) << MSTATUS_MPP_SHIFT);
         unsafe {
             (*context).gp_regs = [0; 29];
             (*context).gp_regs[0] = on_abort as *const () as usize;
@@ -355,7 +360,7 @@ pub unsafe fn run_service_call_at_trap_exit(outermost: bool) {
         // SAFETY: an outermost trap returns to a thread, whose context is
         // the current one.
         let context = unsafe { &*CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) };
-        if !context.mstatus.get_bit(7) || context.interrupt_threshold != 0 {
+        if context.mstatus & MSTATUS_MPIE == 0 || context.interrupt_threshold != 0 {
             break;
         }
         SERVICE_CALL_PENDING.store(false, Ordering::Relaxed);
