@@ -121,9 +121,9 @@ trait ChannelOps<T>: Sync {
 
 impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
     fn try_recv(&'static self) -> Result<T, TryRecvError> {
-        self.fifo.with(|_, fifo| match fifo.pop() {
+        self.fifo.with(|key, fifo| match fifo.pop() {
             Some(item) => {
-                self.senders.notify_one();
+                self.senders.notify_one_with_key(key);
                 Ok(item)
             }
             None => Err(TryRecvError::Empty),
@@ -133,7 +133,7 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
     fn recv(&'static self) -> T {
         self.fifo.with_barrier(|key, fifo| match fifo.pop() {
             Some(v) => {
-                self.senders.notify_one();
+                self.senders.notify_one_with_key(key);
                 BarrierResult::Done(v)
             }
             None => BarrierResult::Wait(self.receivers.arm(key)),
@@ -145,7 +145,7 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
         self.fifo
             .with_barrier(|key, fifo| match fifo.push(item.take().unwrap()) {
                 Ok(()) => {
-                    self.receivers.notify_one();
+                    self.receivers.notify_one_with_key(key);
                     BarrierResult::Done(())
                 }
                 Err(returned) => {
@@ -159,7 +159,7 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
         self.fifo
             .with_barrier_until(deadline, |key, fifo| match fifo.pop() {
                 Some(v) => {
-                    self.senders.notify_one();
+                    self.senders.notify_one_with_key(key);
                     BarrierResult::Done(v)
                 }
                 None => BarrierResult::Wait(self.receivers.arm(key)),
@@ -171,7 +171,7 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
         let outcome = self.fifo.with_barrier_until(deadline, |key, fifo| {
             match fifo.push(item.take().unwrap()) {
                 Ok(()) => {
-                    self.receivers.notify_one();
+                    self.receivers.notify_one_with_key(key);
                     BarrierResult::Done(())
                 }
                 Err(returned) => {
@@ -189,9 +189,9 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
     }
 
     fn try_send(&'static self, item: T) -> Result<(), TrySendError<T>> {
-        self.fifo.with(|_, fifo| match fifo.push(item) {
+        self.fifo.with(|key, fifo| match fifo.push(item) {
             Ok(()) => {
-                self.receivers.notify_one();
+                self.receivers.notify_one_with_key(key);
                 Ok(())
             }
             Err(returned) => Err(TrySendError::Full(returned)),

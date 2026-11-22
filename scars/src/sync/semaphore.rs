@@ -74,9 +74,9 @@ impl<L: NestingLock> Semaphore<L> {
     /// Increment the count, saturating at `u32::MAX`, and wake one
     /// waiter if any.
     pub fn release(&'static self) {
-        self.count.with(|_, c| {
+        self.count.with(|key, c| {
             *c = c.saturating_add(1);
-            self.notify.notify_one();
+            self.notify.notify_one_with_key(key);
         });
     }
 

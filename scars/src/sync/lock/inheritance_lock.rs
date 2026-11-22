@@ -139,7 +139,9 @@ impl CoreInheritanceLock {
 
             unsafe { current_thread.inheritance_lock_released(pkey, self) };
             self.owner.release_ownership(current_thread);
-            self.project_ref().wait_list.notify_one_pinned();
+            self.project_ref()
+                .wait_list
+                .notify_one_pinned_with_key(pkey);
             // The release may have dropped this thread's effective
             // priority (inherited boost reset). Yield to any ready
             // thread that now outranks it; the woken waiter's resume

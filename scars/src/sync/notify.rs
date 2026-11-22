@@ -4,8 +4,11 @@
 //! [`Protected::with_barrier`](crate::sync::Protected::with_barrier) /
 //! [`Protected::with_barrier_until`](crate::sync::Protected::with_barrier_until)
 //! closure that shares the same `L`. Notifiers call
-//! [`Notify::notify_one`] or [`Notify::notify_all`]. The
-//! highest-priority waiter is woken first.
+//! [`Notify::notify_one`] or [`Notify::notify_all`]; a notifier inside
+//! a section of the same `L` passes its key to
+//! [`Notify::notify_one_with_key`] or [`Notify::notify_all_with_key`],
+//! which wake within that section. The highest-priority waiter is woken
+//! first.
 //!
 //! For wait paths with no paired user data, [`Notify::wait`],
 //! [`Notify::wait_until`], and [`Notify::async_wait`] block directly
@@ -51,9 +54,9 @@
 //! });
 //!
 //! // Notifier: increment and wake a waiter.
-//! DATA.with(|_, d| {
+//! DATA.with(|key, d| {
 //!     *d += 1;
-//!     READY.notify_one();
+//!     READY.notify_one_with_key(key);
 //! });
 //! ```
 
@@ -242,12 +245,26 @@ impl<L: NestingLock> Notify<L> {
         Pin::static_ref(self).notify_one_pinned()
     }
 
+    /// [`notify_one`](Self::notify_one) inside a section of `L` the
+    /// caller holds, which `key` witnesses. The wake opens no section of
+    /// its own.
+    pub fn notify_one_with_key(&'static self, key: L::Key<'_>) {
+        Pin::static_ref(self).notify_one_pinned_with_key(key)
+    }
+
     /// [`notify_one`](Self::notify_one) for a pinned, non-`'static`
     /// notify: the composite primitives reach their wait list by pin
     /// projection rather than through a `'static` reference.
     pub(crate) fn notify_one_pinned(self: Pin<&Self>) {
+        L::with(|key| self.notify_one_pinned_with_key(key))
+    }
+
+    /// [`notify_one_with_key`](Self::notify_one_with_key) for a pinned,
+    /// non-`'static` notify; see
+    /// [`notify_one_pinned`](Self::notify_one_pinned).
+    pub(crate) fn notify_one_pinned_with_key(self: Pin<&Self>, key: L::Key<'_>) {
         let wait_list = self.project_ref().wait_list;
-        wait_list.with(|_, mut list| {
+        wait_list.with_key(key, |_, mut list| {
             if let Some(entry) = list.as_mut().pop_front() {
                 entry.notify();
             }
@@ -256,14 +273,15 @@ impl<L: NestingLock> Notify<L> {
 
     /// Wake every waiter currently enqueued.
     pub fn notify_all(&'static self) {
-        Pin::static_ref(self).notify_all_pinned()
+        L::with(|key| self.notify_all_with_key(key))
     }
 
-    /// [`notify_all`](Self::notify_all) for a pinned, non-`'static`
-    /// notify; see [`notify_one_pinned`](Self::notify_one_pinned).
-    pub(crate) fn notify_all_pinned(self: Pin<&Self>) {
-        let wait_list = self.project_ref().wait_list;
-        wait_list.with(|_, mut list| {
+    /// [`notify_all`](Self::notify_all) inside a section of `L` the
+    /// caller holds, which `key` witnesses. The wake opens no section of
+    /// its own.
+    pub fn notify_all_with_key(&'static self, key: L::Key<'_>) {
+        let wait_list = Pin::static_ref(self).project_ref().wait_list;
+        wait_list.with_key(key, |_, mut list| {
             while let Some(entry) = list.as_mut().pop_front() {
                 entry.notify();
             }
