@@ -217,10 +217,20 @@ impl STM32H7 {
             mut NVIC,
             mut SCB,
             mut SYST,
+            mut CPUID,
             ..
         } = unsafe { cortex_m::Peripherals::steal() };
 
         reset_core_state(&mut SYST, &mut NVIC, &mut SCB);
+
+        // The instruction and data caches, each invalidated as it is
+        // enabled; one a bootloader enabled stays as it is. Code is
+        // written only before the image starts, by the flash programmer
+        // or by the debugger that loads a RAM image. The debugger's data
+        // accesses look up the data cache (Cortex-M7 TRM 9.2), so the RTT
+        // buffers and the semihosting parameters need no maintenance.
+        SCB.enable_icache();
+        SCB.enable_dcache(&mut CPUID);
 
         let frequencies = configure_clocks();
 

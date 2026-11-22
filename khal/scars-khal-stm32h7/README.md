@@ -76,8 +76,12 @@ line preempts a syscall's kernel work.
 - **FPU.** A thread that has used the FPU switches with an extended
   frame: the exception entry stacks s0–s15 and FPSCR lazily, and the
   context switch saves s16–s31 into the thread's context.
-- **Caches and MPU.** The khal does not enable the instruction and data
-  caches, and `__pre_init` disables the MPU.
+- **Caches and MPU.** `init` enables the instruction and data caches; a
+  cache a bootloader enabled stays as it is. The debug probe's data
+  accesses look up the data cache. DMA does not: an application whose
+  DMA reaches the AXI SRAM cleans and invalidates its buffers' cache
+  lines, or places the buffers in DTCM, which is not cached.
+  `__pre_init` disables the MPU.
 - **Interrupt stack.** Handlers run on the main stack, from the top of
   RAM down, which the khal does not bound.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
