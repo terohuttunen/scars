@@ -1,4 +1,85 @@
-#![doc = include_str!("../../README.md")]
+//! SCARS: a fixed-priority preemptive real-time kernel.
+//!
+//! The kernel runs threads, interrupt handlers and event handlers under
+//! one priority model, and polls async tasks on executors bound to a
+//! thread or an event handler. Every kernel object is a `static` built by
+//! a `const fn new`: its `init` claims it once at runtime and returns a
+//! builder, whose `attach` installs a closure that captures from the
+//! scope of the call. The repository's README is the guide to the kernel:
+//! <https://github.com/terohuttunen/scars/>.
+//!
+//! # Program entry
+//!
+//! `#[scars::init]` marks the function the kernel calls once, in the
+//! default core's idle thread, after the khal brings up the hardware. It
+//! runs at the idle thread's priority, so a thread it starts preempts it
+//! at once, and it must not block: a blocking call raises
+//! [`RuntimeError::IdleThreadSuspend`](kernel::exception::RuntimeError::IdleThreadSuspend).
+//!
+//! # Priorities
+//!
+//! [`Priority::thread`] and [`Priority::interrupt`] name the two ranges,
+//! and every interrupt priority ranks above every thread priority.
+//! `Thread(0)` is the idle thread's. Interrupt priorities run from 0, the
+//! kernel's level, which the alarm and the service call share, to the
+//! khal's `MAX_INTERRUPT_PRIORITY`. A thread, handler or ceiling outside
+//! these ranges fails to compile.
+//!
+//! # Execution contexts
+//!
+//! | Context | Priority | May block | Locks it may take |
+//! | --- | --- | --- | --- |
+//! | Idle thread and `init` | `Thread(0)` | no | interrupt, preempt |
+//! | Thread | its own | outside interrupt-ceiling sections, interrupt locks and the preempt lock | all |
+//! | Interrupt handler | its own interrupt priority | no | interrupt, ceiling at or above its priority, spin |
+//! | Event handler | its own interrupt priority | no | as an interrupt handler |
+//! | Task | its executor's context | through `.await` alone | its executor's context's |
+//!
+//! A blocking call outside these bounds raises a
+//! [`RuntimeError`](kernel::exception::RuntimeError): `IdleThreadSuspend`
+//! from the idle thread, `InterruptHandlerViolation` from a handler,
+//! `BlockingForbidden` from a thread inside an interrupt ceiling, an
+//! interrupt lock or the preempt lock.
+//!
+//! # Modules
+//!
+//! - [`thread`]: [`Thread`], its builder and [`ThreadRef`]; a thread's
+//!   stack is a [`Stack`].
+//! - [`interrupt`]: hardware interrupt handlers,
+//!   [`InterruptHandler`](interrupt::InterruptHandler).
+//! - [`events`]: [`Events`], event handlers
+//!   ([`EventHandler`](events::EventHandler)), senders and the thread-side
+//!   [`WaitEvents`].
+//! - [`sync`]: the per-core locks of [`sync::lock`], mutexes, condition
+//!   variables, channels, semaphores, notifies, rendezvous and the async
+//!   primitives.
+//! - [`cell`]: cells keyed by a lock's key,
+//!   [`LockedCell`](cell::LockedCell) and
+//!   [`LockedRefCell`](cell::LockedRefCell).
+//! - [`task`]: executors, task cells ([`TaskPool`](task::TaskPool),
+//!   [`TaskSet`](task::TaskSet)), join handles and futures.
+//! - [`timer`]: [`TimerSet`](timer::TimerSet), several timers on one
+//!   kernel timer and event handler.
+//! - [`time`]: [`Instant`] and [`Duration`] on the khal's monotonic clock.
+//! - [`local`]: per-context storage and storage groups.
+//! - [`priority`]: [`Priority`].
+//! - [`kernel`]: the [`Scheduler`], [`EventTimer`], runtime errors and
+//!   [`set_fault_hook`](kernel::exception::set_fault_hook).
+//!
+//! # Features
+//!
+//! - `multithreading` (default): threads and blocking calls. Without it
+//!   the kernel runs the idle thread, interrupt handlers and event
+//!   handlers.
+//! - `priority-inheritance` (default): `InheritanceLock` and `Mutex`.
+//! - `raii-locks` (default): guard-form locking, the mutex aliases,
+//!   condition variables and scoped ceiling-lock guards.
+//! - `async` (default): executors, tasks and the async primitives.
+//! - `multi-core`: a scheduler per core.
+//! - `execution-time`: per-thread CPU clocks and the interrupt clock.
+//! - `execution-time-monitor`: per-thread CPU budgets.
+//! - `tracing`: the kernel's trace hooks.
+//! - `chip-*` and `khal-*`: the khal, one per chip or chip family.
 #![no_std]
 #![feature(adt_const_params)]
 #![feature(associated_type_defaults)]
