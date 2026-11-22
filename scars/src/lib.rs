@@ -83,7 +83,6 @@
 //! - `chip-*` and `khal-*`: the khal, one per chip or chip family.
 #![no_std]
 #![feature(adt_const_params)]
-#![feature(associated_type_defaults)]
 #![cfg_attr(test, no_main)]
 #![feature(custom_test_frameworks)]
 #![test_runner(scars_test::test_runner)]

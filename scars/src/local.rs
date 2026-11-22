@@ -38,7 +38,6 @@
 //! | Install a const-initialized cell      | [`LocalStorage::put_take`]`(&CELL)`                |
 //! | Link a previously-taken cell          | [`LocalStorage::put`]`(handle)`                    |
 //! | Take a cell out (move to other slot)  | [`LocalStorage::remove`]`::<T>()`                  |
-//! | Run a [`Publish`] source              | [`LocalStorage::publish`]`(&SRC)`                  |
 //!
 //! All access methods return `None` / `Err` if no entry of type `T` is
 //! present. A borrowing access that conflicts with a live borrow of the
@@ -101,26 +100,16 @@
 //! `unsafe` and the caller must guarantee no aliasing for the lifetime
 //! of any reference produced, including against the borrows the safe
 //! disciplines hand out.
-//!
-//! # Publishing
-//!
-//! Higher-level setup uses [`Publish`]: a `'static` source describes
-//! how to install one or more cells via [`Publish::try_publish_to`],
-//! and callers run it through [`LocalStorage::publish`] /
-//! [`LocalStorage::try_publish`]. See the [`publish`] submodule for
-//! the writer-side contract and idiomatic patterns.
 
 mod borrow;
 mod cell;
 mod executor;
 mod list;
-pub mod publish;
 mod storage;
 
 pub use borrow::{LocalRef, LocalRefMut};
 pub use cell::{ConstLocalCell, LocalCell, LocalHandle};
 pub use executor::{LocalExecutor, LocalExecutorHandle};
-pub use publish::{Publish, PublishCtx, PublishError};
 pub use storage::{
     Joined, Linked, LocalStorage, OwnStorage, SharedStorage, StorageGroup, StorageGroupBuilder,
     Unlinked,

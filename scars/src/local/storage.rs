@@ -1,7 +1,6 @@
 use super::borrow::{LocalRef, LocalRefMut};
 use super::cell::{ConstLocalCell, LocalCell, LocalHandle};
 use super::list::{StorageListHead, StorageListNode};
-use super::publish::Publish;
 use crate::Priority;
 use crate::kernel::hal::CoreId;
 use crate::kernel::{Scheduler, scheduler::ExecutionContext};
@@ -49,13 +48,9 @@ impl LocalStorage {
         }
     }
 
-    /// The list this storage resolves to.
-    ///
-    /// Crate-internal: user code reaches the namespace through
-    /// [`LocalStorage`]'s static-dispatch methods (`get` / `with` /
-    /// `publish` / etc.) or via [`StorageListHead::publish`] /
-    /// [`StorageListHead::try_publish`] off a builder. Bypassing those
-    /// to operate on the raw head is reserved for crate plumbing.
+    /// The list this storage resolves to. User code reaches the namespace
+    /// through [`LocalStorage`]'s static-dispatch methods and the
+    /// builders' `with_local` / `with_const_local`.
     #[inline(always)]
     pub(crate) fn head(&self) -> &StorageListHead {
         &self.root().owned
@@ -186,23 +181,6 @@ impl LocalStorage {
     #[inline(always)]
     pub fn borrow_mut<T: 'static>() -> Option<LocalRefMut<'static, T>> {
         Self::current_head().borrow_mut::<T>()
-    }
-
-    /// Publish `src` into the current execution context's storage.
-    /// See [`StorageListHead::try_publish`].
-    #[inline(always)]
-    pub fn try_publish<P: Publish>(src: &'static P) -> Result<(), P::Error> {
-        Self::current_head().try_publish(src)
-    }
-
-    /// Publish `src` into the current execution context's storage.
-    /// Panics on failure. See [`StorageListHead::publish`].
-    #[inline(always)]
-    pub fn publish<P: Publish>(src: &'static P)
-    where
-        P::Error: core::fmt::Debug,
-    {
-        Self::current_head().publish(src);
     }
 
     // Non-generic dispatch helpers. Single copy regardless of how many

@@ -1,6 +1,5 @@
 use super::borrow::{LocalRef, LocalRefMut};
 use super::cell::{ConstLocalCell, LocalCell, LocalHandle};
-use super::publish::{Publish, PublishCtx};
 use crate::cell::refcell::{BorrowFlag, BorrowRef};
 use core::any::TypeId;
 use core::cell::Cell;
@@ -249,20 +248,9 @@ impl StorageListHead {
 
     // ---- Direct API (handle hidden) ----
 
-    /// Initialize and link a [`LocalCell`] in one step.
-    ///
-    /// For setup that needs `&mut T` after install, use
-    /// [`with_mut`](Self::with_mut).
-    #[inline]
-    pub fn put_init<T: 'static>(&self, cell: &'static LocalCell<T>, val: T) {
-        // Slot check before cell.init so a collision cannot leave the
-        // cell initialized-but-unlinked.
-        self.assert_slot_empty::<T>();
-        self.put(cell.init(val));
-    }
-
-    /// Like [`put_init`](Self::put_init) but the value is produced by a
-    /// closure (lazy init).
+    /// Initialize a [`LocalCell`] with the value `init` produces and link
+    /// it in one step. The slot check runs before `init`, so a collision
+    /// leaves the cell uninitialized.
     #[inline]
     pub fn put_init_with<T: 'static>(&self, cell: &'static LocalCell<T>, init: impl FnOnce() -> T) {
         self.assert_slot_empty::<T>();
@@ -311,24 +299,6 @@ impl StorageListHead {
         // borrow for as long as the reference is reachable.
         let value = unsafe { &mut *(p as *mut T) };
         Some(LocalRefMut { value, borrow })
-    }
-
-    /// Publish `src` into this head, returning `Err` on the first
-    /// failure surfaced by `src`'s `try_publish_to`. See [`Publish`]
-    /// for the writer-side contract.
-    #[inline]
-    pub fn try_publish<P: Publish>(&self, src: &'static P) -> Result<(), P::Error> {
-        src.try_publish_to(&mut PublishCtx::new(self))
-    }
-
-    /// Publish `src` into this head, panicking on failure. Convenience
-    /// wrapper over [`try_publish`](Self::try_publish).
-    #[inline]
-    pub fn publish<P: Publish>(&self, src: &'static P)
-    where
-        P::Error: core::fmt::Debug,
-    {
-        src.publish_to(&mut PublishCtx::new(self));
     }
 }
 
@@ -538,7 +508,7 @@ mod tests {
         head.put(AT1_CELL.take());
         head.put_take::<AT2>(&AT2_CELL);
         head.put::<AT3>(AT3_CELL.take());
-        head.put_init::<AT4>(&AT4_CELL, AT4(4));
+        head.put_init_with::<AT4>(&AT4_CELL, || AT4(4));
         head.put_init_with::<AT5>(&AT5_CELL, || AT5(5));
 
         assert!(head.contains::<AT1>());
