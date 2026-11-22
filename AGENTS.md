@@ -122,10 +122,10 @@ The bootloader owns the first 128 KB of flash. The board manifest's
 `[env]` overrides (`SCARS_STM32H7_FLASH_ORIGIN`, `_LENGTH`) link the
 image behind it. The khal's `__pre_init` and `init` return the core to
 its reset state (CONTROL, MPU, SysTick, NVIC, system handler
-priorities, BASEPRI/PRIMASK), the RCC to HSI, and the Sleep-mode
-peripheral clock enables (`RCC_*LPENR`) to their reset values: the
-bootloader's ChibiOS clears those with the run-mode enables, which
-stops the kernel timer at the first idle `wfi`. The PAC's `.reset()`
+priorities, BASEPRI/PRIMASK), the RCC to the khal's clock tree on HSI,
+and the Sleep-mode peripheral clock enables (`RCC_*LPENR`) to their
+reset values: the bootloader's ChibiOS clears those with the run-mode
+enables, which stops the kernel timer at the first idle `wfi`. The PAC's `.reset()`
 cannot restore them, since its SVD declares 0 as their reset value.
 
 The Cube's FMU LED is PE12, open-drain, active-low; the bootloader

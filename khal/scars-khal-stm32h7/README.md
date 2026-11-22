@@ -30,7 +30,7 @@ under it with interrupts masked.
 
 ## Clock and alarm
 
-TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 64 MHz APB1
+TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 200 MHz APB1
 timer clock. TIM2's update event is its trigger output, which the H7
 trigger map routes to TIM3's ITR1, and TIM3 counts it in external clock
 mode 1: the two form a 48-bit counter in hardware. `clock_ticks` reads
@@ -129,9 +129,13 @@ kernel runs on, whatever a resident bootloader left:
 - **Flash behind a bootloader.** `[env]`
   `SCARS_STM32H7_FLASH_ORIGIN` and `SCARS_STM32H7_FLASH_LENGTH` link the
   image behind it; `cube-orange` sets `0x08020000` and `1920K`.
-- **Clock tree.** `init` runs SYSCLK from the 64 MHz HSI, with every
-  domain and bus prescaler at /1, and turns PLL1 to PLL3 and the HSE off.
-  Flash latency and voltage scaling stay as found, which is valid for
-  64 MHz.
+- **Clock tree.** `init` moves SYSCLK to the 64 MHz HSI with every
+  prescaler at /1 and stops PLL1 to PLL3 and the HSE, whatever a
+  bootloader left. It writes the LDO supply configuration where no
+  earlier write locked it, sets voltage scale 1 and 2 flash wait states,
+  and runs SYSCLK at 400 MHz from PLL1 on HSI (/4, x50, /2): the core at
+  400 MHz, the AXI and AHB buses at 200 MHz, the APB buses at 100 MHz
+  and the APB1 timers at 200 MHz. 400 MHz is the highest SYSCLK at
+  voltage scale 1 on both silicon revisions. The HSE is not used.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault.

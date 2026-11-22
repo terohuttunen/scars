@@ -152,12 +152,14 @@ fn reset_core_state(syst: &mut SYST, nvic: &mut NVIC, scb: &mut SCB) {
     }
 }
 
-/// Drives the RCC to the clock tree the khal runs on: HSI at 64 MHz as
-/// SYSCLK, every domain and bus prescaler at /1, PLL1-3 and HSE off.
-/// The state is reached from any configuration a bootloader hands off,
-/// so the TIM2 kernel clock is 64 MHz on every entry path. Flash
-/// latency and voltage scaling stay as found: both are valid for any
-/// lower frequency.
+/// Drives the RCC to the clock tree the khal runs on, from any
+/// configuration a bootloader hands off. SYSCLK moves to the 64 MHz HSI
+/// with every domain and bus prescaler at /1, and PLL1-3 and HSE stop,
+/// a state valid at any voltage scale and flash latency. From there
+/// SYSCLK runs at 400 MHz from PLL1 on HSI (/4, x50, /2), at voltage
+/// scale 1, the highest frequency of both silicon revisions there: the
+/// AXI and AHB buses at 200 MHz with 2 flash wait states, the APB buses
+/// at 100 MHz, and the APB1 timers at 200 MHz.
 fn configure_clocks() -> ClockFrequencies {
     let rcc = unsafe { &*pac::RCC::ptr() };
 
@@ -192,12 +194,63 @@ fn configure_clocks() -> ClockFrequencies {
         rcc.apb4lpenr().write(|w| w.bits(0x0021_deaa));
     }
 
-    // APB1 at /1 clocks the timers at the bus frequency.
+    let pwr = unsafe { &*pac::PWR::ptr() };
+    // The supply configuration, the LDO, is written once after power-on;
+    // a bootloader's write locked it. The voltage scale changes only
+    // once the supply is ready.
+    if pwr.cr3().read().scuen().bit_is_set() {
+        pwr.cr3()
+            .modify(|_, w| w.scuen().clear_bit().ldoen().set_bit().bypass().clear_bit());
+    }
+    while pwr.csr1().read().actvosrdy().bit_is_clear() {}
+    // Voltage scale 1 (`VOS = 0b11`) ahead of the frequency it admits.
+    pwr.d3cr().modify(|_, w| unsafe { w.vos().bits(0b11) });
+    while pwr.d3cr().read().vosrdy().bit_is_clear() {}
+
+    // The flash latency for a 200 MHz AXI clock at voltage scale 1
+    // (RM0433, table 17), in force before the clock rises.
+    let flash = unsafe { &*pac::FLASH::ptr() };
+    flash
+        .acr()
+        .write(|w| unsafe { w.latency().bits(2).wrhighfreq().bits(0b10) });
+    while flash.acr().read().latency().bits() != 2 {}
+
+    // PLL1 takes its configuration while it is off: a 16 MHz reference
+    // (HSI / 4), an 800 MHz VCO (x50) and the P output at /2.
+    while rcc.cr().read().pll1rdy().is_ready() {}
+    rcc.pllckselr()
+        .modify(|_, w| w.pllsrc().hsi().divm1().set(4));
+    rcc.pllcfgr().modify(|_, w| {
+        w.pll1rge().range8();
+        w.pll1vcosel().wide_vco();
+        w.pll1fracen().clear_bit();
+        w.divp1en().enabled();
+        w.divq1en().disabled();
+        w.divr1en().disabled()
+    });
+    rcc.pll1divr().write(|w| {
+        unsafe { w.divn1().bits(50 - 1) };
+        w.divp1().div2().divq1().set(1).divr1().set(1)
+    });
+    rcc.cr().modify(|_, w| w.pll1on().on());
+    while rcc.cr().read().pll1rdy().is_not_ready() {}
+
+    rcc.d1cfgr()
+        .write(|w| w.d1cpre().div1().hpre().div2().d1ppre().div2());
+    rcc.d2cfgr().write(|w| w.d2ppre1().div2().d2ppre2().div2());
+    rcc.d3cfgr().write(|w| w.d3ppre().div2());
+
+    // `TIMPRE` at its reset value clocks the APB1 timers at twice the
+    // bus frequency for a bus prescaler above /1.
+    rcc.cfgr()
+        .modify(|_, w| w.timpre().default_x2().sw().pll1());
+    while !rcc.cfgr().read().sws().is_pll1() {}
+
     ClockFrequencies {
-        sysclk: 64_000_000,
-        hclk: 64_000_000,
-        pclk1: 64_000_000,
-        pclk1_timer: 64_000_000,
+        sysclk: 400_000_000,
+        hclk: 200_000_000,
+        pclk1: 100_000_000,
+        pclk1_timer: 200_000_000,
     }
 }
 
