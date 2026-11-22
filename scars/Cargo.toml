@@ -980,9 +980,7 @@ harness = false
 required-features = ["khal-esp32c6", "multithreading"]
 
 [dependencies]
-bit_field = "0.10.3"
 bitflags = { version = "2.13", default-features = false }
-const_env = "0.1.5"
 critical-section = { version = "1.2.0" }
 portable-atomic = { version = "1", default-features = false }
 defmt = { version = "1.2.0", optional = true }
@@ -1000,9 +998,8 @@ scars-khal-stm32h7 = { version = "0.1.0", path = "../khal/scars-khal-stm32h7", o
 scars-khal-rp2350 = { version = "0.1.0", path = "../khal/scars-khal-rp2350", optional = true }
 scars-khal-sim = { version = "0.1.0", path = "../khal/scars-khal-sim", optional = true }
 scars-khal-test = { version = "0.1.0", path = "../khal/scars-khal-test", optional = true }
-scars-test = { version = "0.1.0", path = "../scars-test" }
 aligned = "0.4.3"
-pin-project = "1.1.13"
+pin-project = { version = "1.1.13", optional = true }
 scars-fault = { version = "0.1.0", path = "../scars-fault" }
 
 
@@ -1023,10 +1020,10 @@ default = ["multithreading", "priority-inheritance", "raii-locks", "async"]
 tracing = []
 # Async executor, synchronization primitives and combinators.
 # Thread executor requires also `multithreading`.
-async = []
+async = ["dep:pin-project"]
 # Multi-threading: allow creation of threads. Without multithreading
 # only idle thread, interrupts and event handlers are available.
-multithreading = []
+multithreading = ["dep:pin-project"]
 # Priority-inheritance mutex protocol (`InheritanceLock` and the default
 # `Mutex` alias). Opt out to drop its code and per-thread state; ceiling
 # and interrupt mutexes are independent and remain available. Requires
