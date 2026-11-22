@@ -1,4 +1,5 @@
 use crate::Priority;
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::task::executor::BlockOnError;
 use crate::task::{ExecutorHandle, JoinHandle, RawTask, TaskHandle};
@@ -128,7 +129,7 @@ impl LocalExecutor {
         task_handle.try_read_output(&mut output, core::task::Waker::noop());
         let output = match output {
             Poll::Ready(output) => output,
-            Poll::Pending => panic!("Task was not ready after block_on"),
+            Poll::Pending => kernel_panic(&KernelPanic::BlockOnIncomplete),
         };
 
         // Dropping the handle hands the empty cell to the executor; drive

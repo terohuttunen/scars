@@ -15,7 +15,7 @@ use super::{
     RESCHEDULE_KIND_YIELD_TO_HIGHER, RawScheduler, Scheduler,
 };
 use crate::Instant;
-use crate::fault::{KernelPanic, handle_kernel_panic};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::hal::set_current_thread_context;
 use crate::kernel::list::LinkedList;
 use crate::kernel::tracing;
@@ -320,7 +320,7 @@ impl RawScheduler {
                 // SAFETY: as for `is_alive`.
                 stack_size: unsafe { self.current_thread.stack.assume_init_ref().size() },
             };
-            handle_kernel_panic(&error);
+            kernel_panic(&error);
         }
     }
 
@@ -440,7 +440,7 @@ impl RawScheduler {
                 })
                 .unwrap_or(self.current_thread)
         } else {
-            unreachable!();
+            kernel_panic(&KernelPanic::InvalidRescheduleKind { kind });
         };
 
         if next.thread_id != self.current_thread.thread_id {

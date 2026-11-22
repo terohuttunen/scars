@@ -61,6 +61,7 @@
 //! ```
 
 use crate::Priority;
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::scheduler::{ExecutionContext, RESCHEDULE_KIND_BLOCK_CURRENT, Scheduler};
 use crate::kernel::waiter::{WaitList, WaitQueueEntry, WaitQueueHandle, WaitQueueVTable};
 use crate::runtime_error;
@@ -547,15 +548,15 @@ impl<L: NestingLock> PinnedDrop for Notify<L> {
     fn drop(self: Pin<&mut Self>) {
         // A queued waiter's `wait_queue` handle points into this wait
         // list, and its entry's back pointer points at the list head.
-        // Releasing the storage here would leave both dangling, so a
-        // non-empty list at drop is a use error rather than a state the
-        // kernel can recover from.
+        // Releasing the storage leaves both dangling. A waiter holds a
+        // `'static` reference to the notify, and its wake or timeout
+        // unlinks its entry, so the list is empty at drop.
         let this = self.project();
         // SAFETY: `Drop` has exclusive access to the wait list, and the
         // notify is pinned, so the read needs no lock.
         let list = unsafe { Pin::new_unchecked(&*this.wait_list.as_ptr()) };
         if !list.is_empty() {
-            panic!("Notify dropped while a waiter is still queued on it");
+            kernel_panic(&KernelPanic::WaitListDropped);
         }
     }
 }

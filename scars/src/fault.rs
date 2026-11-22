@@ -35,14 +35,67 @@ macro_rules! runtime_error {
     }};
 }
 
+/// A kernel invariant broken at runtime, through a kernel defect or a
+/// corruption of kernel memory.
 #[derive(Fault)]
 pub enum KernelPanic {
-    /// Stack overflow
+    /// The stack canary of the thread switched out is overwritten.
     #[fault("Stack overflow in thread {thread_name} with stack size {stack_size}")]
     StackOverflow {
         thread_name: &'static str,
         stack_size: usize,
     },
+
+    /// A node linked into an intrusive list it is linked into already,
+    /// or pushed to an atomic queue that holds it or is taking it.
+    NodeAlreadyLinked,
+
+    /// A node unlinked from a list it is not linked into: a removal, an
+    /// ownership release, or a wait disarmed through a handle whose
+    /// list does not hold the waiter's entry.
+    NodeNotLinked,
+
+    /// A ceiling lock found owned by another context of its core. A
+    /// context runs at most at a held ceiling's priority, so no other
+    /// context that takes the lock runs while it is held.
+    CeilingLockContended,
+
+    /// A syscall with an identifier the kernel does not define.
+    #[fault("Invalid syscall {id}")]
+    InvalidSyscall { id: usize },
+
+    /// A thread reschedule with none of the block or yield kinds set.
+    #[fault("Invalid reschedule kind {kind}")]
+    InvalidRescheduleKind { kind: usize },
+
+    /// The pending event drain run outside the service call's interrupt
+    /// context.
+    ServiceCallContext,
+
+    /// An interrupt claimed with a number above the khal's
+    /// `MAX_INTERRUPT_NUMBER`.
+    #[fault("Interrupt number {number} out of range")]
+    InterruptNumberOutOfRange { number: u16 },
+
+    /// An interrupt enabled through a handle whose handler is not
+    /// attached. Only `attach` creates a handle.
+    #[fault("Interrupt {number} enabled with no handler attached")]
+    HandlerNotAttached { number: u16 },
+
+    /// A task cell's lifecycle transition from a state other than
+    /// `expected`; `found` is the state the cell holds.
+    #[fault("Task state {found} where the transition requires {expected}")]
+    TaskState { expected: u32, found: u32 },
+
+    /// A `block_on` returned with its task's output not ready.
+    BlockOnIncomplete,
+
+    /// A rendezvous result deposited with no accepted call in the slot.
+    RendezvousState,
+
+    /// A `Notify` dropped with a waiter queued on its wait list. The
+    /// waiter's entry points into the list.
+    WaitListDropped,
 }
 
 /// Runtime errors are errors that can happen at runtime, and are not
@@ -179,7 +232,7 @@ pub fn handle_runtime_error(error: &dyn Fault) -> ! {
 }
 
 #[track_caller]
-pub fn handle_kernel_panic(error: &KernelPanic) -> ! {
+pub fn kernel_panic(error: &KernelPanic) -> ! {
     let info = FaultInfo {
         error,
         location: Some(Location::caller()),

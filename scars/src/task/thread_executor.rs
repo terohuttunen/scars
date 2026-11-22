@@ -21,6 +21,7 @@ use super::executor::{BlockOnError, ExecutorHandle, ExecutorVTable, RawExecutor}
 use super::raw_task::{RawTask, RawTaskHandle, TaskHandle};
 use crate::Priority;
 use crate::events::{EXECUTOR_WAKEUP_EVENT, EventOptions, WaitEvents};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::thread::ThreadRef;
 use crate::time::Instant;
@@ -321,7 +322,7 @@ impl ThreadExecutorHandle {
         task_handle.try_read_output(&mut output, core::task::Waker::noop());
         let output = match output {
             Poll::Ready(output) => output,
-            Poll::Pending => panic!("Task was not ready after block_on"),
+            Poll::Pending => kernel_panic(&KernelPanic::BlockOnIncomplete),
         };
         // Dropping the handle hands the emptied cell to the executor; one
         // poll cycle unlinks and recycles it.

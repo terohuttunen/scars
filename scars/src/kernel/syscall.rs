@@ -5,7 +5,7 @@ use crate::sync::atomic::Ordering;
 use crate::sync::lock::interrupt_lock::InterruptLockKey;
 use crate::time::{Duration, Instant};
 use crate::{
-    fault::RuntimeError,
+    fault::{KernelPanic, RuntimeError, kernel_panic},
     interrupt::{
         CriticalSection, RawInterruptHandler, in_interrupt, interrupt_context,
         restore_current_interrupt, switch_current_interrupt,
@@ -191,7 +191,7 @@ unsafe fn _kernel_syscall_handler(id: usize, arg0: usize, arg1: usize, arg2: usi
                     );
                     Scheduler::delay_thread_until(deadline);
                 }
-                _ => panic!("Invalid syscall {:?}", id),
+                _ => kernel_panic(&KernelPanic::InvalidSyscall { id }),
             };
             // No tail-drain here: producers either pended PendSV
             // directly (preempt allowed) or the preempt-lock release

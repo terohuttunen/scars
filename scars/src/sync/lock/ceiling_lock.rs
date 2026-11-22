@@ -99,6 +99,8 @@ use super::{CorePreemptLock, NestingLock, TryLockError};
 #[cfg(feature = "raii-locks")]
 use super::{LockOps, ScopedLock, TryLockResult, Unlock};
 #[cfg(feature = "raii-locks")]
+use crate::fault::{KernelPanic, kernel_panic};
+#[cfg(feature = "raii-locks")]
 use crate::interrupt::RawInterruptHandler;
 use crate::kernel::hal::{CoreId, CoreToken};
 #[cfg(feature = "raii-locks")]
@@ -224,7 +226,7 @@ impl RawCeilingLock {
                 if current_owner == current_interrupt_ptr {
                     runtime_error!(RuntimeError::RecursiveLock);
                 } else {
-                    panic!("Lock already owned. The scheduler should have prevented this.")
+                    kernel_panic(&KernelPanic::CeilingLockContended)
                 }
             }
         }
@@ -290,7 +292,7 @@ impl RawCeilingLock {
                     if current_owner == current_thread_ptr {
                         runtime_error!(RuntimeError::RecursiveLock);
                     } else {
-                        panic!("Lock already owned. The scheduler should have prevented this.")
+                        kernel_panic(&KernelPanic::CeilingLockContended)
                     }
                 }
             }

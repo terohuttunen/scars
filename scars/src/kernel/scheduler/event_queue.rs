@@ -11,6 +11,7 @@
 
 use crate::events::context::event_handler_context;
 use crate::events::{Events, raw::RawEventHandler};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::atomic_queue::AtomicQueue;
 use crate::kernel::list::LinkedListTag;
 use crate::sync::atomic::{AtomicBool, Ordering};
@@ -64,7 +65,7 @@ impl PendingEventsQueue {
             // Shared: the handlers it runs reach it through the
             // current-interrupt slot, and its state is in cells.
             Some(interrupt) => unsafe { interrupt.as_ref() },
-            _ => panic!("Not in interrupt context"),
+            _ => kernel_panic(&KernelPanic::ServiceCallContext),
         };
 
         while self.events_pending.swap(false, Ordering::AcqRel) {

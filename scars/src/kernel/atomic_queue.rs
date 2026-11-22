@@ -1,3 +1,4 @@
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::list::LinkedListTag;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use core::cell::Cell;
@@ -5,9 +6,7 @@ use core::marker::PhantomData;
 use core::marker::PhantomPinned;
 use core::pin::Pin;
 use core::ptr::NonNull;
-use scars_fault::{Fault, fault};
 
-#[derive(Fault)]
 pub enum AtomicQueueError {
     ItemAlreadyInQueue,
 }
@@ -88,8 +87,8 @@ impl<T, N: LinkedListTag> AtomicQueue<T, N> {
     where
         T: AtomicQueueNode<N>,
     {
-        if let Err(e) = self.try_push_back(item) {
-            fault!(e);
+        if self.try_push_back(item).is_err() {
+            kernel_panic(&KernelPanic::NodeAlreadyLinked);
         }
     }
 

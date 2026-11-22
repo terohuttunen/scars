@@ -4,6 +4,7 @@
 //! interrupt handlers
 
 use super::{InterruptHandler, InterruptHandlerFn, InterruptNumber, RawInterruptHandler};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::hal::CoreId;
 use crate::local::{
     ConstLocalCell, Joined, Linked, LocalCell, OwnStorage, SharedStorage, Unlinked,
@@ -215,7 +216,9 @@ impl<const PRIO: Priority, const CORE: CoreId> InterruptHandlerHandle<PRIO, CORE
         let handler = self.raw();
         InterruptLock::<CORE>::with(|key| {
             if !handler.is_attached(key.erase()) {
-                panic!("Attempt to enable interrupt that has not been attached");
+                kernel_panic(&KernelPanic::HandlerNotAttached {
+                    number: handler.interrupt_number(),
+                });
             }
             handler.enable_interrupt(key.erase());
         })

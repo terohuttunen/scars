@@ -43,7 +43,7 @@ pub mod timers;
 mod work_queue;
 use crate::cell::{LockedCell, LockedRefCell, RefMut};
 use crate::events::raw::RawEventHandler;
-use crate::fault::{RuntimeError, handle_runtime_error};
+use crate::fault::{KernelPanic, RuntimeError, handle_runtime_error, kernel_panic};
 use crate::interrupt::{
     RawInterruptHandler, current_interrupt, in_interrupt, set_ceiling_threshold,
 };
@@ -871,7 +871,7 @@ impl Scheduler {
             // SAFETY: `handle` was written by the arm that this call
             // undoes, so it still refers to a live wait list.
             if unsafe { handle.try_remove(pkey, entry) }.is_err() {
-                panic!("Cannot disarm an abandoned wait");
+                kernel_panic(&KernelPanic::NodeNotLinked);
             }
             thread.disarm_wait(pkey);
         });

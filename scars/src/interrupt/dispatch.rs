@@ -4,7 +4,7 @@ use super::{
     MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, in_interrupt,
     interrupt_context,
 };
-use crate::fault::{RuntimeError, handle_runtime_error};
+use crate::fault::{KernelPanic, RuntimeError, handle_runtime_error, kernel_panic};
 use crate::kernel::hal::{
     claim_interrupt, complete_interrupt, local_lock_depth, set_interrupt_threshold,
 };
@@ -46,7 +46,9 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
     let interrupt_number = claim.get_interrupt_number();
 
     if interrupt_number > MAX_INTERRUPT_NUMBER as u16 {
-        panic!("unexpected interrupt (IRQn={})", interrupt_number);
+        kernel_panic(&KernelPanic::InterruptNumberOutOfRange {
+            number: interrupt_number,
+        });
     }
 
     // SAFETY: this is the dispatch of `interrupt_number`, on the calling

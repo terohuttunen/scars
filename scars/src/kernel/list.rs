@@ -1,3 +1,4 @@
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use core::cell::Cell;
 use core::marker::PhantomData;
@@ -182,10 +183,9 @@ impl<T: LinkedListNode<N>, N: LinkedListTag> LinkedList<T, N> {
         // node that belongs to another list (or none) must not
         // corrupt this list's head and tail.
         let list_ptr = unsafe { self.as_mut().get_unchecked_mut() } as *mut Self;
-        assert!(
-            core::ptr::eq(node.owner.load(Ordering::Relaxed), list_ptr),
-            "Cannot remove a node that is not in this list"
-        );
+        if !core::ptr::eq(node.owner.load(Ordering::Relaxed), list_ptr) {
+            kernel_panic(&KernelPanic::NodeNotLinked);
+        }
 
         if let Some(prev_node) = node.prev_node() {
             prev_node.next.set(node.next.get());
@@ -251,14 +251,18 @@ impl<T: LinkedListNode<N>, N: LinkedListTag> Node<T, N> {
     }
 
     fn take_ownership(&self, list: Pin<&mut LinkedList<T, N>>) {
-        self.owner
+        if self
+            .owner
             .compare_exchange(
                 core::ptr::null_mut(),
                 unsafe { list.get_unchecked_mut() },
                 Ordering::Acquire,
                 Ordering::Relaxed,
             )
-            .expect("Cannot acquire a node that is already in a list");
+            .is_err()
+        {
+            kernel_panic(&KernelPanic::NodeAlreadyLinked);
+        }
     }
 
     fn try_take_ownership(&self, list: Pin<&mut LinkedList<T, N>>) -> Result<(), ()> {
@@ -274,14 +278,18 @@ impl<T: LinkedListNode<N>, N: LinkedListTag> Node<T, N> {
     }
 
     fn release_ownership(&self, list: Pin<&mut LinkedList<T, N>>) {
-        self.owner
+        if self
+            .owner
             .compare_exchange(
                 unsafe { list.get_unchecked_mut() },
                 core::ptr::null_mut(),
                 Ordering::Release,
                 Ordering::Relaxed,
             )
-            .expect("Cannot release a node that is not in the list");
+            .is_err()
+        {
+            kernel_panic(&KernelPanic::NodeNotLinked);
+        }
     }
 }
 

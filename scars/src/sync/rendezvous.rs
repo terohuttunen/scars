@@ -64,6 +64,7 @@
 //! ```
 
 use crate::Priority;
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::hal::CoreId;
 use crate::sync::{BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected};
 use static_cell::ConstStaticCell;
@@ -173,7 +174,7 @@ where
             Slot::Accepted => *slot = Slot::Returned(result),
             #[cfg(feature = "async")]
             Slot::Abandoned => *slot = Slot::Empty,
-            _ => unreachable!("rendezvous result deposited without an accepted call"),
+            _ => kernel_panic(&KernelPanic::RendezvousState),
         });
         self.returned.notify_one();
     }

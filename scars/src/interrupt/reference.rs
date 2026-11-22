@@ -4,6 +4,7 @@
 //! and managing their lifecycle.
 
 use super::{InterruptNumber, RawInterruptHandler};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::hal::CoreId;
 use crate::priority::Priority;
 use crate::sync::lock::interrupt_lock::CoreInterruptLock;
@@ -64,7 +65,9 @@ impl InterruptRef {
         let handler = unsafe { self.as_ref() };
         CoreInterruptLock::with_core(handler.core, |key| {
             if !handler.is_attached(key) {
-                panic!("Attempt to enable interrupt that has not been attached");
+                kernel_panic(&KernelPanic::HandlerNotAttached {
+                    number: handler.interrupt_number(),
+                });
             }
             handler.enable_interrupt(key);
         });

@@ -69,6 +69,7 @@
 //! `finish`).
 
 use super::{ExecutorHandle, TaskVTable};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::atomic_queue::*;
 use crate::kernel::list::{LinkedListTag, Node, impl_linked};
 use crate::kernel::waiter::{WaitQueueEntryHandler, WaitQueueTag};
@@ -236,8 +237,7 @@ impl RawTask {
     /// Return a claimed cell that no future was attached to: transition
     /// `UNINIT -> FREE`.
     pub(super) fn unclaim(&self) {
-        self.transition(ASYNC_TASK_STATE_UNINIT, ASYNC_TASK_STATE_FREE)
-            .expect("unclaimed a cell that is not UNINIT");
+        self.require_transition(ASYNC_TASK_STATE_UNINIT, ASYNC_TASK_STATE_FREE);
     }
 
     /// Poll the task's future through its vtable; `true` once the task is
@@ -434,6 +434,18 @@ impl RawTask {
         true
     }
 
+    /// The transition `from -> to`; raises `KernelPanic::TaskState` when
+    /// the cell's lifecycle state is not `from`.
+    #[track_caller]
+    fn require_transition(&self, from: u32, to: u32) {
+        if let Err(state) = self.transition(from, to) {
+            kernel_panic(&KernelPanic::TaskState {
+                expected: from,
+                found: Self::lifecycle_of(state),
+            });
+        }
+    }
+
     /// Move the lifecycle `from -> to`, carrying `DETACHED` across and
     /// retrying while the handle sets it. `Err` carries the word observed
     /// once the lifecycle is not `from`.
@@ -528,8 +540,7 @@ impl RawTask {
     /// Mark the output as taken: transition `COMPLETED -> DRAINED`. The
     /// caller has moved the value out.
     pub(crate) fn claim_output(&self) {
-        self.transition(ASYNC_TASK_STATE_COMPLETED, ASYNC_TASK_STATE_DRAINED)
-            .expect("output claimed from a task that is not COMPLETED");
+        self.require_transition(ASYNC_TASK_STATE_COMPLETED, ASYNC_TASK_STATE_DRAINED);
     }
 
     /// Move a running task to `ABORTED` and queue it for one more poll, in
@@ -559,8 +570,7 @@ impl RawTask {
     /// task out of `ABORTED`; a `DETACHED` set by the handle's release is
     /// carried across.
     pub(super) fn retire(&self) {
-        self.transition(ASYNC_TASK_STATE_ABORTED, ASYNC_TASK_STATE_DRAINED)
-            .expect("retired a task that is not ABORTED");
+        self.require_transition(ASYNC_TASK_STATE_ABORTED, ASYNC_TASK_STATE_DRAINED);
     }
 }
 
