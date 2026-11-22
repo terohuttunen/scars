@@ -63,7 +63,7 @@
 //! - [`time`]: [`Instant`] and [`Duration`] on the khal's monotonic clock.
 //! - [`local`]: per-context storage and storage groups.
 //! - [`priority`]: [`Priority`].
-//! - [`fault`](mod@fault): [`RuntimeError`](fault::RuntimeError),
+//! - [`fault`]: [`RuntimeError`](fault::RuntimeError),
 //!   [`set_fault_hook`] and the frames a fault report carries.
 //! - [`kernel`]: the [`Scheduler`] and [`EventTimer`].
 //!
@@ -125,9 +125,7 @@ pub(crate) mod tuple;
 // do not context-switch), so it does not imply `multithreading`.
 extern crate self as scars;
 
-pub use scars_fault::{
-    Fault, FaultContext, FaultContextNode, FaultInfo, fault, fault_handler, handle_fault,
-};
+pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
 pub use scars_macros::*;
 
 pub use events::{AtomicEvents, EXECUTOR_WAKEUP_EVENT, EventOptions, Events};
