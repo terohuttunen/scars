@@ -748,33 +748,34 @@ impl RawThread {
         old_priority != new_priority
     }
 
-    pub(crate) fn raise_nesting_lock_priority(
+    pub(crate) fn raise_nesting_lock_priority<'key>(
         self: Pin<&Self>,
+        pkey: CorePreemptLockKey<'key>,
         new_priority: Priority,
     ) -> PriorityOpt {
-        CorePreemptLock::with(|pkey| {
-            pkey.check_core(self.core);
-            let old_priority = self.nesting_lock_priority.get(pkey);
+        pkey.check_core(self.core);
+        let old_priority = self.nesting_lock_priority.get(pkey);
 
-            // Priorities can only be increased.
-            if old_priority > PriorityOpt::from(new_priority) {
-                crate::runtime_error!(RuntimeError::CeilingPriorityViolation);
-            }
+        // Priorities can only be increased.
+        if old_priority > PriorityOpt::from(new_priority) {
+            crate::runtime_error!(RuntimeError::CeilingPriorityViolation);
+        }
 
-            let raised_priority = PriorityOpt::from(new_priority).max(old_priority);
-            self.nesting_lock_priority.set(pkey, raised_priority);
+        let raised_priority = PriorityOpt::from(new_priority).max(old_priority);
+        self.nesting_lock_priority.set(pkey, raised_priority);
 
-            self.update_priority(pkey);
-            old_priority
-        })
+        self.update_priority(pkey);
+        old_priority
     }
 
-    pub(crate) fn set_nesting_lock_priority(self: Pin<&Self>, new_priority: PriorityOpt) {
-        CorePreemptLock::with(|pkey| {
-            pkey.check_core(self.core);
-            self.nesting_lock_priority.set(pkey, new_priority);
-            self.update_priority(pkey);
-        });
+    pub(crate) fn set_nesting_lock_priority<'key>(
+        self: Pin<&Self>,
+        pkey: CorePreemptLockKey<'key>,
+        new_priority: PriorityOpt,
+    ) {
+        pkey.check_core(self.core);
+        self.nesting_lock_priority.set(pkey, new_priority);
+        self.update_priority(pkey);
     }
 }
 

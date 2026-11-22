@@ -504,7 +504,7 @@ impl RawCeilingLock {
                 }
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
-                let saved_priority = current_thread.raise_nesting_lock_priority(ceiling);
+                let saved_priority = current_thread.raise_nesting_lock_priority(pkey, ceiling);
                 Ok(CeilingLockRestoreState { saved_priority })
             }),
         }
@@ -527,9 +527,10 @@ impl RawCeilingLock {
                 Scheduler::set_ceiling(current_interrupt.threshold());
             }
             ExecutionContext::Thread(current_thread) => {
-                current_thread.set_nesting_lock_priority(restore_state.saved_priority);
-
+                // Under the preempt lock against the scheduler's reads of
+                // the thread's priority, which the restore lowers.
                 CorePreemptLock::with(|pkey| {
+                    current_thread.set_nesting_lock_priority(pkey, restore_state.saved_priority);
                     Scheduler::set_ceiling(current_thread.held_ceiling(pkey));
                     Scheduler::cond_reschedule(pkey);
                 });
@@ -577,7 +578,11 @@ impl RawCeilingLock {
             ExecutionContext::Thread(current_thread) => {
                 let ceiling_priority_opt = PriorityOpt::from(ceiling);
                 Scheduler::set_ceiling(ceiling_priority_opt);
-                let saved_priority = current_thread.raise_nesting_lock_priority(ceiling);
+                // Under the preempt lock against the scheduler's reads of
+                // the thread's priority.
+                let saved_priority = CorePreemptLock::with(|pkey| {
+                    current_thread.raise_nesting_lock_priority(pkey, ceiling)
+                });
                 Ok(CeilingLockRestoreState { saved_priority })
             }
         }
