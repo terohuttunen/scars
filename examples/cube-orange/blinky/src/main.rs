@@ -34,7 +34,7 @@ fn init() {
                 } else {
                     GPIOE.bsrr().write(|w| w.bs12().set_bit());
                 }
-                scars::printkln!("led {}", lit);
+                scars::println!("led {}", lit);
                 scars::delay(Duration::from_millis(500));
             }
         })

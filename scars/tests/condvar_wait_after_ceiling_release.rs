@@ -72,7 +72,7 @@ fn init() {
             scars::delay(Duration::from_millis(10));
             let first = FIRST_WOKEN.load(Ordering::SeqCst);
             if first != MID {
-                scars::printkln!("notify_one woke the waiter of priority {}", first);
+                scars::println!("notify_one woke the waiter of priority {}", first);
                 scars_test::test_fail()
             }
             scars_test::test_succeed()

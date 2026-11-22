@@ -71,7 +71,7 @@ fn idle() {
     }
     let enters = ENTERS.load(Ordering::SeqCst);
     if enters != 0 {
-        scars::printkln!("kernel interrupt entries before the deadline: {}", enters);
+        scars::println!("kernel interrupt entries before the deadline: {}", enters);
         scars_test::test_fail();
     }
     scars_test::test_succeed()

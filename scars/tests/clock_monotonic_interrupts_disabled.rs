@@ -41,7 +41,7 @@ fn init() {
         }
     });
     if let Some((previous, now)) = backwards {
-        scars::printkln!(
+        scars::println!(
             "clock went back {} us",
             previous.duration_since(now).as_micros()
         );

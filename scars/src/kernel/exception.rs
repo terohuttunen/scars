@@ -2,7 +2,7 @@ use crate::abort;
 use crate::kernel::fault_context::{BootstrapContext, InterruptContext, ThreadContext};
 use crate::kernel::hal::{self, Context};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
-use crate::printkln;
+use crate::println;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use core::panic::{Location, PanicInfo};
 use scars_fault::{Fault, FaultContextNode, FaultInfo, fault_handler};

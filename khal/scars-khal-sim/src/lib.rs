@@ -17,8 +17,7 @@ pub mod pac;
 mod signal;
 mod timer;
 
-pub use ::defmt::println as printk;
-pub use ::defmt::println as printkln;
+pub use ::defmt::println;
 
 pub use context::{VirtualContext, VirtualTrap};
 pub use error::{SimContext, SimulatorError, SimulatorErrorKind};

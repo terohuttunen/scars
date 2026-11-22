@@ -9,7 +9,7 @@ use scars::thread::{Thread, ThreadFn};
 use scars::time::{Duration, Instant};
 
 // Differentiated stack sizes so the 7-thread sched bench fits in
-// the F0 8KB SRAM. DRIVER does printkln of formatted results and
+// the F0 8KB SRAM. DRIVER does println of formatted results and
 // needs more headroom; helpers run tight yield/send/recv/spin loops
 // and use very little stack (Cortex-M syscalls run in handler mode
 // on MSP, so kernel work doesn't count against the thread PSP).

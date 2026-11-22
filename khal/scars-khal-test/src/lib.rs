@@ -36,10 +36,9 @@ pub use error::{TestError, TestErrorKind};
 pub use interrupt::{InterruptClaim, MAX_INTERRUPT, MAX_INTERRUPT_PRIORITY, pend_interrupt};
 pub use timer::TICK_FREQ_HZ;
 
-// The kernel logs with `printkln!`; route it to stdout. Every call site
+// The kernel logs with `println!`; route it to stdout. Every call site
 // uses standard `{}` formatting, so `std::println` handles them.
-pub use std::println as printk;
-pub use std::println as printkln;
+pub use std::println;
 
 /// The concrete HAL type the kernel binds as `kernel_hal::HAL`.
 pub type HAL = TestHal;

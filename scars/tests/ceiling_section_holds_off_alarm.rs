@@ -78,7 +78,7 @@ fn init() {
             scars::delay(Duration::from_millis(5));
             let entries = ENTERS_IN_SECTION.load(Ordering::SeqCst);
             if entries != 0 {
-                scars::printkln!("{} interrupt entries inside the section", entries);
+                scars::println!("{} interrupt entries inside the section", entries);
                 scars_test::test_fail();
             }
             scars_test::test_succeed()

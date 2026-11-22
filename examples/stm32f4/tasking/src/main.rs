@@ -32,7 +32,7 @@ fn init() {
         .attach(move || {
             let mut count: u64 = 0;
             loop {
-                scars::printkln!("[producer]: sending {}", count);
+                scars::println!("[producer]: sending {}", count);
                 let _ = sender.send(count);
                 count += 1;
                 scars::delay_until(Instant::now() + Duration::from_secs(1));
@@ -47,7 +47,7 @@ fn init() {
         .attach(move || {
             loop {
                 let count = receiver.recv();
-                scars::printkln!("[consumer]: received {}", count);
+                scars::println!("[consumer]: received {}", count);
             }
         })
         .start();

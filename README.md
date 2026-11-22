@@ -124,7 +124,7 @@ fn init() {
         .init(LOW_STACK.init())
         .attach(|| {
             loop {
-                scars::printkln!("[low]: tick");
+                scars::println!("[low]: tick");
                 scars::delay(scars::time::Duration::from_millis(1000));
             }
         })
@@ -136,7 +136,7 @@ fn init() {
         .init(HIGH_STACK.init())
         .attach(|| {
             loop {
-                scars::printkln!("[high]: tick");
+                scars::println!("[high]: tick");
                 scars::delay(scars::time::Duration::from_millis(500));
             }
         })
@@ -146,7 +146,7 @@ fn init() {
 
 An application depends on `scars` with the feature of its chip
 (`chip-stm32f429`, `chip-rp2350`, …) or khal (`khal-sim`, `khal-e310x`,
-`khal-esp32c6`). `printkln!` writes through the khal's output channel:
+`khal-esp32c6`). `println!` writes through the khal's output channel:
 defmt over RTT on the probe boards, semihosting on QEMU, the host on the
 simulator.
 

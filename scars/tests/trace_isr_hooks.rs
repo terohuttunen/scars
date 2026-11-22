@@ -79,7 +79,7 @@ static CHECKER_STACK: Stack<{ stack::MEDIUM }> = Stack::new();
 static CHECKER: Thread<{ Priority::thread(1) }, CheckerF> = Thread::new("checker");
 
 fn fail(what: &str) -> ! {
-    scars::printkln!(
+    scars::println!(
         "{}: enters {} exits {} to scheduler {} depth {} in handler {}",
         what,
         ENTERS.load(Ordering::SeqCst),

@@ -34,7 +34,7 @@ fn binder(waiter_executor: ExecutorHandle) -> BinderF {
         Sleep::sleep(Duration::from_millis(10)).await;
         CONDVAR.notify_one();
         Sleep::sleep(Duration::from_millis(100)).await;
-        scars::printkln!("the wait on the other executor raised no fault");
+        scars::println!("the wait on the other executor raised no fault");
         scars_test::test_fail()
     }
 }

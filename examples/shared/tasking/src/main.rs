@@ -19,7 +19,7 @@ fn init() {
         .init(LOW_STACK.init())
         .attach(|| {
             loop {
-                scars::printkln!("[low]: tick");
+                scars::println!("[low]: tick");
                 scars::delay(scars::time::Duration::from_millis(1000));
             }
         })
@@ -31,7 +31,7 @@ fn init() {
         .init(HIGH_STACK.init())
         .attach(|| {
             loop {
-                scars::printkln!("[high]: tick");
+                scars::println!("[high]: tick");
                 scars::delay(scars::time::Duration::from_millis(500));
             }
         })

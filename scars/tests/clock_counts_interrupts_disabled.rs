@@ -50,7 +50,7 @@ fn init() {
     let total = chunks * SPAN.as_ticks() / fastest.as_ticks();
 
     let elapsed = timed(total);
-    scars::printkln!("{} us across {} chunks", elapsed.as_micros(), total);
+    scars::println!("{} us across {} chunks", elapsed.as_micros(), total);
     if elapsed < SPAN / 2u32 {
         scars_test::test_fail();
     }

@@ -69,7 +69,7 @@ fn init() {
                     scars::delay_until(deadline);
                     let late = Instant::now().saturating_duration_since(deadline);
                     if late > LATE {
-                        scars::printkln!(
+                        scars::println!(
                             "a delay of {} ticks issued {} ticks before a wrap returned {} ticks late",
                             span,
                             offset,

@@ -65,7 +65,7 @@ fn init() {
             let runs = RUNS.load(Ordering::SeqCst);
             let data = DATA.with(|_, data| *data);
             if runs != 1 || data != 1 || RAN_IN_SECTION.load(Ordering::SeqCst) {
-                scars::printkln!(
+                scars::println!(
                     "runs {} data {} ran in section {}",
                     runs,
                     data,

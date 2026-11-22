@@ -56,15 +56,15 @@ fn init() {
 
     let executor = EXTI0_EXECUTOR.init().build();
     let task_handle = EXTI0_POOL.alloc().unwrap().attach(|| async move {
-        scars::printkln!("EXTI0 async task spawned");
+        scars::println!("EXTI0 async task spawned");
         loop {
             // Wait for button press event from interrupt handler
             WaitForEvents::new(BUTTON_PRESSED).await;
-            scars::printkln!("Button pressed!");
+            scars::println!("Button pressed!");
 
             // Count from 1 to 3 with 1 second delay
             for i in 0..3 {
-                scars::printkln!("  counting {}/3", i + 1);
+                scars::println!("  counting {}/3", i + 1);
                 Sleep::sleep(scars::time::Duration::from_millis(1000)).await;
             }
 
@@ -80,7 +80,7 @@ fn init() {
         .init(Interrupt::EXTI0 as u16)
         .with_executor(&executor)
         .attach(move || {
-            scars::printkln!("EXTI0 interrupt received");
+            scars::println!("EXTI0 interrupt received");
             // Clear EXTI0 interrupt flag (write-1-to-clear)
             EXTI.pr().write(|w| w.pr0().clear_bit_by_one());
 
@@ -97,7 +97,7 @@ fn init() {
         .attach(move || {
             loop {
                 let count = receiver.recv();
-                scars::printkln!("==> Button event {:?} received", count);
+                scars::println!("==> Button event {:?} received", count);
             }
         })
         .start();

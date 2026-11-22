@@ -72,7 +72,7 @@ fn init() {
     while RUNS.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
         core::hint::spin_loop();
     }
-    scars::printkln!("handler runs: {}", RUNS.load(Ordering::SeqCst));
+    scars::println!("handler runs: {}", RUNS.load(Ordering::SeqCst));
     assert_eq!(RUNS.load(Ordering::SeqCst), 2);
     scars_test::test_succeed()
 }

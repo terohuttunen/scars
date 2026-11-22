@@ -60,7 +60,7 @@ fn init() {
                 scars::delay(Duration::from_millis(2));
                 INSIDE.store(false, Ordering::SeqCst);
             });
-            scars::printkln!(
+            scars::println!(
                 "handler ran inside the section: {}",
                 RAN_INSIDE.load(Ordering::SeqCst)
             );

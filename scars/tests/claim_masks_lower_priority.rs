@@ -86,7 +86,7 @@ fn init() {
                 });
                 while LOW_RUNS.load(Ordering::SeqCst) < round {}
             }
-            scars::printkln!(
+            scars::println!(
                 "low ran inside high {} of {} times",
                 LOW_INSIDE_HIGH.load(Ordering::SeqCst),
                 ROUNDS

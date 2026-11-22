@@ -69,7 +69,7 @@ fn init() {
         .init(CHECKER_STACK.init())
         .attach(move || {
             scars::delay_until(start + Duration::from_millis(100));
-            scars::printkln!("no fault from the inheritance lock taken by the idle thread");
+            scars::println!("no fault from the inheritance lock taken by the idle thread");
             scars_test::test_fail()
         })
         .start();

@@ -460,7 +460,7 @@ impl RawThread {
             // preempt lock, as every later one; then make the thread
             // runnable through this core's scheduler.
             CorePreemptLock::with(|pkey| thread.mark_started(pkey));
-            crate::printkln!("Starting thread {}", thread.name);
+            crate::println!("Starting thread {}", thread.name);
             crate::kernel::tracing::thread_new(thread.as_thread_ref());
             Scheduler::resume_thread(thread);
         } else {

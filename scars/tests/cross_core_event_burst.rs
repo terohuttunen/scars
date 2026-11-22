@@ -97,7 +97,7 @@ fn init() {
                 }
                 scars::delay(Duration::from_millis(10));
             }
-            scars::printkln!(
+            scars::println!(
                 "sent {} and {}",
                 SENT[0].load(Ordering::SeqCst),
                 SENT[1].load(Ordering::SeqCst)

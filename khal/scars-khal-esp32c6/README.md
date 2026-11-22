@@ -19,7 +19,7 @@ RV32IMAC hart, built on `scars-arch-riscv`. The `esp32c6` board runs it
 | ISR stack | 4 KiB at the bottom of `.bss`, for traps from a thread and the traps that nest in them |
 | Watchdogs | Turned off at entry: the LP watchdog and both timer-group watchdogs disabled, the super watchdog fed by hardware |
 | App descriptor | `esp_app_desc`, the descriptor the second-stage bootloader checks |
-| RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
+| RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 | Semihosting | Exit codes, while a debugger is attached |
 
 The service call is not an interrupt: a request sets a flag, and the

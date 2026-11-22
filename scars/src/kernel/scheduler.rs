@@ -54,7 +54,7 @@ use crate::kernel::{
     handle_runtime_error, syscall,
     waiter::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
 };
-use crate::printkln;
+use crate::println;
 use crate::priority::{AnyPriority, PriorityOpt};
 use crate::sync::atomic::Ordering;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize};
@@ -920,11 +920,11 @@ impl Scheduler {
 /// scheduler borrow; raises `RecursiveLock` inside one.
 #[allow(dead_code)]
 pub fn print_threads() {
-    printkln!("NAME       PRI  STATUS ENTRY");
+    println!("NAME       PRI  STATUS ENTRY");
     Scheduler::pin_instance().raw_pin().with(|pkey, scheduler| {
         let pin_scheduler = scheduler.as_ref();
         for info in pin_scheduler.thread_info(pkey) {
-            printkln!(
+            println!(
                 "{} {}   {} {:x}",
                 info.name,
                 info.base_priority,

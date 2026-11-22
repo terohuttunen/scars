@@ -53,7 +53,7 @@
 //! // The caller's thread:
 //! CALLER.init(CALLER_STACK.init()).attach(move || {
 //!     let result: u32 = entry.entry(21);
-//!     scars::printkln!("result {}", result);
+//!     scars::println!("result {}", result);
 //!     loop { scars::delay(Duration::from_secs(1)); }
 //! }).start();
 //!

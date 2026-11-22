@@ -64,7 +64,7 @@ fn init() {
         },
         |_| {
             gpiog().bsrr().write(|w| w.bs14().set_bit());
-            scars::printkln!("red on");
+            scars::println!("red on");
             None
         },
     ));
@@ -79,7 +79,7 @@ fn init() {
             EXTI.pr().write(|w| w.pr0().clear_bit_by_one());
             blink.cancel();
             gpiog().bsrr().write(|w| w.br13().set_bit());
-            scars::printkln!("blink cancelled");
+            scars::println!("blink cancelled");
         })
         .enable();
 }

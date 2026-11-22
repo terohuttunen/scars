@@ -65,7 +65,7 @@ fn init() {
     static HIGH_HANDLER: InterruptHandler<HIGH_PRIO, HighF> = InterruptHandler::new();
 
     let low = LOW_HANDLER.init(Interrupt::EXTI0 as u16).attach(|| {
-        scars::printkln!("  [LOW] start");
+        scars::println!("  [LOW] start");
         SEQUENCE.store(SEQ_LOW_ENTER, Ordering::SeqCst);
 
         // Pend HIGH; because HIGH has higher NVIC priority, the CPU
@@ -88,9 +88,9 @@ fn init() {
         // should be SEQ_HIGH_EXIT.
         let observed = SEQUENCE.load(Ordering::SeqCst);
         if observed == SEQ_HIGH_EXIT {
-            scars::printkln!("  [LOW] resumed; HIGH preempted as expected");
+            scars::println!("  [LOW] resumed; HIGH preempted as expected");
         } else {
-            scars::printkln!(
+            scars::println!(
                 "  [LOW] resumed; HIGH did NOT preempt (sequence={})",
                 observed,
             );
@@ -101,12 +101,12 @@ fn init() {
     let high = HIGH_HANDLER.init(Interrupt::EXTI1 as u16).attach(|| {
         let observed = SEQUENCE.load(Ordering::SeqCst);
         if observed == SEQ_LOW_ENTER {
-            scars::printkln!("    [HIGH] start (preempting LOW)");
+            scars::println!("    [HIGH] start (preempting LOW)");
         } else {
-            scars::printkln!("    [HIGH] start (UNEXPECTED prev={})", observed);
+            scars::println!("    [HIGH] start (UNEXPECTED prev={})", observed);
         }
         SEQUENCE.store(SEQ_HIGH_ENTER, Ordering::SeqCst);
-        scars::printkln!("    [HIGH] end");
+        scars::println!("    [HIGH] end");
         SEQUENCE.store(SEQ_HIGH_EXIT, Ordering::SeqCst);
     });
 
@@ -121,7 +121,7 @@ fn init() {
             let mut round: u32 = 0;
             loop {
                 scars::delay(Duration::from_millis(1000));
-                scars::printkln!("[main] round {} begin", round);
+                scars::println!("[main] round {} begin", round);
                 SEQUENCE.store(SEQ_IDLE, Ordering::SeqCst);
 
                 NVIC::pend(Interrupt::EXTI0);
@@ -131,9 +131,9 @@ fn init() {
 
                 let final_seq = SEQUENCE.load(Ordering::SeqCst);
                 if final_seq == SEQ_LOW_EXIT {
-                    scars::printkln!("[main] round {} OK", round);
+                    scars::println!("[main] round {} OK", round);
                 } else {
-                    scars::printkln!("[main] round {} FAIL (final sequence={})", round, final_seq,);
+                    scars::println!("[main] round {} FAIL (final sequence={})", round, final_seq,);
                 }
                 round = round.wrapping_add(1);
             }

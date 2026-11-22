@@ -11,7 +11,7 @@ pub(crate) mod scheduler;
 pub(crate) mod stack;
 
 use crate::cell::LockedCell;
-use crate::printkln;
+use crate::println;
 pub(crate) use crate::priority::{
     AnyPriority, AtomicPriority, InterruptPriority, Priority, ThreadPriority,
 };

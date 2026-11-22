@@ -5,8 +5,7 @@
 use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
 use cortex_m_rt::entry;
-pub use defmt::println as printk;
-pub use defmt::println as printkln;
+pub use defmt::println;
 use defmt_rtt as _;
 use scars_arch_cortex_m::init_pendsv_priority;
 use scars_arch_cortex_m::nvic;

@@ -27,7 +27,7 @@ static PRINTER1: Thread<PRIORITY, Printer1F, { CoreId::new(1) }> = Thread::new("
 
 fn print_lines() {
     for line in 0..LINES {
-        scars::printkln!("core {} line {}", CoreId::current().as_u8(), line);
+        scars::println!("core {} line {}", CoreId::current().as_u8(), line);
     }
     DONE.fetch_add(1, Ordering::SeqCst);
 }

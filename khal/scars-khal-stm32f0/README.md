@@ -17,7 +17,7 @@ in the `scars` crate).
 | PRIMASK | The interrupt threshold and the local lock |
 | HardFault | Reported through the kernel's fault path and the fault hook |
 | SysTick, NMI | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
-| RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
+| RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
 takes the local lock. defmt-rtt, `portable-atomic`'s atomics (the alarm

@@ -26,7 +26,7 @@ fn init() {
     static EXTI0_HANDLER: InterruptHandler<EXTI0_INTERRUPT_PRIO, F> = InterruptHandler::new();
     let exti0 = EXTI0_HANDLER.init(Interrupt::EXTI0 as u16).attach(move || {
         EXTI.pr().write(|w| w.pr0().clear_bit_by_one());
-        scars::printkln!("button {}", BUTTON_PRESSED);
+        scars::println!("button {}", BUTTON_PRESSED);
     });
     exti0.enable();
 }

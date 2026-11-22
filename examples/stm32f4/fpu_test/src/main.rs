@@ -86,7 +86,7 @@ fn run_test(label: char, base: u32) -> ! {
         let mut ok = true;
         for i in 0..16 {
             if actual[i] != expected[i] {
-                scars::printkln!(
+                scars::println!(
                     "[{}] FAIL iter={} s{}: expected {:#010x} got {:#010x}",
                     label,
                     iter,
@@ -98,7 +98,7 @@ fn run_test(label: char, base: u32) -> ! {
             }
         }
         if ok {
-            scars::printkln!("[{}] iter {} OK", label, iter);
+            scars::println!("[{}] iter {} OK", label, iter);
         }
 
         iter = iter.wrapping_add(1);

@@ -76,7 +76,7 @@ fn toggle_led() {
 fn core0_body() -> ! {
     let mut count: u32 = 0;
     loop {
-        scars::printkln!(
+        scars::println!(
             "[core0] (core {}) tick {}",
             CoreId::current().as_u8(),
             count

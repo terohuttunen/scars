@@ -37,7 +37,7 @@ fn init() {
         pended += after_pend as u32;
         cleared += !after_clear as u32;
     }
-    scars::printkln!(
+    scars::println!(
         "pending after pend: {}/{}, cleared after clear: {}/{}",
         pended,
         ROUNDS,

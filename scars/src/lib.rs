@@ -133,7 +133,7 @@ pub use events::{AtomicEvents, EXECUTOR_WAKEUP_EVENT, EventOptions, Events};
 pub use events::{TryWaitError, WaitEvents, WaitTimeoutError};
 pub use kernel::abort::abort;
 pub use kernel::hal::kernel_hal as khal;
-pub use kernel::hal::kernel_hal::{printk, printkln};
+pub use kernel::hal::kernel_hal::println;
 pub use kernel::hal::pac;
 pub use kernel::hal::{CoreId, CoreToken, NUM_CORES, clock_ticks};
 pub use kernel::scheduler::{EventTimer, Scheduler};

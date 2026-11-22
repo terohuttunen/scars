@@ -6,8 +6,7 @@ use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use cortex_m_rt::entry;
-pub use defmt::println as printk;
-pub use defmt::println as printkln;
+pub use defmt::println;
 use defmt_rtt as _;
 use portable_atomic::AtomicU64;
 use scars_arch_cortex_m0::{

@@ -60,11 +60,11 @@ fn pend_while_held() {
 /// once, after the phase.
 fn check_phase(phase: u32) {
     if PREEMPTED.load(Ordering::SeqCst) {
-        scars::printkln!("phase {}: the IRQ ran while masked", phase);
+        scars::println!("phase {}: the IRQ ran while masked", phase);
         scars_test::test_fail()
     }
     if !<HAL as InterruptController>::interrupt_status() {
-        scars::printkln!(
+        scars::println!(
             "phase {}: interrupts stay masked after both releases",
             phase
         );

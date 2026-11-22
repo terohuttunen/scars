@@ -21,7 +21,7 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 | MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; the khal leaves these handlers disabled, so their faults escalate to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | RCC, FLASH | Clock tree and flash wait states, set at `init` (see Configuration) |
-| RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
+| RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
 takes the local lock. defmt-rtt, `portable-atomic`'s 64-bit atomics (the

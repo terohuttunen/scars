@@ -51,7 +51,7 @@ type IdleFn = impl ThreadFn;
 pub(crate) fn init_idle_thread(core: CoreId) -> &'static RawThread {
     use crate::kernel::hal::NUM_CORES;
 
-    crate::printkln!("Init idle thread for core {}", core.as_u8());
+    crate::println!("Init idle thread for core {}", core.as_u8());
 
     static IDLE_STACKS: [Stack<IDLE_THREAD_STACK_SIZE>; NUM_CORES] =
         [const { Stack::new() }; NUM_CORES];

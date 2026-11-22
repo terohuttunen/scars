@@ -62,7 +62,7 @@ fn init() {
                 }
                 scars::delay(Duration::from_millis(10));
             }
-            scars::printkln!("ran {} of {}", RUNS.load(Ordering::SeqCst), ROUNDS);
+            scars::println!("ran {} of {}", RUNS.load(Ordering::SeqCst), ROUNDS);
             scars_test::test_fail()
         })
         .start();

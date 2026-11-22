@@ -50,7 +50,7 @@ fn init() {
     });
 
     let _ = HANDLER.init(line).attach(|| {});
-    scars::printkln!(
+    scars::println!(
         "attach admitted kernel line {}: priority {} before, {} after",
         line,
         PRIORITY_BEFORE.load(Ordering::Relaxed),

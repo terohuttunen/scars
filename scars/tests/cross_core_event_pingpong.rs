@@ -51,7 +51,7 @@ fn init() {
         .init(WATCHDOG_STACK.init())
         .attach(|| {
             scars::delay(Duration::from_secs(20));
-            scars::printkln!("rounds done: {}", ROUNDS_DONE.load(Ordering::SeqCst));
+            scars::println!("rounds done: {}", ROUNDS_DONE.load(Ordering::SeqCst));
             scars_test::test_fail()
         })
         .start();

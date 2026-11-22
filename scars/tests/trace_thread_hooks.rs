@@ -145,7 +145,7 @@ fn init() {
                 && (0..recorded).all(|i| RECORD[i].load(Ordering::SeqCst) == EXPECTED[i]);
             if !matches {
                 for i in 0..recorded {
-                    scars::printkln!("{}: {}", i, RECORD[i].load(Ordering::SeqCst));
+                    scars::println!("{}: {}", i, RECORD[i].load(Ordering::SeqCst));
                 }
                 scars_test::test_fail();
             }

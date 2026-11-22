@@ -119,7 +119,7 @@ fn init() {
                 while IRQ_RUNS.load(Ordering::SeqCst) < period {}
             }
             let ahead = AHEAD.load(Ordering::SeqCst);
-            scars::printkln!(
+            scars::println!(
                 "interrupts ahead of svcall: {}, delays returned early: {}",
                 ahead,
                 early

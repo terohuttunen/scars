@@ -222,7 +222,7 @@ fn measure(entry: &str, work: &str) {
     let run = RUN.lock();
     report(entry, &run.entry);
     report(work, &run.work);
-    scars::printkln!("{}: missed {} targets", entry, run.missed);
+    scars::println!("{}: missed {} targets", entry, run.missed);
 }
 
 type IrqF = impl InterruptHandlerFn;
@@ -264,14 +264,14 @@ fn init() {
         load_timer.arm(Instant::now() + LOAD_PERIOD);
         measure("irq_entry_timer_load", "irq_work_timer_load");
         load_timer.cancel();
-        scars::printkln!(
+        scars::println!(
             "timer load: {} wakeups",
             TIMER_WAKEUPS.load(Ordering::Relaxed)
         );
 
         LOAD_THREAD.get().unwrap().send_events(START_LOAD);
         measure("irq_entry_thread_load", "irq_work_thread_load");
-        scars::printkln!(
+        scars::println!(
             "thread load: {} wakeups",
             LOAD_WAKEUPS.load(Ordering::Relaxed)
         );

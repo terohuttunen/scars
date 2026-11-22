@@ -52,7 +52,7 @@ fn init() {
             }
             let near = near / ROUNDS;
             let far = far / ROUNDS;
-            scars::printkln!(
+            scars::println!(
                 "average lateness: near {} us, far {} us",
                 near.as_micros(),
                 far.as_micros()

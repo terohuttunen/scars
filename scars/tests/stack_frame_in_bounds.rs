@@ -44,13 +44,13 @@ fn init() {
     let small = SMALL.init(GUARDED.stack.init()).attach(|| loop {});
 
     if !small.stack_ref().is_alive() {
-        scars::printkln!("canary of a {}-byte stack overwritten", MIN_SIZE);
+        scars::println!("canary of a {}-byte stack overwritten", MIN_SIZE);
         scars_test::test_fail();
     }
     for (i, word) in GUARDED.guard.iter().enumerate() {
         let value = word.load(Ordering::SeqCst);
         if value != GUARD {
-            scars::printkln!("guard word {} overwritten: {:#010x}", i, value);
+            scars::println!("guard word {} overwritten: {:#010x}", i, value);
             scars_test::test_fail();
         }
     }

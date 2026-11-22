@@ -62,7 +62,7 @@ fn init() {
             init_led();
             let mut count: u32 = 0;
             loop {
-                scars::printkln!("[heartbeat] tick {}", count);
+                scars::println!("[heartbeat] tick {}", count);
                 toggle_led();
                 count = count.wrapping_add(1);
                 scars::delay_until(Instant::now() + Duration::from_secs(1));

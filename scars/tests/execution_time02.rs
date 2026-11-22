@@ -76,7 +76,7 @@ fn init() {
                 previous = now;
                 samples += 1;
             }
-            scars::printkln!("samples={} backwards={}", samples, backwards);
+            scars::println!("samples={} backwards={}", samples, backwards);
             assert!(samples > 1000);
             assert_eq!(backwards, 0);
             scars_test::test_succeed()

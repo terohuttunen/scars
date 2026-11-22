@@ -68,7 +68,7 @@ fn init() {
                     seen = completed;
                     since = Instant::now();
                 } else if since.elapsed() > STALL {
-                    scars::printkln!(
+                    scars::println!(
                         "a delay of {} ticks did not return, after {} delays",
                         SPAN_TICKS.load(Ordering::Relaxed),
                         completed

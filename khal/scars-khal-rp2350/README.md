@@ -26,7 +26,7 @@ handlers and event handlers.
 | MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; the khal leaves these handlers disabled, so their faults escalate to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | Image definition block | `.start_block`, the boot ROM's executable image definition |
-| RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
+| RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 `TIMER0_IRQ_0`, `TIMER0_IRQ_1` and `SIO_IRQ_BELL` are listed in
 `KERNEL_INTERRUPTS`: attaching a handler to one raises

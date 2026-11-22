@@ -76,7 +76,7 @@ fn init() {
         .init(WATCHDOG_STACK.init())
         .attach(|| {
             scars::delay(Duration::from_millis(100));
-            scars::printkln!("the executor did not poll the spawned task");
+            scars::println!("the executor did not poll the spawned task");
             scars_test::test_fail()
         })
         .start();

@@ -11,7 +11,7 @@ use riscv::register::mstatus;
 use scars_arch_riscv::RISCV32;
 use scars_khal::*;
 #[cfg(feature = "semihosting")]
-pub use semihosting::{print as printk, println as printkln};
+pub use semihosting::println;
 
 global_asm!(include_str!("start.S"));
 

@@ -55,7 +55,7 @@ fn init() {
                 scars::delay(Duration::from_millis(1));
             }
             let total = COUNTER.load(Ordering::Relaxed);
-            scars::printkln!("counter {} of {}", total, 2 * ROUNDS);
+            scars::println!("counter {} of {}", total, 2 * ROUNDS);
             assert_eq!(total, 2 * ROUNDS);
             scars_test::test_succeed()
         })

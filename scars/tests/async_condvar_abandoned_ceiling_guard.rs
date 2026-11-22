@@ -55,7 +55,7 @@ fn waiter(probe: EventSender) -> WaiterF {
         // preempting the runner.
         probe.send_events(WAKE);
         if PROBE_RAN.load(Ordering::SeqCst) {
-            scars::printkln!("the probe ran while the guard held the mutex");
+            scars::println!("the probe ran while the guard held the mutex");
             scars_test::test_fail();
         }
 
@@ -66,7 +66,7 @@ fn waiter(probe: EventSender) -> WaiterF {
             }
             scars::delay(Duration::from_millis(1));
         }
-        scars::printkln!("the probe did not run after the guard dropped");
+        scars::println!("the probe did not run after the guard dropped");
         scars_test::test_fail()
     }
 }
