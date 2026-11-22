@@ -184,24 +184,24 @@ impl<A, R> Slot<A, R> {
     /// `Called -> Accepted`, handing out the argument; `None` when no
     /// call is pending.
     fn take_call(&mut self) -> Option<A> {
-        match self {
-            Slot::Called(_) => match core::mem::replace(self, Slot::Accepted) {
-                Slot::Called(arg) => Some(arg),
-                _ => unreachable!(),
-            },
-            _ => None,
+        match core::mem::replace(self, Slot::Accepted) {
+            Slot::Called(arg) => Some(arg),
+            other => {
+                *self = other;
+                None
+            }
         }
     }
 
     /// `Returned -> Empty`, handing out the result; `None` while the
     /// callee has not returned.
     fn take_result(&mut self) -> Option<R> {
-        match self {
-            Slot::Returned(_) => match core::mem::replace(self, Slot::Empty) {
-                Slot::Returned(result) => Some(result),
-                _ => unreachable!(),
-            },
-            _ => None,
+        match core::mem::replace(self, Slot::Empty) {
+            Slot::Returned(result) => Some(result),
+            other => {
+                *self = other;
+                None
+            }
         }
     }
 }
@@ -234,8 +234,11 @@ where
         // accept side.
         let mut arg = Some(arg);
         rendezvous.slot.with_barrier(|key, slot| match slot {
+            // `arg` holds the argument until this deposit ends the barrier.
             Slot::Empty => {
-                *slot = Slot::Called(arg.take().unwrap());
+                if let Some(arg) = arg.take() {
+                    *slot = Slot::Called(arg);
+                }
                 BarrierResult::Done(())
             }
             _ => BarrierResult::Wait(rendezvous.returned.arm(key)),
@@ -265,8 +268,12 @@ where
         rendezvous
             .slot
             .async_with_barrier(|_, slot| match slot {
+                // `arg` holds the argument until this deposit ends the
+                // barrier.
                 Slot::Empty => {
-                    *slot = Slot::Called(arg.take().unwrap());
+                    if let Some(arg) = arg.take() {
+                        *slot = Slot::Called(arg);
+                    }
                     BarrierResult::Done(())
                 }
                 _ => BarrierResult::Wait(rendezvous.returned.async_arm()),

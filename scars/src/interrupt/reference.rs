@@ -102,7 +102,8 @@ impl InterruptRef {
     /// Caller must ensure exclusive access to avoid aliasing violations.
     #[allow(dead_code)]
     pub(crate) unsafe fn as_mut(&self) -> &'static mut RawInterruptHandler {
-        unsafe { self.0.as_ptr().as_mut().unwrap() }
+        // SAFETY: the caller's contract; `self.0` is non-null.
+        unsafe { &mut *self.0.as_ptr() }
     }
 }
 

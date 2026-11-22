@@ -48,11 +48,11 @@ impl<F: Future, const N: usize> TaskPool<F, N> {
         self.task_cells
             .iter()
             .find_map(|task_cell| {
-                let task = task_cell.get();
+                let task = NonNull::from(task_cell).cast::<Task<F>>();
                 // SAFETY: `task` is a pool cell. The cells walked may hold
                 // tasks that an executor is polling; `claim` reads only the
                 // state word.
-                unsafe { Task::claim(task) }.then(|| NonNull::new(task).unwrap())
+                unsafe { Task::claim(task.as_ptr()) }.then_some(task)
             })
             // SAFETY: `claim` succeeded, so this context holds the claim
             // on `task`.
@@ -81,9 +81,9 @@ impl<F: Future, const N: usize> TaskAlloc for &'static TaskPool<F, N> {
 pub struct TaskBuilder<F: Future + 'static> {
     /// The claimed cell. A pointer: stale wakers may read the cell's
     /// control block at any time, so no reference into the cell is held.
-    /// Taken by `attach`; a builder dropped with it in place gives the cell
-    /// back.
-    task: Option<NonNull<Task<F>>>,
+    /// `attach` hands the claim to the task's handle; a builder dropped
+    /// without `attach` gives the cell back.
+    task: NonNull<Task<F>>,
 }
 
 impl<F: Future> TaskBuilder<F> {
@@ -94,15 +94,17 @@ impl<F: Future> TaskBuilder<F> {
     /// builder takes the claim over: `attach` fills the cell, and a drop
     /// without `attach` gives it back.
     pub(super) unsafe fn new(task: NonNull<Task<F>>) -> TaskBuilder<F> {
-        TaskBuilder { task: Some(task) }
+        TaskBuilder { task }
     }
 
     /// Build the future into the claimed cell and return its handle. The
     /// handle carries the future type; see [`TaskPool`] for which spawns
     /// require `F: Send`.
-    pub fn attach<C: FnOnce() -> F>(mut self, future: C) -> TaskHandle<F> {
+    pub fn attach<C: FnOnce() -> F>(self, future: C) -> TaskHandle<F> {
         let future = future();
-        let task = self.task.take().unwrap();
+        // The handle takes the claim over, so the builder's drop, which
+        // gives the cell back, does not run.
+        let task = core::mem::ManuallyDrop::new(self).task;
         // SAFETY: `task` is the pool cell this builder holds the claim on.
         unsafe { Task::init(task.as_ptr(), future) }
     }
@@ -110,10 +112,7 @@ impl<F: Future> TaskBuilder<F> {
 
 impl<F: Future> Drop for TaskBuilder<F> {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            // SAFETY: `task` is the pool cell this builder holds the claim
-            // on.
-            unsafe { Task::unclaim(task.as_ptr()) };
-        }
+        // SAFETY: `task` is the pool cell this builder holds the claim on.
+        unsafe { Task::unclaim(self.task.as_ptr()) };
     }
 }

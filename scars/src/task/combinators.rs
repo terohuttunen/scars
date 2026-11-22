@@ -76,10 +76,13 @@ impl<A: Future, B: Future> Future for Join<A, B> {
                 *this.b_out = Some(v);
             }
         }
-        if this.a_out.is_some() && this.b_out.is_some() {
-            Poll::Ready((this.a_out.take().unwrap(), this.b_out.take().unwrap()))
-        } else {
-            Poll::Pending
+        match (this.a_out.take(), this.b_out.take()) {
+            (Some(a), Some(b)) => Poll::Ready((a, b)),
+            (a, b) => {
+                *this.a_out = a;
+                *this.b_out = b;
+                Poll::Pending
+            }
         }
     }
 }
@@ -130,14 +133,14 @@ impl<A: Future, B: Future, C: Future> Future for Join3<A, B, C> {
                 *this.c_out = Some(v);
             }
         }
-        if this.a_out.is_some() && this.b_out.is_some() && this.c_out.is_some() {
-            Poll::Ready((
-                this.a_out.take().unwrap(),
-                this.b_out.take().unwrap(),
-                this.c_out.take().unwrap(),
-            ))
-        } else {
-            Poll::Pending
+        match (this.a_out.take(), this.b_out.take(), this.c_out.take()) {
+            (Some(a), Some(b), Some(c)) => Poll::Ready((a, b, c)),
+            (a, b, c) => {
+                *this.a_out = a;
+                *this.b_out = b;
+                *this.c_out = c;
+                Poll::Pending
+            }
         }
     }
 }

@@ -223,8 +223,8 @@ pub enum RuntimeError {
     /// A borrow that conflicts with one held on a `RefCell`,
     /// `PinRefCell`, `LockedRefCell` or local storage entry: a shared
     /// borrow while it is borrowed exclusively, an exclusive borrow or a
-    /// `LocalStorage::remove` while it is borrowed, or a shared borrow
-    /// count past `isize::MAX`.
+    /// `LocalStorage::remove` while it is borrowed, a shared borrow count
+    /// past `isize::MAX`, or a `BorrowRef` dropped with no borrow held.
     BorrowConflict,
 
     /// A local storage entry linked for a type the storage holds an entry

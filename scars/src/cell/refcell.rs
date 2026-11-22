@@ -27,15 +27,17 @@ impl<'a> BorrowRef<'a> {
 
 impl<'a> Drop for BorrowRef<'a> {
     fn drop(&mut self) {
+        // The flag is negative for the exclusive borrow and the count of
+        // the shared ones otherwise. `new_mutable` and `new_immutable` leave
+        // it nonzero; a zero flag comes from a `BorrowRef` built around an
+        // unborrowed cell or a flag written while the borrow is held.
         let flag = self.0.get();
         if flag < 0 {
-            // Release mutable borrow
             self.0.set(0);
         } else if flag > 0 {
-            // Release immutable borrow
             self.0.set(flag - 1);
         } else {
-            unreachable!();
+            crate::runtime_error!(RuntimeError::BorrowConflict);
         }
     }
 }

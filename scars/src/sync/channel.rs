@@ -141,18 +141,21 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
     }
 
     fn send(&'static self, item: T) {
+        // `item` holds the value on every pass: a full ring hands it back,
+        // and a push ends the barrier.
         let mut item = Some(item);
-        self.fifo
-            .with_barrier(|key, fifo| match fifo.push(item.take().unwrap()) {
-                Ok(()) => {
-                    self.receivers.notify_one_with_key(key);
-                    BarrierResult::Done(())
-                }
-                Err(returned) => {
+        self.fifo.with_barrier(
+            |key, fifo| match item.take().map(|value| fifo.push(value)) {
+                Some(Err(returned)) => {
                     item = Some(returned);
                     BarrierResult::Wait(self.senders.arm(key))
                 }
-            });
+                Some(Ok(())) | None => {
+                    self.receivers.notify_one_with_key(key);
+                    BarrierResult::Done(())
+                }
+            },
+        );
     }
 
     fn recv_until(&'static self, deadline: Instant) -> Result<T, TimedOut> {
@@ -167,24 +170,26 @@ impl<T: Send, L: NestingLock + Sync> ChannelOps<T> for RawChannel<T, L> {
     }
 
     fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
+        // `item` holds the value on every pass: a full ring hands it back,
+        // and a push ends the barrier.
         let mut item = Some(item);
         let outcome = self.fifo.with_barrier_until(deadline, |key, fifo| {
-            match fifo.push(item.take().unwrap()) {
-                Ok(()) => {
-                    self.receivers.notify_one_with_key(key);
-                    BarrierResult::Done(())
-                }
-                Err(returned) => {
+            match item.take().map(|value| fifo.push(value)) {
+                Some(Err(returned)) => {
                     item = Some(returned);
                     BarrierResult::Wait(self.senders.arm(key))
                 }
+                Some(Ok(())) | None => {
+                    self.receivers.notify_one_with_key(key);
+                    BarrierResult::Done(())
+                }
             }
         });
-        match outcome {
-            Ok(()) => Ok(()),
-            // A full ring hands the item straight back, so the last
-            // closure run before a timeout restored it.
-            Err(TimedOut) => Err(SendUntilError::TimedOut(item.take().unwrap())),
+        // A timeout follows a pass that found the ring full and restored
+        // the item.
+        match (outcome, item) {
+            (Err(TimedOut), Some(item)) => Err(SendUntilError::TimedOut(item)),
+            _ => Ok(()),
         }
     }
 

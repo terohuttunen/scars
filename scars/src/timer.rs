@@ -100,8 +100,8 @@ pub trait TimerTuple: sealed::Sealed + Send + 'static {
     /// The handles, with `timer(index)` producing element `index`'s.
     fn timers(timer: &dyn Fn(usize) -> TimerHandle) -> Self::Timers;
 
-    /// Run the closure of element `index`, which is below the arity,
-    /// with the deadline that expired.
+    /// Run the closure of element `index` with the deadline that expired.
+    /// An `index` at or past the arity runs nothing and returns `None`.
     fn run(&mut self, index: usize, deadline: Instant) -> Option<Instant>;
 }
 
@@ -566,7 +566,7 @@ macro_rules! impl_timer_tuple {
             fn run(&mut self, index: usize, deadline: Instant) -> Option<Instant> {
                 match index {
                     $($idx => (self.$idx)(deadline),)+
-                    _ => ::core::unreachable!("timer index past the set's arity"),
+                    _ => None,
                 }
             }
         }

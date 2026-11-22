@@ -246,25 +246,15 @@ impl RawExecutor {
     fn resume_sleeping_tasks(&'static self) {
         let now = Instant::now();
         let mut sleep_queue = Pin::static_ref(&self.sleep_queue).borrow_mut();
-        loop {
-            let head_wakeup_time_opt = sleep_queue
-                .as_ref()
-                .head()
-                .map(|task| task.wakeup_time.get());
-            if let Some(head_wakeup_time) = head_wakeup_time_opt {
-                if head_wakeup_time <= now {
-                    let task = sleep_queue.as_mut().pop_front().unwrap();
-                    if !task.is_ready_queued() {
-                        Pin::static_ref(&self.ready_queue)
-                            .borrow_mut()
-                            .as_mut()
-                            .push_back(task);
-                    }
-                } else {
-                    break;
-                }
-            } else {
-                break;
+        while let Some(task) = sleep_queue
+            .as_mut()
+            .pop_front_if(|task| task.wakeup_time.get() <= now)
+        {
+            if !task.is_ready_queued() {
+                Pin::static_ref(&self.ready_queue)
+                    .borrow_mut()
+                    .as_mut()
+                    .push_back(task);
             }
         }
     }

@@ -32,18 +32,25 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
 
     /// Send `item`, waiting while the channel is full.
     pub async fn send(&self, item: T) {
-        let guard = self.buf.lock().await;
-        let mut guard = self.cond.wait_while(guard, |fifo| fifo.is_full()).await;
-        guard.push(item).ok().expect("channel non-full after wait");
+        let mut guard = self.buf.lock().await;
+        let mut item = item;
+        while let Err(returned) = guard.push(item) {
+            item = returned;
+            guard = self.cond.wait(guard).await;
+        }
         drop(guard);
         self.cond.notify_all();
     }
 
     /// Receive an item, waiting while the channel is empty.
     pub async fn recv(&self) -> T {
-        let guard = self.buf.lock().await;
-        let mut guard = self.cond.wait_while(guard, |fifo| fifo.is_empty()).await;
-        let item = guard.pop().expect("channel non-empty after wait");
+        let mut guard = self.buf.lock().await;
+        let item = loop {
+            if let Some(item) = guard.pop() {
+                break item;
+            }
+            guard = self.cond.wait(guard).await;
+        };
         drop(guard);
         self.cond.notify_all();
         item

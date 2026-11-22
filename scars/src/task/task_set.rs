@@ -50,7 +50,7 @@ pub trait TaskAt<const I: usize>: TaskTuple {
     type Future: Future;
 
     /// The cell of element `I`.
-    fn cell(cells: &Self::Cells) -> *mut Task<Self::Future>;
+    fn cell(cells: &Self::Cells) -> NonNull<Task<Self::Future>>;
 }
 
 /// Element `I` of a [`TaskTuple`] has the future type `F`.
@@ -84,7 +84,7 @@ impl<Fs: TaskTuple> TaskSet<Fs> {
         Fs: TaskAt<I>,
     {
         TaskSlot {
-            task: NonNull::new(<Fs as TaskAt<I>>::cell(&self.cells)).unwrap(),
+            task: <Fs as TaskAt<I>>::cell(&self.cells),
         }
     }
 
@@ -182,8 +182,8 @@ macro_rules! impl_task_tuple {
         impl<$($all: Future),+> TaskAt<$idx> for ($($all,)+) {
             type Future = $F;
 
-            fn cell(cells: &Self::Cells) -> *mut Task<$F> {
-                cells.$idx.get()
+            fn cell(cells: &Self::Cells) -> NonNull<Task<$F>> {
+                NonNull::from(&cells.$idx).cast()
             }
         }
 
@@ -218,8 +218,8 @@ for_each_arity!(impl_task_tuple; 0 F, 1 F1, 2 F2, 3 F3, 4 F4, 5 F5, 6 F6, 7 F7, 
 /// impl TaskAt<0> for Forged {
 ///     type Future = Ready<()>;
 ///
-///     fn cell(_cells: &()) -> *mut Task<Ready<()>> {
-///         core::ptr::dangling_mut()
+///     fn cell(_cells: &()) -> core::ptr::NonNull<Task<Ready<()>>> {
+///         core::ptr::NonNull::dangling()
 ///     }
 /// }
 ///
