@@ -1,197 +1,830 @@
 # SCARS
-SCARS is a Real-Time Operating System (RTOS) designed for hard real-time applications,
-inspired by the Ada Ravenscar profile. It is a traditional style RTOS with fixed
-priority preemptive scheduling, and built-in async executor. **It is still a work-in-progress,
-and is not recommended for production systems.** Currently only RISC-V and ARM Cortex-M without FPU,
-as well as pthreads based simulator are implemented. FPU support is planned.
 
-  - It implements the immediate priority ceiling protocol, and provides an unified
-    priority model for threads and interrupts, which allows developers to use the same
-    APIs in threads and interrupts. Mutex protected data can be accessed from interrupt
-    handlers.
+SCARS is a real-time operating system kernel in Rust for hard real-time
+applications. It schedules threads by fixed priority with preemption,
+runs interrupt handlers and threads under one priority model, and polls
+async tasks on executors bound to threads and interrupt-level handlers.
+It runs on RISC-V and Arm Cortex-M microcontrollers and in a
+pthreads-based simulator on Linux.
 
-  - All threads and interrupt handlers are statically allocated, yet started at runtime,
-    allowing threads and interrupt handlers to capture variables from the environment that
-    they are started in. No need for global static variables.
+## Contents
 
-  - All scheduling operations that depend on the number or order of threads, are
-    executed within a preemption lock that allows interrupts, minimizing the
-    maximum interrupt latency. Interrupt latency is independent from scheduling
-    and number of threads.
+- [Properties](#properties)
+- [Supported platforms](#supported-platforms)
+- [Getting started](#getting-started)
+- [Program structure](#program-structure)
+- [Priorities and execution contexts](#priorities-and-execution-contexts)
+- [Threads](#threads)
+- [Interrupt handlers](#interrupt-handlers)
+- [Events and event handlers](#events-and-event-handlers)
+- [Locks and the immediate priority ceiling protocol](#locks-and-the-immediate-priority-ceiling-protocol)
+- [Mutexes and condition variables](#mutexes-and-condition-variables)
+- [Channels and other primitives](#channels-and-other-primitives)
+- [Async tasks and executors](#async-tasks-and-executors)
+- [Time and timers](#time-and-timers)
+- [Local storage](#local-storage)
+- [Multi-core](#multi-core)
+- [Faults and runtime errors](#faults-and-runtime-errors)
+- [Execution-time accounting](#execution-time-accounting)
+- [Cargo features](#cargo-features)
+- [Simulator and test khal](#simulator-and-test-khal)
+- [Building and testing](#building-and-testing)
+- [Repository layout](#repository-layout)
+- [Ravenscar and Jorvik](#ravenscar-and-jorvik)
+- [Contributing and license](#contributing-and-license)
 
-  - Any priority based synchronization primitives that are below a priority ceiling,
-    will not prevent higher priority threads or interrupts from executing.
+## Properties
 
-  - Built-in async executor allows associating async tasks to interrupt handlers.
-    Executor is polled on-interrupt, and by the kernel when needed.
+- **One priority model for threads and interrupts.** Every interrupt
+  priority ranks above every thread priority. A ceiling lock takes its
+  ceiling from either range, and the primitives built on ceiling locks
+  and interrupt locks serve threads and interrupt handlers through one
+  API.
+- **Immediate priority ceiling protocol.** Taking a ceiling lock raises
+  the holder to the lock's ceiling at once. A context above the ceiling
+  may not take the lock, so a ceiling lock is never contended and never
+  blocks; a section holds off nothing above its ceiling. Data behind an
+  interrupt-ceiling lock is shared between threads and interrupt
+  handlers with no wait on either side.
+- **Static allocation, started at runtime.** Threads, handlers, stacks,
+  executors and task cells are `static`s. A program claims each at
+  runtime and attaches a closure that captures values from the scope it
+  is built in.
+- **Interrupt latency independent of the thread count.** The scheduler's
+  queues change under the preempt lock, which holds off thread switches
+  and leaves interrupts enabled: work that scales with the number of
+  threads delays no interrupt handler.
+- **Event handlers.** A software interrupt raised by sending it events
+  runs at an interrupt priority without a hardware interrupt line.
+- **Async executors.** Tasks run on an executor owned by a thread, or on
+  one that runs as a software interrupt at an interrupt priority.
+- **Per-core kernels.** On a multi-core chip each core runs its own
+  scheduler; events cross cores, and every lock is per-core.
+
+## Supported platforms
+
+Each khal (kernel hardware abstraction layer) crate supports one chip
+family. A board manifest under `boards/` binds a khal to a target, a
+linker script and a runner. The khal README names the hardware the kernel
+takes, the khal's limits and its configuration.
+
+| Khal | Chip | Cores | FPU | Interrupt priorities | Boards | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`scars-khal-e310x`](khal/scars-khal-e310x/README.md) | SiFive E310 (QEMU `sifive_e`) | 1 | — | 0–6 | `e310x-qemu` | `riscv32imac-unknown-none-elf` |
+| [`scars-khal-esp32c6`](khal/scars-khal-esp32c6/README.md) | ESP32-C6, high-performance core | 1 | — | 0–14 | `esp32c6` | `riscv32imac-unknown-none-elf` |
+| [`scars-khal-stm32f0`](khal/scars-khal-stm32f0/README.md) | STM32F051 (Cortex-M0) | 1 | — | 0–3 | `stm32f0discovery` | `thumbv6m-none-eabi` |
+| [`scars-khal-stm32f1`](khal/scars-khal-stm32f1/README.md) | STM32F103 (Cortex-M3) | 1 | — | 0–14 | `nucleo-f103rb` | `thumbv7m-none-eabi` |
+| [`scars-khal-stm32f4`](khal/scars-khal-stm32f4/README.md) | STM32F429, STM32F446 (Cortex-M4F) | 1 | single | 0–14 | `stm32f429i-disco`, `nucleo-f446ze` | `thumbv7em-none-eabihf` |
+| [`scars-khal-stm32h7`](khal/scars-khal-stm32h7/README.md) | STM32H743, STM32H753 (Cortex-M7) | 1 | double | 0–14 | `nucleo-h753zi`, `cube-orange` | `thumbv7em-none-eabihf` |
+| [`scars-khal-rp2350`](khal/scars-khal-rp2350/README.md) | RP2350 (Cortex-M33) | 2 | single | 0–14 | `pico-2`, `fruit-jam` | `thumbv8m.main-none-eabihf` |
+| [`scars-khal-sim`](khal/scars-khal-sim/README.md) | Linux x86-64 process | 1 | host | 0–7 | `sim`, `sim-no-multithreading` | `x86_64-unknown-linux-gnu` |
+| [`scars-khal-test`](khal/scars-khal-test/README.md) | Synchronous mock for unit tests | 1 | host | 0–7 | `test` | `x86_64-unknown-linux-gnu` |
+
+A thread that has used the FPU switches with the extended register frame;
+the FPU khal READMEs give the details.
+
+## Getting started
+
+SCARS requires the nightly toolchain that `rust-toolchain` pins. Every
+build, test, run and flash goes through the workspace's `xtask`, which
+reads the board manifest:
+
+```text
+cargo xtask boards                                   # list the boards
+cargo xtask run   --board sim --example hello        # run on the simulator
+cargo xtask build --board stm32f429i-disco --example interrupt
+cargo xtask flash --board stm32f429i-disco --example interrupt
+cargo xtask test  --board sim                        # integration tests
+```
+
+Boards with a debug probe run under probe-rs 0.30 or newer, which needs
+firmware 2.2.0 or newer on a CMSIS-DAP probe. A simulator example runs
+until stopped.
+
+A program with two threads that print at different rates, from
+`examples/shared/tasking`:
+
+```rust
+#![no_std]
+#![no_main]
+#![feature(type_alias_impl_trait)]
+use scars::Stack;
+use scars::prelude::*;
+use scars::thread::ThreadFn;
+
+type LowF = impl ThreadFn;
+type HighF = impl ThreadFn;
+
+#[scars::init]
+#[define_opaque(LowF, HighF)]
+fn init() {
+    static LOW_STACK: Stack<1024> = Stack::new();
+    static LOW_THREAD: Thread<{ Priority::thread(1) }, LowF> = Thread::new("low");
+    let _ = LOW_THREAD
+        .init(LOW_STACK.init())
+        .attach(|| {
+            loop {
+                scars::printkln!("[low]: tick");
+                scars::delay(scars::time::Duration::from_millis(1000));
+            }
+        })
+        .start();
+
+    static HIGH_STACK: Stack<1024> = Stack::new();
+    static HIGH_THREAD: Thread<{ Priority::thread(2) }, HighF> = Thread::new("high");
+    let _ = HIGH_THREAD
+        .init(HIGH_STACK.init())
+        .attach(|| {
+            loop {
+                scars::printkln!("[high]: tick");
+                scars::delay(scars::time::Duration::from_millis(500));
+            }
+        })
+        .start();
+}
+```
+
+An application depends on `scars` with the feature of its chip
+(`chip-stm32f429`, `chip-rp2350`, …) or khal (`khal-sim`, `khal-e310x`,
+`khal-esp32c6`). `printkln!` writes through the khal's output channel:
+defmt over RTT on the probe boards, semihosting on QEMU, the host on the
+simulator.
+
+## Program structure
+
+A program is a `#![no_std]`, `#![no_main]` crate with one function under
+`#[scars::init]`. The kernel calls it once, in the default core's idle
+thread, after the khal has brought up the hardware. `init` builds the
+program's threads and handlers and returns.
+
+`init` runs at the idle thread's priority, `Thread(0)`. Starting a thread
+from `init` preempts `init` at once; the remainder of `init` runs when no
+started thread is ready. `init` must not block: a delay or blocking wait
+there raises `RuntimeError::IdleThreadSuspend`.
+
+Every kernel object follows one shape:
+
+1. A `static`, built by a `const fn new`, fixes the object's type: its
+   priority and core as const generics, and its closure type.
+2. `init` claims the static at runtime and returns a builder. A second
+   `init` of the same static panics.
+3. The builder links storage, names an executor or joins a storage group,
+   and `attach` installs the closure, which captures from the scope of
+   the call.
+4. The handle that `attach` returns starts the object: `start` for a
+   thread, `enable` for an interrupt handler, `sender` and
+   `send_events` for an event handler.
+
+A closure type is named by a type alias, `type LowF = impl ThreadFn;`,
+defined by the function that attaches it through `#[define_opaque(LowF)]`.
+This needs `#![feature(type_alias_impl_trait)]`.
+
+## Priorities and execution contexts
+
+`Priority::thread(n)` and `Priority::interrupt(n)` name the two ranges.
+Every interrupt priority is above every thread priority.
+
+- **Thread priorities** run from 1 to 255. `Thread(0)` is the idle
+  thread's.
+- **Interrupt priorities** run from 0 to the khal's
+  `MAX_INTERRUPT_PRIORITY` (see [Supported platforms](#supported-platforms)).
+  Interrupt priority 0 is the kernel's level: the alarm and the service
+  call run there, and a handler at `interrupt(0)` shares it.
+- A thread or handler whose priority lies outside these ranges fails to
+  compile.
+
+Code runs in one of five contexts:
+
+| Context | Priority | May block | Locks it may take |
+| --- | --- | --- | --- |
+| Idle thread and `init` | `Thread(0)` | no | `InterruptLock`, `PreemptLock` |
+| Thread | its own | yes, outside interrupt-ceiling sections, interrupt locks and the preempt lock | all |
+| Interrupt handler | its own interrupt priority | no | `InterruptLock`, `CeilingLock` at or above its priority, `SpinLock` |
+| Event handler | its own interrupt priority | no | as an interrupt handler |
+| Async task | its executor's | as its executor's context; `.await` suspends the task alone | as its executor's context |
+
+A blocking call from a context that may not block raises a runtime error:
+`IdleThreadSuspend` from the idle thread, `InterruptHandlerViolation`
+from a handler, `BlockingForbidden` from a thread inside an interrupt
+ceiling, an interrupt lock or the preempt lock.
 
 ## Threads
-The entry thread is defined with `entry` attribute for a function. There can be only
-one entry thread. Threads can never exit.
-```ignore
-#![feature(impl_trait_in_assoc_type)]
-#[scars::entry(name = "main", priority = 1, stack_size = 2048)]
-fn main() {
-    loop {}
-}
+
+A thread is a `Thread<PRIO, F, CORE>` static, its stack a
+`Stack<SIZE>` static. `PRIO` is a thread priority above `Thread(0)`, and
+`CORE` defaults to the default core. The closure is
+`FnMut() -> ! + Send + 'static`: a thread never returns.
+
+```rust
+static STACK: Stack<1024> = Stack::new();
+static THREAD: Thread<{ Priority::thread(2) }, ThreadF> = Thread::new("worker");
+
+let thread_ref = THREAD
+    .init(STACK.init())
+    .attach(move || loop {
+        scars::delay(Duration::from_millis(500));
+    })
+    .start();
 ```
-Other threads are defined with a the `thread` attribute macro, which statically
-allocates the thread state, including the thread stack. The thread is created by calling
-the thread function, and started with the `start` method.
-```ignore
-#![feature(impl_trait_in_assoc_type)]
-use scars::sync::channel::{CeilingChannel, Sender};
-use scars::prelude::*;
 
-const THREAD_PRIO: Priority = Priority::thread(2);
-const THREAD_STACK_SIZE: usize = 1024;
-const CEILING_PRIO: Priority = THREAD_PRIO;
-const CHANNEL_CAPACITY: usize = 1;
+`start` makes the thread ready and returns its `ThreadRef`. The thread
+calls require the `multithreading` feature:
 
-#[scars::thread(name = "thread", priority = THREAD_PRIO, stack_size = THREAD_STACK_SIZE)]
-fn thread(sender: Sender<u32>) -> ! {
-    let mut counter: u32 = 0;
-    loop {
-        sender.send(counter);
-        counter += 1;
-    }
-}
+- `scars::delay(duration)` and `scars::delay_until(instant)` block the
+  calling thread until the time passes.
+- `scars::thread_yield()` switches to a ready thread at or above the
+  caller's priority.
 
-#[scars::entry(name = "main", priority = 1, stack_size = 2048)]
-fn main() {
-    static CHANNEL: CeilingChannel<u32, CHANNEL_CAPACITY, CEILING_PRIO> = CeilingChannel::new();
-    let (sender, receiver) = CHANNEL.split();
-
-    thread(sender).start();
-
-    loop {
-        let value = receiver.recv();
-        println!("Received {:?}", value);
-    }
-}
-```
+The scheduler runs the highest-priority ready thread. Threads at one
+priority run in arrival order, a preempted thread or lock holder ahead of
+the rest.
 
 ### Idle thread
-The kernel creates an internal idle thread to be run when no other thread is ready.
-The idle thread is special in that it does not follow the priority ceiling protocol,
-and can run even when higher priority threads hold locks.
 
-To run custom code in the idle thread, the user can define the idle thread hook with
-the `idle_thread_hook` attribute. Each core has its own idle thread and hook: the bare
-attribute defines the default core's, `core = N` core `N`'s. A core without a hook of
-its own runs the platform's default idle, `scars::idle()`.
-```ignore
+Each core runs an idle thread at `Thread(0)` whenever no other thread on
+the core is ready. It calls the core's idle hook in a loop: the function
+under `#[scars::idle_thread_hook]` for the default core,
+`#[scars::idle_thread_hook(core = N)]` for core `N`, or the platform's
+default idle, `scars::idle()`.
+
+```rust
 #[scars::idle_thread_hook]
 fn idle_thread_hook() {
-    // do something when the default core is idle
-}
-
-#[scars::idle_thread_hook(core = 1)]
-fn core1_idle_thread_hook() {
-    // do something when core 1 is idle
+    // the default core is idle
 }
 ```
-The hook-function can use `InterruptLock` and `PreemptLock`; however, due to being exempt
-from the priority ceiling protocol, it may not acquire a `CeilingLock`. An attempt to
-acquire a `CeilingLock` from the idle thread will result in a runtime error.
 
-## Interrupt Handlers
-Interrupt handlers are created similarly to threads with `interrupt_handler` attribute
-macro.
-```ignore
-#![feature(impl_trait_in_assoc_type)]
-use scars::khal::{Interrupt, Peripherals, pac::EXTI};
-use scars::sync::channel::{CeilingChannel, Sender};
-use scars::prelude::*;
+The hook may use `InterruptLock` and `PreemptLock`. A `CeilingLock`
+raises `IdleThreadCeilingLock`, an `InheritanceLock`
+`IdleThreadInheritanceLock`, and a blocking call `IdleThreadSuspend`.
 
-const INTERRUPT_PRIO: Priority = Priority::interrupt(2);
-const CEILING_PRIO: Priority = INTERRUPT_PRIO;
-const CHANNEL_CAPACITY: usize = 10;
+## Interrupt handlers
 
-#[scars::interrupt_handler(interrupt = Interrupt::EXTI0, priority = INTERRUPT_PRIO)]
-fn exti0_handler(sender: Sender<u32>, mut counter: u32, exti: EXTI) {
-    // Interrupt handler closure captures `sender` and `counter`
-    counter += 1;
-    // Must use non-blocking `try_send` in interrupt
-    let _ = sender.try_send(counter);
+An interrupt handler is an `InterruptHandler<PRIO, F, CORE>` static. `PRIO`
+is an interrupt priority up to `MAX_INTERRUPT_PRIORITY`; any other priority
+fails to compile. The closure is `FnMut() + Send + 'static` and runs in
+interrupt context to completion. From `examples/stm32f4/interrupt`:
 
-    // Clear EXTI0 interrupt flag
-    exti.pr.write(|w| w.pr0().set_bit());
+```rust
+type F = impl InterruptHandlerFn;
+
+static EXTI0_HANDLER: InterruptHandler<{ Priority::interrupt(1) }, F> = InterruptHandler::new();
+
+let exti0 = EXTI0_HANDLER
+    .init(Interrupt::EXTI0 as u16)
+    .attach(move || {
+        // Clear EXTI0 interrupt flag (write-1-to-clear)
+        EXTI.pr().write(|w| w.pr0().clear_bit_by_one());
+    });
+exti0.enable();
+```
+
+- `init(number)` claims the handler for an interrupt line.
+- `attach` installs the closure and sets the line's vector and priority.
+  It runs in a thread or `init`, and raises:
+  - `KernelInterrupt` for a line the khal dispatches to the kernel itself
+    (the khal's `KERNEL_INTERRUPTS`);
+  - `InterruptAlreadyAttached` for a line with a handler on that core.
+- The line stays disabled until `enable`. `enable` and `disable` raise
+  `WrongCore` on another core.
+- An interrupt on a line with no handler attached raises
+  `UnattachedInterrupt`.
+- A handler that returns holding a scoped ceiling lock, an interrupt
+  lock or a spin lock raises `LockHeldAtHandlerReturn`.
+
+## Events and event handlers
+
+An event is a notification to a single recipient: a thread or an event
+handler. `Events` is a `u32` bitmask, so one value names a set of events.
+Sending never blocks and never fails, from any context and to any core.
+A recipient keeps the events sent to it until it takes them: a thread by
+waiting, an event handler by running. `EXECUTOR_WAKEUP_EVENT` is reserved
+for the kernel.
+
+An `EventHandler<PRIO, F, CORE>` is a software interrupt with no
+interrupt line. Sending it events queues it on its core, where the
+service call runs it at `PRIO`. From `scars/tests/local_storage_group.rs`:
+
+```rust
+const RAISE: Events = 1 << 0;
+
+type FirstF = impl EventHandlerFn;
+static FIRST_HANDLER: EventHandler<{ Priority::interrupt(1) }, FirstF> = EventHandler::new();
+
+let first = FIRST_HANDLER.init().attach(|| {
+    // runs in interrupt context
+});
+first.send_events(RAISE);
+```
+
+- The service call runs a core's pending handlers one at a time, in the
+  order they were raised, with the interrupt threshold at each handler's
+  priority.
+- A handler preempts threads. Hardware interrupt handlers above its
+  priority preempt it; those at or below it wait for its return.
+- A handler does not preempt another event handler, and an interrupt
+  ceiling held by a thread delays it.
+- A handler must return; blocking in it raises
+  `InterruptHandlerViolation`.
+
+`sender()` gives a `Copy` `EventSender` that delivers to the handler from
+any context. A thread waits for events with `WaitEvents` (`multithreading`):
+
+| Call | Blocks | Result |
+| --- | --- | --- |
+| `wait` | until satisfied | the events taken |
+| `wait_until` | until satisfied or the deadline | `Ok(taken)` or `WaitTimeoutError` |
+| `try_wait` | never | `Ok(taken)` or `TryWaitError` |
+| `peek` | never | the waited events currently outstanding |
+
+A wait takes events only on completion: `wait_all`, the default, needs
+every waited event, `wait_any` one of them.
+
+## Locks and the immediate priority ceiling protocol
+
+Every lock except `SpinLock` is per-core: it excludes contexts on its own
+core, and names that core in its type (`CORE`, defaulting to the default
+core). A per-core lock taken on another core raises `WrongCore`.
+
+| Lock | Excludes | Taken from | Shape |
+| --- | --- | --- | --- |
+| `InterruptLock<CORE>` | every interrupt on the core | any context | nesting section, or a guard |
+| `PreemptLock<CORE>` | thread switches; interrupts stay enabled | threads, the idle thread | nesting section |
+| `CeilingLock<CEILING, CORE>` | every context at or below `CEILING` on the core | contexts at or below `CEILING` | nesting section, or a scoped guard (`raii-locks`) |
+| `InheritanceLock<CORE>` | other threads, which block with priority inheritance | threads (`priority-inheritance`) | guard |
+| `SpinLock` | every core, by busy-waiting | any context | guard |
+
+A **nesting lock** is a closure-scoped section, `with(|key| ...)`.
+Sections release in reverse order of acquisition, and the key opens the
+`LockedCell` and `LockedRefCell` cells keyed by the lock type. A
+**scoped lock** gives a guard that drops in any order.
+
+Taking a `CeilingLock` raises the holder's active priority to the
+ceiling:
+
+- An **interrupt ceiling** sets the core's interrupt threshold, which
+  masks every interrupt at or below the ceiling and the service call with
+  them. A thread inside the section does not switch out, and its delays,
+  waits and yields raise `BlockingForbidden`.
+- A **thread ceiling** holds the scheduler off every thread at or below
+  it.
+
+Data behind an interrupt-ceiling lock is shared by threads and handlers
+at or below the ceiling. From
+`scars/tests/ceiling_section_holds_off_handler.rs`, a value that a timer's
+handler and a thread share:
+
+```rust
+const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
+
+static DATA: Protected<u32, CeilingLock<HANDLER_PRIORITY>> = Protected::new(0);
+static TIMERS: TimerSet<HANDLER_PRIORITY, TimersF> = TimerSet::new();
+
+// The timer's closure runs at the ceiling, in interrupt context.
+let (timer,) = TIMERS.init().attach((|_| {
+    DATA.with(|_, data| *data += 1);
+    None
+},));
+
+// In a thread: the section masks the timer's handler until it ends.
+let data = DATA.with(|_, data| *data);
+```
+
+A misuse of a ceiling lock raises a runtime error:
+
+| Error | Misuse |
+| --- | --- |
+| `CeilingPriorityViolation` | a caller above the ceiling |
+| `IdleThreadCeilingLock` | the idle thread |
+| `CeilingLockNotAllowed` | a thread holding an inheritance lock |
+| `RecursiveLock` | the holder acquiring again |
+| `LockOwnerViolation` | a release by another context |
+| `LockHeldAtHandlerReturn` | a handler returning with a scoped guard held |
+
+A ceiling above `MAX_INTERRUPT_PRIORITY` fails to compile, in
+`CeilingLock` and in a `RawCeilingLock` built in a static.
+
+## Mutexes and condition variables
+
+`Guarded<T, L>` holds a `T` behind the lock `L`. `lock()` returns a guard
+that dereferences to the value and releases the lock when dropped. Three
+aliases name the supported locks:
+
+- **`Mutex<T>`** (`priority-inheritance`) is an `InheritanceLock`. A
+  thread that blocks on a held mutex raises the owner to its own
+  priority. The boost reaches the immediate owner only and lasts until
+  the owner releases its last inheritance lock. Lock order is the
+  program's to keep; mutexes taken in opposite orders deadlock. The idle
+  thread and `init` raise `IdleThreadInheritanceLock`, and a thread
+  holding a ceiling lock raises `InheritanceLockNotAllowed`.
+- **`CeilingMutex<T, CEILING>`** is a `CeilingLock`: never contended,
+  never blocking.
+- **`InterruptMutex<T>`** is an `InterruptLock`.
+
+A condition variable waits on a mutex guard. `Condvar` (preempt lock,
+threads only), `CeilingCondvar<CEILING>` and `InterruptCondvar` each take
+the guard of any mutex, and offer `wait`, `wait_while`, `wait_until`,
+`wait_while_until`, `notify_one` and `notify_all`. A wait releases the
+mutex and returns holding it again. From
+`scars/tests/condvar_interrupt_ceiling.rs`:
+
+```rust
+const CEILING: Priority = Priority::interrupt(1);
+
+static MUTEX: CeilingMutex<u32, CEILING> = CeilingMutex::new(0);
+static CVAR: CeilingCondvar<CEILING> = CeilingCondvar::new();
+
+// Waiter thread
+let guard = MUTEX.lock();
+let deadline = Instant::now() + Duration::from_millis(100);
+match CVAR.wait_while_until(guard, |value| *value == 0, deadline) {
+    Ok(guard) => { /* the value is nonzero, and the mutex is held */ }
+    Err(TimedOut) => { /* the deadline passed, and the mutex is released */ }
 }
 
-#[scars::entry(name = "main", priority = 1, stack_size = 2048)]
-fn main() {
-    let Peripherals { SYSCFG, EXTI, .. } = Peripherals::take().unwrap();
+// Notifier thread
+*MUTEX.lock() = 1;
+CVAR.notify_one();
+```
 
-    // Source EXTI0 interrupt from PA0 GPIO
-    SYSCFG.exticr1.write(|w| unsafe { w.exti0().bits(0) });
+## Channels and other primitives
 
-    // Enable EXTI0 interrupt in EXTI
-    EXTI.imr.write(|w| w.mr0().set_bit());
+A channel is a bounded FIFO from any number of senders to one receiver.
+`split()` claims it once and returns the `(Sender, Receiver)` pair; a
+`Sender` clones. These need `multithreading`.
 
-    // Trigger interrupt from rising edge
-    EXTI.rtsr.write(|w| w.tr0().set_bit());
+- `Channel<T, CAPACITY>` locks with the preempt lock: threads only.
+- `CeilingChannel<T, CAPACITY, CEILING>` locks with a ceiling lock. With
+  an interrupt ceiling, handlers at or below it use the non-blocking
+  calls.
 
-    static CHANNEL: CeilingChannel<u32, CHANNEL_CAPACITY, CEILING_PRIO> = CeilingChannel::new();
-    let (sender, receiver) = CHANNEL.split();
-    let counter: u32 = 0;
+| Sender | Receiver | Blocks |
+| --- | --- | --- |
+| `send` | `recv` | until there is room, or an item |
+| `send_until` | `recv_until` | as `send` and `recv`, up to a deadline |
+| `try_send` | `try_recv` | never |
 
-    let exti0 = exti0_handler(sender, counter, EXTI);
-    exti0.enable();
+From `scars/tests/timer_set.rs`, an interrupt-level sender and a thread
+receiver:
 
+```rust
+static CHANNEL: CeilingChannel<u32, CAPACITY, { Priority::interrupt(1) }> = CeilingChannel::new();
+let (sender, receiver) = CHANNEL.split();
+
+// In an interrupt-level handler: blocking is forbidden.
+let _ = sender.try_send(PERIODIC);
+
+// In a thread
+assert_eq!(receiver.recv(), PERIODIC);
+```
+
+The other primitives, each in `scars::sync`:
+
+- `Semaphore<L>`: a counting semaphore; `acquire` blocks until a
+  `release`.
+- `Protected<T, L>` and `PinProtected<T, L>`: a value reached only inside
+  a closure under `L`, with barriers that wait on a `Notify` for a
+  condition on the value.
+- `Notify<L>`: a wait queue; `notify_one` wakes the highest-priority
+  waiter, `notify_all` every waiter.
+- `Rendezvous` and `CeilingRendezvous`: a call from one party to another
+  that waits for the callee's return value, each side a thread or a task.
+- `Once` and `OnceLock<T, L>`: one-time initialization.
+
+## Async tasks and executors
+
+The `async` feature adds executors and tasks. A task is a future in a
+`TaskPool<F, N>` or `TaskSet<(F0, F1, ...)>` cell, spawned onto one
+executor, which polls it until it completes or is aborted. A task never
+changes executor.
+
+- **`ThreadExecutor`** runs on the thread that builds it.
+  `block_on(task)` drives that task to completion, blocking the thread
+  between poll cycles.
+- **`EventHandlerExecutor<PRIO>`** runs as a software interrupt at an
+  interrupt priority. Handlers at `PRIO` name it with
+  `with_executor(&executor)`.
+- **`ExecutorHandle`** erases the executor type and spawns from any
+  context and core, for `F: Send`.
+- **`LocalExecutor`** resolves the executor of the running context.
+
+`spawn` returns a `JoinHandle`. Awaiting it yields the task's output,
+`join` blocks a thread until the task finishes, and dropping it detaches
+the task, which keeps running. After `scars/tests/async_task_slot_reuse.rs`:
+
+```rust
+type TaskF = impl core::future::Future<Output = u32>;
+static POOL: TaskPool<TaskF, 1> = TaskPool::new();
+static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
+
+// In a thread
+let executor = EXECUTOR.init().build();
+let result = executor.block_on(POOL.alloc().unwrap().attach(|| async move {
+    Sleep::sleep(Duration::from_millis(500)).await;
+    1
+}));
+```
+
+An interrupt handler that wakes a task on its executor, from
+`examples/stm32f4/interrupt`:
+
+```rust
+static EXTI0_EXECUTOR: EventHandlerExecutor<EXTI0_INTERRUPT_PRIO> = EventHandlerExecutor::new();
+
+let executor = EXTI0_EXECUTOR.init().build();
+let task_handle = EXTI0_POOL.alloc().unwrap().attach(|| async move {
     loop {
-        let value = receiver.recv();
-        println!("Handled {:?} interrupts", value);
+        // Wait for button press event from interrupt handler
+        WaitForEvents::new(BUTTON_PRESSED).await;
+        Sleep::sleep(Duration::from_millis(1000)).await;
     }
-}
+});
+let _join_handle = executor.spawn(task_handle);
+
+let exti0 = EXTI0_HANDLER
+    .init(Interrupt::EXTI0 as u16)
+    .with_executor(&executor)
+    .attach(move || {
+        EXTI.pr().write(|w| w.pr0().clear_bit_by_one());
+        LocalExecutor::borrow().send_events(BUTTON_PRESSED);
+    });
+exti0.enable();
 ```
 
-## Immediate Priority Ceiling Protocol
-threads and interrupt handlers have fixed base priorities, and all priority based
-locking primitives have a priority ceiling, which is the maximum priority of any
-thread or an interrupt that can acquire the lock. Acquiring a priority based lock
-immediately raises the active priority of the thread or an interrupt to the ceiling
-priority of that lock, preventing other threads or interrupts from acquiring the lock.
-The priority based locking implements mutual exclusion in the scheduler ready queue.
+`scars::task` provides the futures `Sleep`, `WaitForEvents` and
+`yield_now`; the combinators are the `scars::select!` and `scars::join!`
+macros.
 
-If the ceiling of the lock is at interrupt priorities, then interrupts are blocked
-up to that priority. Higher priority interrupts are allowed to execute, but since
-they are above the ceiling, they are never allowed to acquire the lock. The benefit
-from this, is that whenever interrupt handler executes, it may access priority lock
-protected data; if a thread or lower priority interrupt handler is holding the lock,
-the interrupt handler is not allowed to execute in the first place. The downside is
-that all locking primitives such as mutexes and condition variables, must have the
-ceiling priority specified by the developer.
+`AsyncMutex`, `AsyncCondvar` and `AsyncChannel` serve tasks on a single
+executor: each binds to the executor that first uses it, and use from
+another executor raises `WrongExecutor`. The synchronous channels carry
+data between executors, threads and handlers.
 
-Violating the priority ceiling protocol by trying to acquire a lock from a thread
-or an interrupt handler with higher priority than the lock ceiling priority, will
-lead to a runtime error.
+## Time and timers
 
-## Synchronization primitives
-  -  Locks: `InterruptLock`, `PreemptLock` and `CeilingLock`
-  - `Mutex`
-  - `Condvar`
-  - `Channel`
-  - others TBD
+`Instant` and `Duration` count the khal's monotonic clock ticks;
+`Instant::now()` reads the clock, and `scars::clock_ticks()` the raw tick
+count. Every khal's clock stays correct across any length of masked
+interrupts.
 
-## Simulator
-The `scars-khal-sim` crate implements a pthreads based simulator on host. Interrupt
-simulation has not yet been implemented.
+`EventTimer` sends events to a recipient at a deadline. `TimerSet<PRIO,
+(f0, f1, ...)>` multiplexes several timers onto one kernel timer and one
+event handler at `PRIO`. Each closure receives its expired deadline and
+returns the next one, or `None`. From `scars/tests/timer_set.rs`:
 
-## Running tests
-### khal-e310x
-Configuration in .cargo/config.toml is for QEMU.
+```rust
+type TimersF = impl TimerTuple;
+static TIMERS: TimerSet<{ Priority::interrupt(1) }, TimersF> = TimerSet::new();
+
+let (periodic, one_shot) = TIMERS.init().attach((
+    move |deadline| {
+        let run = PERIODIC_RUN.fetch_add(1, Ordering::SeqCst) + 1;
+        (run < PERIODIC_RUNS).then(|| deadline + PERIOD)
+    },
+    move |_| None,
+));
+
+let now = Instant::now();
+periodic.arm(now + PERIOD);
+one_shot.arm(now + PERIOD * 2u32);
+```
+
+A `TimerHandle` arms, cancels and reports its timer (`arm`, `cancel`,
+`is_armed`).
+
+## Local storage
+
+Each thread, interrupt handler and event handler owns a type-keyed
+namespace. `LocalStorage::get::<T>()`, `with`, `with_mut`, `borrow` and
+`borrow_mut` reach the entry of type `T` in the running context's
+namespace. Each entry carries a borrow flag: any number of shared
+borrows or one exclusive borrow, and a conflicting borrow panics.
+
+A builder links entries during `init` with `with_local(&CELL, init)` for
+a `LocalCell<T>` or `with_const_local(&CELL)` for a `ConstLocalCell<T>`.
+
+Handlers at one interrupt priority on one core can share a namespace
+through a `StorageGroup<PRIO>`. Its `build` returns the token that each
+member's `share_storage_with` takes, so the group is built before any
+member joins it. A builder links its own entries or joins a group, never
+both; its type enforces this. From
+`scars/tests/local_storage_group.rs`:
+
+```rust
+static IO: StorageGroup<PRIORITY> = StorageGroup::new();
+static TAG: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(42));
+
+let io = IO.init().with_const_local(&TAG).build();
+let executor = EXECUTOR.init().share_storage_with(io).build();
+let second = SECOND_HANDLER
+    .init()
+    .share_storage_with(io)
+    .with_executor(&executor)
+    .attach(|| {
+        assert_eq!(LocalStorage::get::<Tag>(), Some(Tag(42)));
+    });
+```
+
+## Multi-core
+
+The `multi-core` feature, which the RP2350's `chip-rp2350` turns on,
+runs a scheduler, an idle thread and an interrupt table on each core. A
+thread, handler or lock names its core with the `CORE` const generic;
+`CoreId::new(n)` for a core the target lacks fails to compile. `init`
+runs on the default core and starts threads on either. From
+`examples/rp2350/multicore_start`:
+
+```rust
+static STACK0: Stack<STACK_SIZE> = Stack::new();
+static T0: Thread<PRIO, Core0F, { CoreId::DEFAULT }> = Thread::new("core0-ticker");
+let _ = T0.init(STACK0.init()).attach(core0_body).start();
+
+static STACK1: Stack<STACK_SIZE> = Stack::new();
+static T1: Thread<PRIO, Core1F, { CoreId::new(1) }> = Thread::new("core1-blinker");
+let _ = T1.init(STACK1.init()).attach(core1_body).start();
+```
+
+Events are the primitive that crosses cores: a send to a recipient on
+another core is routed there. Every lock but `SpinLock` excludes its own
+core alone, so a channel, condition variable or mutex serves the contexts
+of one core. `CoreToken<CORE>` proves the running core and lets a lock's
+`*_core` methods skip the core check.
+
+## Faults and runtime errors
+
+A misuse of the kernel API raises a `RuntimeError` and a processor fault a
+hardware fault; neither returns. The khal reports the fault and ends the
+run with a non-zero exit code. `set_fault_hook(hook)` routes faults to the
+application's `fn(&FaultInfo) -> !` in place of the khal's report. The
+hook runs in the faulting context with the core's interrupts masked.
+
+`scars::abort()` ends the run with exit code 1.
+
+## Execution-time accounting
+
+`execution-time` gives each thread a CPU clock, read through
+`ThreadRef::execution_time`, and each core an aggregate interrupt clock,
+`interrupt_clock`. `execution-time-monitor` adds per-thread budgets: a
+thread built with `ThreadBuilder::monitor` is monitored in windows of its
+own CPU time, which it marks with `restart_execution_time_monitor`. CPU
+before the first restart belongs to no window. When a window's CPU
+reaches the budget, the budget's events are sent once for that window.
+
+## Cargo features
+
+| Feature | Default | Provides |
+| --- | --- | --- |
+| `multithreading` | yes | Threads and blocking calls. Without it the kernel runs the idle thread, interrupt handlers and event handlers. |
+| `priority-inheritance` | yes | `InheritanceLock` and `Mutex`. Needs `multithreading`. |
+| `raii-locks` | yes | Guard-form locking: `Guarded`, `Mutex`, `CeilingMutex`, `InterruptMutex`, `Condvar`, scoped `CeilingLock` guards. Needs `multithreading`. |
+| `async` | yes | Executors, tasks and the async primitives. `ThreadExecutor` also needs `multithreading`. |
+| `multi-core` | no | A scheduler per core. Turned on by `chip-rp2350`. |
+| `execution-time` | no | Per-thread CPU clocks and the interrupt clock. Needs `multithreading`. |
+| `execution-time-monitor` | no | Per-thread CPU budgets. Needs `execution-time`. |
+| `tracing` | no | The kernel's trace hooks. |
+| `defmt`, `display` | by khal | Fault formatting through defmt or `core::fmt`. |
+| `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`. |
+| `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x` and `khal-esp32c6` are selected directly. |
+
+## Simulator and test khal
+
+The simulator runs the kernel as a Linux x86-64 process, one pthread per
+thread, with 32 virtual interrupt lines that `pend_interrupt(n)` raises.
+Its examples run until stopped.
+
+The test khal is a synchronous mock that runs the kernel's unit tests on
+the host. The unit tests also run under Miri with Tree Borrows:
 
 ```text
-$ cargo test --release --package=scars --features="khal-e310x" --target=riscv32imac-unknown-none-elf
+cargo xtask test --board test
+MIRIFLAGS=-Zmiri-tree-borrows cargo miri test -p scars \
+    --target x86_64-unknown-linux-gnu --features khal-test --lib
 ```
 
-### khal-sim
+## Building and testing
+
 ```text
-$ cargo test --release --package=scars --features="khal-sim" --target=x86_64-unknown-linux-gnu
+cargo xtask check --board sim
+cargo xtask build --board all
+cargo xtask test  --board sim                   # every integration test
+cargo xtask test  --board sim some_filter       # one test binary
+cargo xtask test  --board all                   # every board without a probe
+cargo xtask test  --board all --include-hw      # and the probe boards
+cargo xtask test  --board stm32f429i-disco --flash
+cargo xtask test  --board stm32f429i-disco --disable multithreading
+cargo xtask bench --board sim
 ```
 
-### stm32f4
-```text
-$ cargo test --release --package=scars --features=khal-stm32f4 --target=thumbv7em-none-eabihf
-```
+- Integration tests live in `scars/tests/`, one binary each, and report
+  through `scars-test`: semihosting on QEMU, RTT on the probe boards, the
+  host on the simulator.
+- `test`, `run` and `flash` drive USB probes and serial ports, so they do
+  not run in parallel; commands for the `sim` board do.
+- A board with `ram = true` runs its tests from SRAM and leaves flash
+  untouched; `--flash` runs them from flash.
+- `--disable` turns features off with every feature that enables them,
+  and `--enable` turns kernel features on.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `scars/` | The kernel crate and its integration tests |
+| `scars-khal/` | The khal traits |
+| `scars-arch-cortex-m/`, `scars-arch-cortex-m0/`, `scars-arch-riscv/` | Architecture support: ARMv7-M and ARMv8-M, ARMv6-M, RV32 |
+| `khal/` | One khal crate per chip family, each with a README |
+| `scars-macros/` | `#[scars::init]`, `#[scars::idle_thread_hook]` and the trace attributes |
+| `scars-fault/`, `scars-fault-macros/` | Fault reporting |
+| `scars-test/`, `scars-bench/` | The test and benchmark frameworks |
+| `boards/` | Board manifests |
+| `examples/` | Example programs, by board family |
+| `xtask/` | The build, test, run, flash and upload driver |
+
+## Ravenscar and Jorvik
+
+The Ravenscar profile, standardized in Ada 2005, restricts Ada tasking to
+a subset whose timing is analysable before the program runs: a fixed set
+of library-level tasks that never terminate, fixed priorities dispatched
+FIFO within each priority, protected objects under the immediate priority
+ceiling protocol, and no blocking inside a protected action. The Jorvik
+profile of Ada 2022 keeps that model and lifts some of its restrictions:
+relative delays, implicit heap allocation, `Ada.Calendar`,
+`Ada.Synchronous_Barriers`, more than one entry per protected object,
+more than one task queued on an entry, and barriers that are pure
+expressions (`Pure_Barriers` in place of `Simple_Barriers`).
+
+SCARS provides that model to Rust programs, with no language runtime.
+
+### The Ravenscar rules in SCARS
+
+| Ravenscar | SCARS |
+| --- | --- |
+| `Task_Dispatching_Policy (FIFO_Within_Priorities)` | Fixed-priority preemptive scheduling. Threads at one priority run in arrival order, and a preempted thread resumes ahead of them. |
+| `Locking_Policy (Ceiling_Locking)` | `CeilingLock` raises the holder to the ceiling at once, as do the types built on it: `CeilingMutex`, `CeilingCondvar`, `CeilingChannel`, and `Protected` and `LockedCell` over a `CeilingLock`. A caller above the ceiling raises `CeilingPriorityViolation`. |
+| `Detect_Blocking` | A blocking call raises `BlockingForbidden` inside an interrupt-ceiling section, an interrupt lock or the preempt lock; `InterruptHandlerViolation` in a handler; `IdleThreadSuspend` in the idle thread. |
+| `No_Task_Allocators`, `No_Task_Hierarchy`, `No_Implicit_Heap_Allocations` | Threads, stacks and every other kernel object are statics. The kernel has no allocator. |
+| `No_Task_Termination` | A thread's closure returns `!`. |
+| `No_Abort_Statements` | No operation aborts a thread. |
+| `No_Dynamic_Priorities` | A thread's base priority is a const generic parameter. |
+| `No_Dynamic_Attachment` | A handler attaches once, from `init` or a thread, and no operation detaches it. |
+| `No_Local_Protected_Objects`, `No_Protected_Type_Allocators` | Mutexes, condition variables and channels operate through `&'static self`. |
+| `No_Local_Timing_Events` | `EventTimer` and `TimerSet` are statics, and their handlers run at an interrupt priority. |
+| `No_Dynamic_CPU_Assignment` | A thread's or handler's core is a const generic parameter. |
+| `No_Calendar` | `Instant` reads a monotonic clock. There is no calendar time. |
+| `Ada.Synchronous_Task_Control`, which Ravenscar admits | Events: a thread waits for its own events, which any context sends. |
+
+As with Ada's `Interrupt_Priority` range, interrupt priorities rank above
+thread priorities, and a ceiling at an interrupt priority shares data
+between threads and interrupt handlers.
+
+### The Jorvik relaxations in SCARS
+
+- **Relative delay.** `scars::delay` waits for a duration, and
+  `scars::delay_until` until an instant.
+- **Queues and barriers.** `Notify`, the condition variables and the
+  channels queue any number of waiters, highest priority first, and
+  one lock guards any number of conditions. A `Protected` barrier is a
+  closure over the protected value.
+- **Heap and calendar.** SCARS keeps `No_Implicit_Heap_Allocations` and
+  has no calendar.
+
+### What Rust checks at compile time
+
+- Priorities, ceilings and cores are const generic parameters. A thread
+  at an interrupt priority, a handler or ceiling above
+  `MAX_INTERRUPT_PRIORITY`, and a core the chip lacks fail to compile.
+- A `LockedCell` reads and writes its value only with the key of its
+  lock type, and a `Guarded` value is reached only through its guard:
+  shared access to the data outside the lock does not compile.
+- A thread's closure has the return type `!`, so a thread that returns
+  does not compile.
+- Each static is claimed once by its `init`, which gives every kernel
+  object one owner without an allocator.
+- A thread's or handler's closure is `Send + 'static`, so the values it
+  captures may move to the context that runs it.
+
+### Beyond the profiles
+
+SCARS also provides mechanisms outside both profiles:
+
+- `Mutex` (`priority-inheritance`): a blocking lock with priority
+  inheritance, outside the ceiling protocol.
+- Blocking under a thread ceiling: a thread may block inside a
+  thread-ceiling section. While it is blocked, the scheduler runs only
+  threads above that ceiling, or the idle thread.
+- `Rendezvous`: a call from one thread or task to another, which waits
+  for the callee's return value.
+- Event handlers, and async executors whose tasks may be aborted.
+- Execution-time budgets (`execution-time-monitor`), the role of
+  `Ada.Execution_Time.Timers`, which Ravenscar excludes.
+- Per-core locks: on a multi-core chip every lock but `SpinLock`
+  excludes its own core alone, and events carry data between cores.
+
+## Contributing and license
+
+`AGENTS.md` holds the conventions for adding a board, a khal or an
+example, and the documentation style.
+
+SCARS is licensed under either of the Apache License, Version 2.0
+([`LICENSE-APACHE`](LICENSE-APACHE)) or the MIT license
+([`LICENSE-MIT`](LICENSE-MIT)), at your option.
