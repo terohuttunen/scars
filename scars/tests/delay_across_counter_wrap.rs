@@ -1,9 +1,10 @@
 //! A delay whose deadline lies near a multiple of 2^16 ticks returns
-//! within `LATE` of it. A khal whose hardware counter is 16 bits wide
-//! extends it in software at each wrap, so the delayer issues each delay
-//! `offset` ticks ahead of a wrap of the clock's low 16 bits, for a span
-//! of `span` ticks, sweeping both until some wrap falls inside the
-//! kernel's arming of the alarm. A clock that takes longer than 70 ms
+//! within `LATE` of it. A khal whose low timer is 16 bits wide carries
+//! into the timer above it at each wrap and matches the alarm's low 16
+//! bits once per wrap, so the delayer issues each delay `offset` ticks
+//! ahead of a wrap of the clock's low 16 bits, for a span of `span`
+//! ticks, sweeping both until some wrap falls inside the kernel's arming
+//! of the alarm. A clock that takes longer than 70 ms
 //! over 2^16 ticks wraps the widest power of two it covers in 70 ms.
 #![no_std]
 #![no_main]

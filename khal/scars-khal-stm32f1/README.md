@@ -9,8 +9,10 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 
 | Resource | Use |
 | --- | --- |
-| TIM2 (16-bit) | Low 16 bits of the monotonic clock; its update interrupt extends the clock, its CC1 compare is the kernel alarm |
-| TIM2 interrupt line | The clock extension and the kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| TIM2 (16-bit) | Bits 0 to 15 of the monotonic clock; its CC1 compare is the kernel alarm |
+| TIM3 (16-bit) | Bits 16 to 31 of the clock, counting TIM2's update events |
+| TIM4 (16-bit) | Bits 32 to 47 of the clock, counting TIM3's update events |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | The interrupt threshold |
@@ -23,25 +25,27 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
 takes the local lock. defmt-rtt, `portable-atomic`'s 64-bit atomics (the
-clock's high part and alarm target among them) and the PAC's
-`Peripherals::take` run under it with interrupts masked.
+alarm target among them) and the PAC's `Peripherals::take` run under it
+with interrupts masked.
 
 ## Clock and alarm
 
 TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 64 MHz APB1
-timer clock, and wraps at `0xFFFF`. The bits above 15 are
-`OVERFLOW_HIGH`, which the TIM2 interrupt increments on each update
-event. `clock_ticks` reads `OVERFLOW_HIGH`, the update flag `UIF`, TIM2's
-count and `UIF` again, and adds a wrap that `UIF` holds pending; it
-repeats when `UIF` or `OVERFLOW_HIGH` changes across the read.
+timer clock. The update events of TIM2 and TIM3 are their trigger
+outputs, which TIM3 takes on ITR1 and TIM4 on ITR2, each counting them
+in external clock mode 1: the three form a 48-bit counter in hardware.
+`clock_ticks` reads TIM4, TIM3, TIM2, then TIM3 and TIM4 again, and
+repeats on a change of TIM3 or TIM4. The clock wraps to 0 after 2^48
+ticks, about 8.9 years.
 
-`set_wakeup` stores the 64-bit target in `WAKEUP_TARGET` and writes its
-low 16 bits to CCR1 when the target lies in the current 2^16-tick window;
-the update interrupt writes CCR1 once the window holding the target
-begins. A CC1 match runs the kernel alarm once the 64-bit clock has
-reached the target. A target the clock has reached by the end of
-`set_wakeup` or of the update interrupt, its current tick included, gets
-its compare event from software (`EGR.CC1G`).
+`set_wakeup` holds a target past the counter's last tick, `2^48 - 1`, at
+that tick, stores it in `WAKEUP_TARGET` and writes its low 16 bits to
+TIM2 CCR1. TIM2 matches them once in each 2^16-tick window, so the TIM2
+interrupt runs every 65.536 ms while an alarm is set. A CC1 match runs
+the kernel alarm once the 48-bit clock has reached the target, and
+returns otherwise. A target the clock has reached by the end of
+`set_wakeup`, its current tick included, gets its compare event from
+software (`EGR.CC1G`).
 
 ## Interrupts and priorities
 
@@ -62,16 +66,9 @@ line preempts a syscall's kernel work.
 
 ## Limitations
 
-- **Interrupt masking and the clock.** `UIF` holds one wrap, so the TIM2
-  interrupt runs within 2^16 ticks, 65.536 ms, of each wrap for the clock
-  to stay correct. TIM2 is at the lowest priority: every interrupt
-  handler holds it off, as do the service call with the event handlers
-  and executors it runs, a thread's interrupt-ceiling sections and
-  interrupt locks, and every holder of the local lock. A hold-off that
-  spans more than one wrap counts one of them: the clock falls behind by
-  65.536 ms for each of the others, for good, and a read inside the
-  hold-off may return less than an earlier read. The kernel alarm runs
-  once the hold-off ends.
+- **Interrupt masking and the clock.** The counter counts in hardware:
+  masking interrupts for any length leaves `clock_ticks` correct. The
+  kernel alarm runs once the masking ends.
 - **Thread stacks.** `MIN_STACK_SIZE` is 32 bytes, the exception frame
   `Context::init` writes below a new thread's stack pointer. Stacks are
   8-byte aligned.
