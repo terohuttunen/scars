@@ -41,7 +41,7 @@ pub struct ClockFrequencies {
 static WAKEUP_TARGET: AtomicU64 = AtomicU64::new(u64::MAX);
 
 pub struct STM32F1 {
-    _frequencies: ClockFrequencies,
+    frequencies: ClockFrequencies,
 }
 
 /// HSI (8 MHz, internal RC) → /2 → PLL ×16 → 64 MHz sysclk.
@@ -97,7 +97,7 @@ impl STM32F1 {
         let tim3 = unsafe { &*pac::TIM3::ptr() };
         let tim4 = unsafe { &*pac::TIM4::ptr() };
 
-        let psc = (self._frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
+        let psc = (self.frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
         tim2.psc().write(|w| w.psc().set(psc as u16));
         tim2.arr().write(|w| w.arr().set(0xFFFF));
         // Loads the prescaler. TIM3 counts no trigger before its slave
@@ -144,9 +144,7 @@ impl STM32F1 {
 
         init_pendsv_priority(&mut SCB);
 
-        let mut hal = STM32F1 {
-            _frequencies: frequencies,
-        };
+        let mut hal = STM32F1 { frequencies };
         hal.setup_clock();
 
         unsafe {

@@ -44,7 +44,7 @@ pub struct ClockFrequencies {
 static WAKEUP_TARGET: AtomicU64 = AtomicU64::new(u64::MAX);
 
 pub struct STM32F0 {
-    _frequencies: ClockFrequencies,
+    frequencies: ClockFrequencies,
 }
 
 /// Bring-up minimal default: leave the chip on HSI 8 MHz post-reset,
@@ -69,7 +69,7 @@ impl STM32F0 {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
 
-        let psc = (self._frequencies.pclk_timer / TIMER_FREQ_HZ as u32) - 1;
+        let psc = (self.frequencies.pclk_timer / TIMER_FREQ_HZ as u32) - 1;
         tim2.psc().write(|w| w.psc().set(psc as u16));
         tim2.arr().write(|w| w.arr().set(u32::MAX));
         // Loads the prescaler. TIM3 counts no trigger before its slave
@@ -112,9 +112,7 @@ impl STM32F0 {
         // are reserved for user IRQs.
         init_kernel_priorities(&mut SCB);
 
-        let mut hal = STM32F0 {
-            _frequencies: frequencies,
-        };
+        let mut hal = STM32F0 { frequencies };
         hal.setup_clock();
 
         unsafe {

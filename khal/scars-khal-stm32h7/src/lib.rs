@@ -64,7 +64,7 @@ pub struct ClockFrequencies {
 }
 
 pub struct STM32H7 {
-    _frequencies: ClockFrequencies,
+    frequencies: ClockFrequencies,
 }
 
 impl STM32H7 {
@@ -78,7 +78,7 @@ impl STM32H7 {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
 
-        let psc = (self._frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
+        let psc = (self.frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
         tim2.psc().write(|w| unsafe { w.psc().bits(psc as u16) });
         tim2.egr().write(|w| w.ug().set_bit());
 
@@ -297,9 +297,7 @@ impl STM32H7 {
 
         init_pendsv_priority(&mut SCB);
 
-        let mut hal = STM32H7 {
-            _frequencies: frequencies,
-        };
+        let mut hal = STM32H7 { frequencies };
         hal.setup_clock();
 
         unsafe {

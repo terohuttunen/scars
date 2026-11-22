@@ -28,8 +28,8 @@ fn defmt_panic() -> ! {
 }
 
 /// Resulting clock frequencies after `configure_default_clocks` runs.
-/// Read by the kernel timer to compute prescalers; not strictly needed
-/// for the current TIM2/TIM5 chain but stored for future use.
+/// `setup_clock` derives the kernel timer's prescaler from
+/// `pclk1_timer`.
 #[derive(Copy, Clone, Debug)]
 pub struct ClockFrequencies {
     pub sysclk: u32,
@@ -40,7 +40,7 @@ pub struct ClockFrequencies {
 }
 
 pub struct STM32F4 {
-    _frequencies: ClockFrequencies,
+    frequencies: ClockFrequencies,
 }
 
 impl STM32F4 {
@@ -54,7 +54,7 @@ impl STM32F4 {
         // tick = pclk1_timer / (PSC + 1). With pclk1_timer = 90 MHz and
         // PSC = 8 → 10 MHz tick. Computed once at boot from the actual
         // pclk1_timer to keep the math truthful if clocks ever change.
-        let psc = (self._frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
+        let psc = (self.frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
         tim2.psc().write(|w| w.psc().set(psc as u16));
 
         // Auto-reload is 0xffff_ffff by default.
@@ -175,9 +175,7 @@ impl STM32F4 {
 
         init_pendsv_priority(&mut SCB);
 
-        let mut hal = STM32F4 {
-            _frequencies: frequencies,
-        };
+        let mut hal = STM32F4 { frequencies };
         hal.setup_clock();
 
         unsafe {
