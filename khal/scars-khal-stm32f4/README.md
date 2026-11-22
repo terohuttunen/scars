@@ -20,7 +20,7 @@ STM32F429ZI (`chip-stm32f429`), the `nucleo-f446ze` board on an STM32F446ZE
 | HardFault | Reported through the kernel's fault path and the fault hook |
 | MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; the khal leaves these handlers disabled, so their faults escalate to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
-| RCC, PWR, FLASH | Clock tree, voltage scaling and flash wait states, set at `init` (see Configuration) |
+| RCC, PWR, FLASH | Clock tree, voltage scaling, flash wait states and the ART accelerator, set at `init` (see Configuration) |
 | RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
@@ -102,8 +102,9 @@ the code at the bottom, data, bss and the interrupt stack in the top
 - **Clock tree.** `init` starts the 8 MHz HSE crystal oscillator and
   runs SYSCLK at 180 MHz from the PLL (M = 8, N = 360, P = 2), with AHB at
   180 MHz, APB1 at 45 MHz (its timers at 90 MHz) and APB2 at 90 MHz, at
-  voltage scale 1 with over-drive and 5 flash wait states. `init` waits
-  for HSE ready without bound, and takes every frequency from an 8 MHz
-  HSE.
+  voltage scale 1 with over-drive and 5 flash wait states, with the ART
+  accelerator's prefetch, instruction cache and data cache on. `init`
+  waits for HSE ready without bound, and takes every frequency from an
+  8 MHz HSE.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault.

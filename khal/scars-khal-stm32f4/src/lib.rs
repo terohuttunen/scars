@@ -130,7 +130,14 @@ fn configure_default_clocks() -> ClockFrequencies {
     while pwr.csr().read().odswrdy().bit_is_clear() {}
 
     // FLASH latency: 5 wait states for sysclk ≤ 180 MHz at VOS scale 1.
-    flash.acr().modify(|_, w| unsafe { w.latency().bits(5) });
+    // The ART accelerator's prefetch and its instruction and data caches,
+    // which hold flash contents alone, hide the wait states.
+    flash.acr().modify(|_, w| unsafe {
+        w.latency().bits(5);
+        w.prften().set_bit();
+        w.icen().set_bit();
+        w.dcen().set_bit()
+    });
 
     // Bus prescalers and switch SYSCLK to PLL.
     rcc.cfgr().modify(|_, w| unsafe {
