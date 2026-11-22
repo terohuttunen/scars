@@ -1,6 +1,7 @@
 pub use super::{BorrowError, BorrowMutError};
 pub use crate::cell::pincell::{PinRef, PinRefMut};
 pub use crate::cell::refcell::{BorrowFlag, BorrowRef};
+use crate::fault::{KernelPanic, kernel_panic};
 use crate::sync::{NestingLock, Once};
 use core::cell::{Cell, UnsafeCell};
 use core::marker::PhantomData;
@@ -359,16 +360,15 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
     }
 
     pub fn set(&self, key: L::Key<'_>, value: T) -> Result<(), T> {
+        // The closure takes the value when `call_once` runs it, so a value
+        // left over is the losing call's.
         let mut value = Some(value);
-        let stored = self.once.call_once(|| {
-            let value = MaybeUninit::new(value.take().unwrap());
-            self.value.set(key, value);
+        let _ = self.once.call_once(|| {
+            if let Some(value) = value.take() {
+                self.value.set(key, MaybeUninit::new(value));
+            }
         });
-        if stored {
-            Ok(())
-        } else {
-            Err(value.take().unwrap())
-        }
+        value.map_or(Ok(()), Err)
     }
 
     pub fn get_or_init(&self, key: L::Key<'_>, init: impl FnOnce() -> T) -> &T {
@@ -378,10 +378,10 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
         }
         match self.get() {
             Some(value) => value,
-            // `set` lost to a context still inside its `call_once`, so
-            // the value is not readable yet. `L` excludes such a context
-            // on the calling core alone.
-            None => panic!("OnceLock init raced with a concurrent initializer"),
+            // `set` lost to a context still inside its `call_once`. `L`
+            // excludes every context of the calling core that takes it,
+            // and a core-typed `L` raises `WrongCore` on another core.
+            None => kernel_panic(&KernelPanic::OnceLockContended),
         }
     }
 

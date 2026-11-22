@@ -101,6 +101,12 @@ pub enum KernelPanic {
     /// A `Notify` dropped with a waiter queued on its wait list. The
     /// waiter's entry points into the list.
     WaitListDropped,
+
+    /// A `OnceLock` found inside another context's initialization by a
+    /// caller that holds its lock. The lock excludes every context of its
+    /// core that takes it, and a core-typed lock raises `WrongCore` on
+    /// another core.
+    OnceLockContended,
 }
 
 /// A misuse of the kernel API by the application, raised in the context
