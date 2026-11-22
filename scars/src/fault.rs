@@ -1,19 +1,37 @@
-use crate::abort;
-use crate::kernel::fault_context::{BootstrapContext, InterruptContext, ThreadContext};
-use crate::kernel::hal::{self, Context};
+//! Faults: the errors the kernel does not return from.
+//!
+//! [`RuntimeError`] is a misuse of the kernel API, [`KernelError`] a
+//! kernel invariant broken at runtime, and the khal's `HardwareError` a
+//! processor fault. Each reaches `dispatch_fault`, which masks the core's
+//! interrupts and runs the hook installed by [`set_fault_hook`]. Without
+//! a hook it prepends the running context's frame ([`context`]) to the
+//! [`FaultInfo`] and passes it to the khal's `CoreController::on_fault`,
+//! which reports the fault and ends the run.
+//!
+//! A fault is raised from any context: a thread, an interrupt or event
+//! handler, the idle thread and `init`, and before the scheduler runs.
+//! It does not return to the context that raised it.
+//!
+//! The kernel's panic handler logs a panic's location and ends the run
+//! with exit code 1 through the khal's `CoreController::on_exit`, without
+//! running the hook or `on_fault`.
+
+pub mod context;
+
+use crate::kernel::hal;
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
-use crate::println;
 use crate::sync::atomic::{AtomicPtr, Ordering};
-use core::panic::{Location, PanicInfo};
-use scars_fault::{Fault, FaultContextNode, FaultInfo, fault_handler};
-use scars_khal::CoreController;
+use context::{BootstrapContext, InterruptContext, ThreadContext};
+use core::panic::Location;
+use scars_fault::fault_handler;
+pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
 
 #[macro_export]
 macro_rules! runtime_error {
     ($kind:expr) => {{
         #[allow(unused)]
-        use $crate::kernel::exception::RuntimeError;
-        $crate::kernel::exception::handle_runtime_error(&$kind);
+        use $crate::fault::RuntimeError;
+        $crate::fault::handle_runtime_error(&$kind);
     }};
 }
 
@@ -295,7 +313,7 @@ fn handle_fault(info: &FaultInfo) -> ! {
 
 #[cfg(not(any(feature = "khal-sim", feature = "khal-test")))]
 #[panic_handler]
-fn panic(info: &PanicInfo) -> ! {
+fn panic(info: &core::panic::PanicInfo) -> ! {
     if let Some(location) = info.location() {
         defmt::error!("panic at {}:{}", location.file(), location.line());
     } else {

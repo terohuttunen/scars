@@ -8,10 +8,10 @@
 
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
-use scars::kernel::exception::set_fault_hook;
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};

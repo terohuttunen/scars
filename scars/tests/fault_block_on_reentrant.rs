@@ -9,8 +9,8 @@
 
 use core::future::Future;
 use scars::Stack;
-use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::task::{LocalExecutor, ThreadExecutor, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars_test::stack;

@@ -93,9 +93,9 @@ impl ThreadRef {
     /// Start a new monitoring window: the open one closes into
     /// [`wcet`](Self::wcet), the budget applies afresh. See
     /// [`time::execution_time`](crate::time::execution_time). Thread context on the
-    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn restart_execution_time_monitor(&self) {
@@ -105,9 +105,9 @@ impl ThreadRef {
 
     /// Close the open monitoring window into [`wcet`](Self::wcet) and stop
     /// monitoring. Thread context on the
-    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn cancel_execution_time_monitor(&self) {
@@ -117,9 +117,9 @@ impl ThreadRef {
 
     /// The most CPU time this thread consumed in one completed monitoring
     /// window; zero before the first. Thread context on the
-    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn wcet(&self) -> crate::time::Duration {
@@ -128,9 +128,9 @@ impl ThreadRef {
     }
 
     /// Clear [`wcet`](Self::wcet). Thread context on the
-    /// thread's core; raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore)
+    /// thread's core; raises [`WrongCore`](crate::fault::RuntimeError::WrongCore)
     /// or
-    /// [`InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// otherwise.
     #[cfg(feature = "execution-time-monitor")]
     pub fn reset_wcet(&self) {

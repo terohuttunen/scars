@@ -481,7 +481,7 @@ fn dispatch<Fns: TimerTuple>(raw_ptr: *mut ()) {
 
 /// Handle to one timer of a [`TimerSet`]. `Copy`; usable from any
 /// context on the set's core. Every method raises
-/// [`RuntimeError::WrongCore`](crate::kernel::RuntimeError::WrongCore) on
+/// [`RuntimeError::WrongCore`](crate::fault::RuntimeError::WrongCore) on
 /// another core.
 #[derive(Copy, Clone)]
 pub struct TimerHandle {

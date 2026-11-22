@@ -5,12 +5,12 @@ use crate::sync::atomic::Ordering;
 use crate::sync::lock::interrupt_lock::InterruptLockKey;
 use crate::time::{Duration, Instant};
 use crate::{
+    fault::RuntimeError,
     interrupt::{
         CriticalSection, RawInterruptHandler, in_interrupt, interrupt_context,
         restore_current_interrupt, switch_current_interrupt,
     },
     kernel::{
-        RuntimeError,
         hal::{clock_ticks, syscall},
         list::LinkedList,
         scheduler::Scheduler,

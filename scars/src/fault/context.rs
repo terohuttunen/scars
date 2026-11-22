@@ -1,13 +1,11 @@
-//! Kernel-side `FaultContext` types prepended to a propagating
-//! [`scars_fault::FaultInfo`] before it reaches the platform layer.
+//! The running-context frames `dispatch_fault` prepends to a
+//! [`FaultInfo`](super::FaultInfo) ahead of the khal's
+//! `CoreController::on_fault`: [`ThreadContext`] for a thread,
+//! [`InterruptContext`] for an interrupt handler and [`BootstrapContext`]
+//! before the scheduler runs.
 //!
-//! The kernel `#[fault_handler]` builds one of these on the stack
-//! (selected by [`Scheduler::current_execution_context`] /
-//! [`Scheduler::is_initialized`]) and calls [`crate::kernel::hal::fault`]
-//! with the enriched `FaultInfo`.
-//!
-//! All fields are read with the value-copy semantics of `LockedCell::as_ptr`
-//! reads or simple field loads; no locks are taken on the fault path.
+//! `dispatch_fault` fills their fields with plain loads, under no preempt
+//! lock.
 
 use crate::priority::Priority;
 use crate::thread::ThreadExecutionState;

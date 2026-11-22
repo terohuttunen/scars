@@ -50,9 +50,9 @@ impl<T> AsyncMutex<T> {
     /// Acquire the mutex, parking the task until it is free. Binds to the
     /// task's executor while unbound.
     ///
-    /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
+    /// Raises [`WrongExecutor`](crate::fault::RuntimeError::WrongExecutor)
     /// if the mutex is bound to a different executor, and
-    /// [`ForeignWaker`](crate::kernel::RuntimeError::ForeignWaker) for a
+    /// [`ForeignWaker`](crate::fault::RuntimeError::ForeignWaker) for a
     /// poll with a waker other than a running task's, or outside a poll
     /// cycle of that task's executor.
     pub async fn lock(&self) -> AsyncMutexGuard<'_, T> {
@@ -72,7 +72,7 @@ impl<T> AsyncMutex<T> {
     /// Acquire the mutex without waiting; `None` while a guard lives.
     /// Binds to the calling context's executor while unbound.
     ///
-    /// Raises [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor)
+    /// Raises [`WrongExecutor`](crate::fault::RuntimeError::WrongExecutor)
     /// if the mutex is bound to a different executor. Panics when the
     /// calling context has no executor.
     pub fn try_lock(&self) -> Option<AsyncMutexGuard<'_, T>> {

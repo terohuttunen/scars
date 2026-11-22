@@ -37,7 +37,7 @@ const fn units_from_ticks(ticks: u64, per_second: u64, tick_hz: u64) -> u64 {
 ///
 /// The arithmetic operators, `Sum`, and the float conversions and
 /// scalings raise
-/// [`RuntimeError::TimeOverflow`](crate::kernel::RuntimeError::TimeOverflow)
+/// [`RuntimeError::TimeOverflow`](crate::fault::RuntimeError::TimeOverflow)
 /// for a result outside `Duration`, a difference below zero included,
 /// for a division by zero, and for a negative or NaN float. The
 /// `checked_*`, `saturating_*` and `try_*` methods leave that case to
@@ -440,7 +440,7 @@ impl SubAssign<Duration> for Duration {
 /// A point in time in ticks of the kernel clock since its epoch.
 ///
 /// Adding or subtracting a `Duration` raises
-/// [`RuntimeError::TimeOverflow`](crate::kernel::RuntimeError::TimeOverflow)
+/// [`RuntimeError::TimeOverflow`](crate::fault::RuntimeError::TimeOverflow)
 /// for a result outside the clock's range; `checked_add` and
 /// `checked_sub` leave that case to the caller. The difference of two
 /// instants saturates at zero when the subtrahend is the later.

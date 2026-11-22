@@ -9,8 +9,8 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
-use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::time::{Duration, Instant};
 

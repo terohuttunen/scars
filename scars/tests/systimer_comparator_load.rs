@@ -10,9 +10,9 @@
 
 use scars::CoreId;
 use scars::Stack;
-use scars::kernel::exception::set_fault_hook;
 use scars::khal::pac;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::InterruptLock;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;

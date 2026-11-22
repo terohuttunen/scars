@@ -7,8 +7,8 @@
 #![feature(type_alias_impl_trait)]
 
 use core::future::Future;
-use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::{AsyncCondvar, AsyncMutex};
 use scars::task::{EventHandlerExecutor, ExecutorHandle, Sleep, task_pool::TaskPool};
 use scars::time::Duration;

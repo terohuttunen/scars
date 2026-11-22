@@ -385,7 +385,7 @@ impl RawInterruptHandler {
             .swap(new_priority.into(), Ordering::SeqCst);
 
         if old_priority > new_priority.into() {
-            crate::runtime_error!(crate::kernel::exception::RuntimeError::CeilingPriorityViolation);
+            crate::runtime_error!(crate::fault::RuntimeError::CeilingPriorityViolation);
         }
 
         self.update_priority();

@@ -7,10 +7,10 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::Stack;
-use scars::kernel::exception::set_fault_hook;
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::thread::{Thread, ThreadFn};
 use scars::time::Duration;
 use scars_khal::InterruptController;

@@ -78,7 +78,7 @@ impl<'lock> CoreInterruptLockKey<'lock> {
         }
     }
 
-    /// Raises [`WrongCore`](crate::kernel::RuntimeError::WrongCore) unless
+    /// Raises [`WrongCore`](crate::fault::RuntimeError::WrongCore) unless
     /// the key's core is `owner`. An object bound to a core checks every
     /// erased key it takes against its own core with this.
     #[inline(always)]

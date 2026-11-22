@@ -7,9 +7,9 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
-use scars::kernel::exception::set_fault_hook;
 use scars::local::LocalExecutor;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::InterruptMutex;
 use scars::task::{EventHandlerExecutor, Sleep, task_pool::TaskPool};
 use scars::time::Duration;

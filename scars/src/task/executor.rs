@@ -96,7 +96,7 @@ impl RawExecutor {
     ///
     /// The executor's context alone: the ready, sleep and finished lists
     /// are unsynchronized. A nested call from a task raises
-    /// [`RuntimeError::ExecutorReentered`](crate::kernel::RuntimeError::ExecutorReentered).
+    /// [`RuntimeError::ExecutorReentered`](crate::fault::RuntimeError::ExecutorReentered).
     pub(crate) fn poll(&'static self) -> PollResult {
         // Relaxed: as in `is_polling_here`.
         if !self.polling.load(Ordering::Relaxed).is_null() {

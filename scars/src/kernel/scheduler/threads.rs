@@ -15,7 +15,7 @@ use super::{
     RESCHEDULE_KIND_YIELD_TO_HIGHER, RawScheduler, Scheduler,
 };
 use crate::Instant;
-use crate::kernel::exception::{KernelError, handle_kernel_error};
+use crate::fault::{KernelError, handle_kernel_error};
 use crate::kernel::hal::set_current_thread_context;
 use crate::kernel::list::LinkedList;
 use crate::kernel::tracing;

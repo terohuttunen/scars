@@ -4,7 +4,7 @@ use super::{
     MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, in_interrupt,
     interrupt_context,
 };
-use crate::kernel::exception::{RuntimeError, handle_runtime_error};
+use crate::fault::{RuntimeError, handle_runtime_error};
 use crate::kernel::hal::{
     claim_interrupt, complete_interrupt, local_lock_depth, set_interrupt_threshold,
 };

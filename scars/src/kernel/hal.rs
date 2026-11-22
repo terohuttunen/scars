@@ -104,7 +104,7 @@ impl<const CORE: CoreId> CoreToken<'_, CORE> {
 #[inline(never)]
 pub(crate) fn check_core(expected: CoreId) {
     if CoreId::current() != expected {
-        crate::runtime_error!(crate::kernel::RuntimeError::WrongCore);
+        crate::runtime_error!(crate::fault::RuntimeError::WrongCore);
     }
 }
 

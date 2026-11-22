@@ -7,8 +7,8 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
-use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
+use scars::set_fault_hook;
 
 const HANDLER_PRIORITY: Priority = Priority::interrupt(1);
 

@@ -9,7 +9,7 @@
 use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Waker};
-use scars::kernel::exception::set_fault_hook;
+use scars::set_fault_hook;
 use scars::task::Sleep;
 use scars::time::Duration;
 

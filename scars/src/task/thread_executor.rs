@@ -88,9 +88,9 @@ impl RawThreadExecutor {
     ///
     /// The queues are the owning thread's alone, and `notify` targets that
     /// thread. Raises
-    /// [`RuntimeError::ExecutorOwnerViolation`](crate::kernel::RuntimeError::ExecutorOwnerViolation)
+    /// [`RuntimeError::ExecutorOwnerViolation`](crate::fault::RuntimeError::ExecutorOwnerViolation)
     /// from another thread and
-    /// [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// from an interrupt handler.
     fn block_on(&'static self, task_handle: &RawTaskHandle) {
         match Scheduler::current_execution_context() {
@@ -311,9 +311,9 @@ impl ThreadExecutorHandle {
 
     /// Drive `task_handle` to completion and return its output. Blocks the
     /// owning thread between poll cycles. Raises
-    /// [`RuntimeError::ExecutorOwnerViolation`](crate::kernel::RuntimeError::ExecutorOwnerViolation)
+    /// [`RuntimeError::ExecutorOwnerViolation`](crate::fault::RuntimeError::ExecutorOwnerViolation)
     /// from another thread and
-    /// [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// from an interrupt handler.
     pub fn block_on<F: Future>(&self, task_handle: TaskHandle<F>) -> F::Output {
         let mut output = Poll::Pending;

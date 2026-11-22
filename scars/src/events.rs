@@ -8,7 +8,7 @@
 //!
 //! Events are the only primitive that crosses cores. The locks underlying
 //! the others are per-core and raise
-//! [`RuntimeError::WrongCore`](crate::kernel::RuntimeError::WrongCore)
+//! [`RuntimeError::WrongCore`](crate::fault::RuntimeError::WrongCore)
 //! outside the core that owns them, restricting a channel, condvar or
 //! mutex to threads on that core. A send to a recipient owned by another
 //! core is routed to that core and delivered there.
@@ -55,7 +55,7 @@
 //! handler has returned, and an interrupt ceiling held by a thread delays
 //! it. A handler does not preempt another event handler. A handler must
 //! run to completion; waiting for events or otherwise blocking raises
-//! [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation).
+//! [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation).
 //!
 //! # Waiting
 //!
@@ -73,7 +73,7 @@
 //!
 //! Waiting is permitted only from a thread. From an interrupt handler
 //! these raise
-//! [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation).
+//! [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation).
 //! A wait able to suspend is further forbidden to the idle thread, and so
 //! to code running in its context such as `init`.
 //!
@@ -441,7 +441,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: cannot wait in an interrupt handler
-                crate::runtime_error!(crate::kernel::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
             }
         }
     }
@@ -562,7 +562,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: cannot wait in an interrupt handler
-                crate::runtime_error!(crate::kernel::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
             }
         }
     }
@@ -710,7 +710,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: cannot wait in an interrupt handler
-                crate::runtime_error!(crate::kernel::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
             }
         }
     }
@@ -750,7 +750,7 @@ impl WaitEvents {
             }
             ExecutionContext::Interrupt(_) => {
                 // Error: there is no waiting thread whose events to peek at
-                crate::runtime_error!(crate::kernel::RuntimeError::InterruptHandlerViolation);
+                crate::runtime_error!(crate::fault::RuntimeError::InterruptHandlerViolation);
             }
         }
     }

@@ -10,8 +10,8 @@
 use scars::Events;
 use scars::Stack;
 use scars::events::{EventHandler, EventHandlerFn};
-use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::CeilingLock;
 use scars::sync::atomic::{AtomicBool, Ordering};
 use scars::thread::{Thread, ThreadFn};

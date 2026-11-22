@@ -11,7 +11,7 @@
 #![no_main]
 
 use scars::CoreId;
-use scars::kernel::exception::set_fault_hook;
+use scars::set_fault_hook;
 use scars::sync::InterruptLock;
 use scars::time::{Duration, Instant};
 

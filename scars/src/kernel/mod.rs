@@ -2,10 +2,8 @@
 pub(crate) mod clock;
 #[cfg(any(feature = "execution-time", test))]
 pub(crate) mod core_owned;
-pub mod exception;
 #[cfg(feature = "execution-time")]
 pub(crate) mod execution_time;
-pub mod fault_context;
 pub(crate) mod idle;
 pub(crate) mod scheduler;
 pub(crate) mod stack;
@@ -17,7 +15,6 @@ pub(crate) use crate::priority::{
 };
 use crate::sync::lock::interrupt_lock::InterruptLockKey;
 use core::cell::UnsafeCell;
-pub(crate) use exception::{RuntimeError, handle_runtime_error};
 use scars_khal::{ContextInfo, CoreController};
 //pub use scheduler::print_threads;
 pub(crate) use scheduler::Scheduler;

@@ -5,8 +5,8 @@
 #![no_std]
 #![no_main]
 
-use scars::kernel::exception::set_fault_hook;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::CeilingLock;
 
 const CEILING: Priority = Priority::thread(1);

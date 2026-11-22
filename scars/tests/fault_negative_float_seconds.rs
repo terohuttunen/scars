@@ -5,7 +5,7 @@
 #![no_main]
 
 use core::hint::black_box;
-use scars::kernel::exception::set_fault_hook;
+use scars::set_fault_hook;
 use scars::time::Duration;
 
 #[scars::init]

@@ -43,15 +43,16 @@ pub mod timers;
 mod work_queue;
 use crate::cell::{LockedCell, LockedRefCell, RefMut};
 use crate::events::raw::RawEventHandler;
+use crate::fault::{RuntimeError, handle_runtime_error};
 use crate::interrupt::{
     RawInterruptHandler, current_interrupt, in_interrupt, set_ceiling_threshold,
 };
 use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, impl_linked};
 use crate::kernel::{
-    RuntimeError, Stack, ThreadPriority,
+    Stack, ThreadPriority,
     atomic_queue::{AtomicNode, AtomicQueue},
     hal::{self, Context, CoreId, set_alarm, start_first_thread},
-    handle_runtime_error, syscall,
+    syscall,
     waiter::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
 };
 use crate::println;

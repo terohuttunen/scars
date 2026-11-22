@@ -371,9 +371,9 @@ impl<T> JoinHandle<T> {
     /// when this returns.
     ///
     /// Thread context only. Raises
-    /// [`RuntimeError::InterruptHandlerViolation`](crate::kernel::RuntimeError::InterruptHandlerViolation)
+    /// [`RuntimeError::InterruptHandlerViolation`](crate::fault::RuntimeError::InterruptHandlerViolation)
     /// from an interrupt handler, and
-    /// [`RuntimeError::JoinOwnExecutor`](crate::kernel::RuntimeError::JoinOwnExecutor)
+    /// [`RuntimeError::JoinOwnExecutor`](crate::fault::RuntimeError::JoinOwnExecutor)
     /// for an unfinished task on a [`ThreadExecutor`] this thread drives:
     /// the task advances only in this thread's `block_on`, which the wait
     /// never reaches.

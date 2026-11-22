@@ -14,7 +14,7 @@
 //! default core's idle thread, after the khal brings up the hardware. It
 //! runs at the idle thread's priority, so a thread it starts preempts it
 //! at once, and it must not block: a blocking call raises
-//! [`RuntimeError::IdleThreadSuspend`](kernel::exception::RuntimeError::IdleThreadSuspend).
+//! [`RuntimeError::IdleThreadSuspend`](fault::RuntimeError::IdleThreadSuspend).
 //!
 //! # Priorities
 //!
@@ -36,7 +36,7 @@
 //! | Task | its executor's context | through `.await` alone | its executor's context's |
 //!
 //! A blocking call outside these bounds raises a
-//! [`RuntimeError`](kernel::exception::RuntimeError): `IdleThreadSuspend`
+//! [`RuntimeError`](fault::RuntimeError): `IdleThreadSuspend`
 //! from the idle thread, `InterruptHandlerViolation` from a handler,
 //! `BlockingForbidden` from a thread inside an interrupt ceiling, an
 //! interrupt lock or the preempt lock.
@@ -63,8 +63,9 @@
 //! - [`time`]: [`Instant`] and [`Duration`] on the khal's monotonic clock.
 //! - [`local`]: per-context storage and storage groups.
 //! - [`priority`]: [`Priority`].
-//! - [`kernel`]: the [`Scheduler`], [`EventTimer`], runtime errors and
-//!   [`set_fault_hook`](kernel::exception::set_fault_hook).
+//! - [`fault`](mod@fault): [`RuntimeError`](fault::RuntimeError),
+//!   [`set_fault_hook`] and the frames a fault report carries.
+//! - [`kernel`]: the [`Scheduler`] and [`EventTimer`].
 //!
 //! # Features
 //!
@@ -107,6 +108,7 @@ pub mod kernel;
 pub mod api;
 pub mod cell;
 pub mod events;
+pub mod fault;
 pub mod interrupt;
 pub mod local;
 pub mod priority;
@@ -131,6 +133,7 @@ pub use scars_macros::*;
 pub use events::{AtomicEvents, EXECUTOR_WAKEUP_EVENT, EventOptions, Events};
 #[cfg(feature = "multithreading")]
 pub use events::{TryWaitError, WaitEvents, WaitTimeoutError};
+pub use fault::set_fault_hook;
 pub use kernel::abort::abort;
 pub use kernel::hal::kernel_hal as khal;
 pub use kernel::hal::kernel_hal::println;

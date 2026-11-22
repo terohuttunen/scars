@@ -52,7 +52,7 @@ impl<T, const CAPACITY: usize> AsyncChannel<T, CAPACITY> {
     /// Non-blocking send; returns the item back if the lock is held or the
     /// channel is full. Binds the channel's mutex to the calling context's
     /// executor while unbound; raises
-    /// [`WrongExecutor`](crate::kernel::RuntimeError::WrongExecutor) if it
+    /// [`WrongExecutor`](crate::fault::RuntimeError::WrongExecutor) if it
     /// is bound to a different executor, and panics when the calling
     /// context has no executor.
     pub fn try_send(&self, item: T) -> Result<(), T> {

@@ -12,10 +12,10 @@
 
 use scars::Stack;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
-use scars::kernel::exception::set_fault_hook;
 use scars::khal::HAL;
 use scars::khal::pac::{Interrupt, NVIC};
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use scars::sync::{CeilingLock, InterruptLock};
 use scars::thread::{Thread, ThreadFn};

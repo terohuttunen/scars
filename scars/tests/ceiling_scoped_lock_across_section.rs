@@ -9,9 +9,9 @@
 
 use core::pin::Pin;
 use scars::Stack;
-use scars::kernel::exception::set_fault_hook;
 use scars::khal::HAL;
 use scars::prelude::*;
+use scars::set_fault_hook;
 use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
 use scars_khal::InterruptController;
