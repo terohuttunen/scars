@@ -44,14 +44,9 @@ pub struct ClockFrequencies {
     pub pclk_timer: u32,
 }
 
-/// Software-extended upper bits of the 64-bit monotonic counter.
-/// Incremented in the TIM2 update ISR on every 16-bit wrap; combined
-/// with TIM2.CNT to form the 64-bit tick value.
-static OVERFLOW_HIGH: AtomicU64 = AtomicU64::new(0);
-
-/// 64-bit compare target requested via `set_wakeup`. The TIM2 ISR
-/// drives the hardware CC1 register to land at this value across
-/// overflow boundaries.
+/// The alarm's target tick, which `set_wakeup` writes; `u64::MAX` with
+/// no alarm set and after the TIM2 interrupt runs the kernel alarm. A
+/// CC1 match runs the alarm once the clock has reached it.
 static WAKEUP_TARGET: AtomicU64 = AtomicU64::new(u64::MAX);
 
 pub struct STM32F0 {
@@ -72,23 +67,26 @@ fn configure_default_clocks() -> ClockFrequencies {
 }
 
 impl STM32F0 {
-    /// Configure TIM2 as a 16-bit up-counter wrapping at 0xFFFF,
-    /// prescaled to a 1 MHz tick. Software extends the upper 48 bits
-    /// via the update-interrupt path in the TIM2 ISR — same scheme
-    /// as the F1 KHAL.
+    /// Chains TIM2 (32-bit, `TIMER_FREQ_HZ`) into TIM3 (16-bit) as a
+    /// 48-bit monotonic counter: TIM2 emits its update event on TRGO,
+    /// which TIM3 takes on ITR1 and counts in external clock mode 1.
+    /// The counter wraps after 2^48 ticks.
     fn setup_clock(&mut self) {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
+        let tim3 = unsafe { &*pac::TIM3::ptr() };
 
         let psc = (self._frequencies.pclk_timer / TIMER_FREQ_HZ as u32) - 1;
         tim2.psc().write(|w| w.psc().set(psc as u16));
-
-        tim2.arr().write(|w| w.arr().set(0xFFFF));
-
+        tim2.arr().write(|w| w.arr().set(u32::MAX));
+        // Loads the prescaler. TIM3 counts no trigger before its slave
+        // mode is set.
         tim2.egr().write(|w| w.ug().set_bit());
 
-        tim2.dier()
-            .modify(|_, w| w.uie().set_bit().cc1ie().set_bit());
+        tim2.cr2().modify(|_r, w| w.mms().update());
+        tim2.dier().write(|w| w.cc1ie().set_bit());
 
+        tim3.smcr().write(|w| w.sms().ext_clock_mode().ts().itr1());
+        tim3.cr1().modify(|_r, w| w.cen().set_bit());
         tim2.cr1().modify(|_r, w| w.cen().set_bit());
     }
 }
@@ -110,7 +108,8 @@ impl STM32F0 {
         let frequencies = configure_default_clocks();
 
         let rcc = unsafe { &*pac::RCC::ptr() };
-        rcc.apb1enr().modify(|_, w| w.tim2en().set_bit());
+        rcc.apb1enr()
+            .modify(|_, w| w.tim2en().set_bit().tim3en().set_bit());
 
         nvic::enable(pac::Interrupt::TIM2 as u16);
 
@@ -231,33 +230,19 @@ scars_khal::idle_thread_hooks!(STM32F0; 0);
 // STM32F051 interrupt count fits under 32; round up for safety.
 const MAX_INTERRUPT_NUMBER: usize = 32;
 
-/// Read the 64-bit monotonic tick: `OVERFLOW_HIGH` extended by a TIM2
-/// wrap the update interrupt has not counted yet, which `UIF` holds
-/// pending while interrupts are masked. `UIF` read set on both sides of
-/// the `CNT` read places the wrap before it; `UIF` or `OVERFLOW_HIGH`
-/// changing across it repeats the read. Correct while interrupts stay
-/// masked for less than one wrap, since `UIF` holds one.
+/// Read the 48-bit monotonic tick: TIM3, TIM2 and TIM3 again, repeated
+/// on a TIM3 change; an unchanged TIM3 places TIM2's count in its
+/// window. Correct for any length of interrupt masking.
 #[inline]
 fn read_ticks() -> u64 {
     let tim2 = unsafe { &*pac::TIM2::ptr() };
+    let tim3 = unsafe { &*pac::TIM3::ptr() };
     loop {
-        let high = OVERFLOW_HIGH.load(Ordering::Acquire);
-        let wrapped = tim2.sr().read().uif().bit_is_set();
-        let low = tim2.cnt().read().cnt().bits() as u64;
-        let wrapped_after = tim2.sr().read().uif().bit_is_set();
-        if wrapped == wrapped_after && OVERFLOW_HIGH.load(Ordering::Acquire) == high {
-            return ((high + wrapped as u64) << 16) | low;
+        let high = tim3.cnt().read().cnt().bits();
+        let low = tim2.cnt().read().cnt().bits();
+        if tim3.cnt().read().cnt().bits() == high {
+            return ((high as u64) << 32) | low as u64;
         }
-    }
-}
-
-fn arm_compare(target: u64) {
-    let tim2 = unsafe { &*pac::TIM2::ptr() };
-    let now_high = OVERFLOW_HIGH.load(Ordering::Acquire);
-    if (target >> 16) == now_high {
-        tim2.ccr1().write(|w| w.ccr().set((target & 0xFFFF) as u32));
-    } else {
-        tim2.ccr1().write(|w| w.ccr().set(0));
     }
 }
 
@@ -283,8 +268,12 @@ impl AlarmClockController for STM32F0 {
                 WAKEUP_TARGET.store(u64::MAX, Ordering::Release);
             }
             Some(target) => {
+                // Bits 48 and up have no counter: a target past the
+                // counter's last tick waits for that tick, after every
+                // target the counter reaches.
+                let target = target.min((1 << 48) - 1);
                 WAKEUP_TARGET.store(target, Ordering::Release);
-                arm_compare(target);
+                tim2.ccr1().write(|w| w.ccr().set(target as u32));
                 // Drop any stale CC1IF latch from a match that fired
                 // while CC1IE was masked, so re-enabling below does not
                 // immediately dispatch a non-current wakeup.
@@ -308,35 +297,13 @@ unsafe extern "Rust" {
     fn _kernel_wakeup_handler();
 }
 
-/// Rust half of the TIM2 IRQ. Handles UIF (overflow → bump
-/// `OVERFLOW_HIGH` and re-arm CC1 if the target lies in the new
-/// window) and CC1IF (target reached → kernel wakeup).
+/// Rust half of the TIM2 IRQ. A CC1 match runs the kernel alarm once the
+/// 48-bit clock has reached `WAKEUP_TARGET`; a match in an earlier TIM2
+/// window returns.
 #[unsafe(no_mangle)]
 extern "C" fn _scars_stm32f0_tim2_irq() {
     let tim2 = unsafe { &*pac::TIM2::ptr() };
     let sr = tim2.sr().read();
-
-    if sr.uif().bit_is_set() {
-        // Under the local lock against `read_ticks` on this core, which
-        // sees the wrap either pending in `UIF` or counted in
-        // `OVERFLOW_HIGH`, and against `set_wakeup` from an interrupt
-        // above this one, whose target and CCR1 would otherwise land
-        // between the load of `WAKEUP_TARGET` and the CCR1 write here.
-        // SAFETY: paired with the release below, in this handler.
-        unsafe { <STM32F0 as InterruptController>::acquire_local_lock() };
-        tim2.sr().modify(|_, w| w.uif().clear_bit());
-        OVERFLOW_HIGH.fetch_add(1, Ordering::AcqRel);
-        let target = WAKEUP_TARGET.load(Ordering::Acquire);
-        arm_compare(target);
-        // A target the clock has reached, its current tick included, may
-        // lie below CNT by the time CCR1 is written: pend the compare for
-        // it.
-        if read_ticks() >= target {
-            tim2.egr().write(|w| w.cc1g().set_bit());
-        }
-        // SAFETY: pairs with the acquisition above.
-        unsafe { <STM32F0 as InterruptController>::release_local_lock() };
-    }
 
     if sr.cc1if().bit_is_set() {
         tim2.sr().modify(|_, w| w.cc1if().clear_bit());

@@ -9,8 +9,9 @@ in the `scars` crate).
 
 | Resource | Use |
 | --- | --- |
-| TIM2 | Low 16 bits of the monotonic clock, wrapping at `0xFFFF`; its update interrupt extends the clock, its CC1 compare is the kernel alarm |
-| TIM2 interrupt line | The clock extension and the kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
+| TIM2 (32-bit) | Low word of the monotonic clock; its CC1 compare is the kernel alarm |
+| TIM3 (16-bit) | Bits 32 to 47 of the clock, counting TIM2's update events |
+| TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::KernelInterrupt` |
 | PendSV | The service call, at the lowest hardware priority |
 | SVCall | Syscalls, at the lowest hardware priority |
 | PRIMASK | The interrupt threshold and the local lock |
@@ -19,26 +20,25 @@ in the `scars` crate).
 | RTT | defmt output (`defmt-rtt`), the channel `printk!`/`printkln!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
-takes the local lock. defmt-rtt, `portable-atomic`'s atomics (the clock's
-high part and alarm target among them) and the PAC's `Peripherals::take`
+takes the local lock. defmt-rtt, `portable-atomic`'s atomics (the alarm
+target among them) and the PAC's `Peripherals::take`
 run under it with interrupts masked.
 
 ## Clock and alarm
 
 TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 8 MHz APB
-timer clock, and wraps at `0xFFFF`. The bits above 15 are
-`OVERFLOW_HIGH`, which the TIM2 interrupt increments on each update
-event. `clock_ticks` reads `OVERFLOW_HIGH`, the update flag `UIF`, TIM2's
-count and `UIF` again, and adds a wrap that `UIF` holds pending; it
-repeats when `UIF` or `OVERFLOW_HIGH` changes across the read.
+timer clock. TIM2's update event is its trigger output, which TIM3 takes
+on ITR1 and counts in external clock mode 1: the two form a 48-bit
+counter in hardware. `clock_ticks` reads TIM3, TIM2 and TIM3 again, and
+repeats on a TIM3 change. The clock wraps to 0 after 2^48 ticks, about
+8.9 years.
 
-`set_wakeup` stores the 64-bit target in `WAKEUP_TARGET` and writes its
-low 16 bits to CCR1 when the target lies in the current 2^16-tick window;
-the update interrupt writes CCR1 once the window holding the target
-begins. A CC1 match runs the kernel alarm once the 64-bit clock has
+`set_wakeup` holds a target past the counter's last tick, `2^48 - 1`, at
+that tick, stores it in `WAKEUP_TARGET` and writes its low word to TIM2
+CCR1. A CC1 match runs the kernel alarm once the 48-bit clock has
 reached the target. A target the clock has reached by the end of
-`set_wakeup` or of the update interrupt, its current tick included, gets
-its compare event from software (`EGR.CC1G`).
+`set_wakeup`, its current tick included, gets its compare event from
+software (`EGR.CC1G`).
 
 ## Interrupts and priorities
 
@@ -60,16 +60,9 @@ A thread switch saves and restores PRIMASK in the thread's context.
 
 ## Limitations
 
-- **Interrupt masking and the clock.** `UIF` holds one wrap, so the TIM2
-  interrupt runs within 2^16 ticks, 65.536 ms, of each wrap for the clock
-  to stay correct. TIM2 is at the lowest priority: every interrupt
-  handler holds it off, as do the service call with the event handlers
-  and executors it runs, a thread's interrupt-ceiling sections and
-  interrupt locks, and every holder of the local lock. A hold-off that
-  spans more than one wrap counts one of them: the clock falls behind by
-  65.536 ms for each of the others, for good, and a read inside the
-  hold-off may return less than an earlier read. The kernel alarm runs
-  once the hold-off ends.
+- **Interrupt masking and the clock.** The counter counts in hardware:
+  masking interrupts for any length leaves `clock_ticks` correct. The
+  kernel alarm runs once the masking ends.
 - **Faults.** ARMv6-M takes every fault as HardFault; the kernel reports
   it as one.
 - **Thread stacks.** `MIN_STACK_SIZE` is 32 bytes, the exception frame
