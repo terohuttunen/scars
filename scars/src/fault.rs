@@ -63,9 +63,6 @@ pub enum RuntimeError {
     /// acquired.
     LockOwnerViolation,
 
-    /// Tasks should never terminate
-    TaskTerminated,
-
     /// Locks cannot be locked recursively
     RecursiveLock,
 
