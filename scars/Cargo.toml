@@ -933,6 +933,10 @@ harness = false
 required-features = ["multithreading"]
 
 [[bench]]
+name = "overhead"
+harness = false
+
+[[bench]]
 name = "alarm_latency"
 harness = false
 required-features = ["khal-esp32c6", "multithreading"]
