@@ -1,6 +1,6 @@
 //! Faults: the errors the kernel does not return from.
 //!
-//! [`RuntimeError`] is a misuse of the kernel API, [`KernelError`] a
+//! [`RuntimeError`] is a misuse of the kernel API, [`KernelPanic`] a
 //! kernel invariant broken at runtime, and the khal's `HardwareError` a
 //! processor fault. Each reaches `dispatch_fault`, which masks the core's
 //! interrupts and runs the hook installed by [`set_fault_hook`]. Without
@@ -36,7 +36,7 @@ macro_rules! runtime_error {
 }
 
 #[derive(Fault)]
-pub enum KernelError {
+pub enum KernelPanic {
     /// Stack overflow
     #[fault("Stack overflow in thread {thread_name} with stack size {stack_size}")]
     StackOverflow {
@@ -179,7 +179,7 @@ pub fn handle_runtime_error(error: &dyn Fault) -> ! {
 }
 
 #[track_caller]
-pub fn handle_kernel_error(error: &KernelError) -> ! {
+pub fn handle_kernel_panic(error: &KernelPanic) -> ! {
     let info = FaultInfo {
         error,
         location: Some(Location::caller()),

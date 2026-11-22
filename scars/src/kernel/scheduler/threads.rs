@@ -15,7 +15,7 @@ use super::{
     RESCHEDULE_KIND_YIELD_TO_HIGHER, RawScheduler, Scheduler,
 };
 use crate::Instant;
-use crate::fault::{KernelError, handle_kernel_error};
+use crate::fault::{KernelPanic, handle_kernel_panic};
 use crate::kernel::hal::set_current_thread_context;
 use crate::kernel::list::LinkedList;
 use crate::kernel::tracing;
@@ -309,25 +309,25 @@ impl RawScheduler {
         self.insert_to_blocked_queue(pkey, thread);
     }
 
-    /// Raise `KernelError::StackOverflow` when the current thread's
+    /// Raise `KernelPanic::StackOverflow` when the current thread's
     /// stack canary is gone.
     fn check_stack_overflow(&self) {
         // SAFETY: `current_thread` has been attached, and `attach` writes
         // the stack.
         if !unsafe { self.current_thread.stack.assume_init_ref() }.is_alive() {
-            let error = KernelError::StackOverflow {
+            let error = KernelPanic::StackOverflow {
                 thread_name: self.current_thread.name,
                 // SAFETY: as for `is_alive`.
                 stack_size: unsafe { self.current_thread.stack.assume_init_ref().size() },
             };
-            handle_kernel_error(&error);
+            handle_kernel_panic(&error);
         }
     }
 
     /// Make `new` the current thread and return the thread switched out,
     /// set `Ready`; the caller queues it. Writes `new`'s context pointer
     /// for the exception return that performs the switch. Raises
-    /// `KernelError::StackOverflow` for the thread switched out.
+    /// `KernelPanic::StackOverflow` for the thread switched out.
     fn switch_thread(
         self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
