@@ -20,9 +20,7 @@ use crate::thread::LockListTag;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::task::ExecutorHandle;
 use crate::task::executor::RawExecutor;
-#[cfg(feature = "raii-locks")]
-use core::cell::UnsafeCell;
-use core::cell::{Cell, SyncUnsafeCell};
+use core::cell::{Cell, UnsafeCell};
 #[cfg(feature = "raii-locks")]
 use core::pin::Pin;
 
@@ -95,35 +93,6 @@ impl RawInterruptHandler {
             executor: AtomicPtr::new(core::ptr::null_mut()),
             current_event_handler: Cell::new(core::ptr::null()),
         }
-    }
-
-    /// One handler at `priority` per core, each bound to its core: the
-    /// kernel's own interrupt contexts. A handler's interior cells
-    /// (`owned_locks`, `current_event_handler`, the priorities) belong
-    /// to the core whose entry uses it.
-    pub(crate) const fn per_core(
-        priority: Priority,
-    ) -> [SyncUnsafeCell<RawInterruptHandler>; NUM_CORES] {
-        let handlers = [const {
-            SyncUnsafeCell::new(RawInterruptHandler::new(
-                Priority::interrupt(0),
-                CoreId::DEFAULT,
-            ))
-        }; NUM_CORES];
-        let mut core = 0;
-        while core < NUM_CORES {
-            // SAFETY: `handlers` is this function's own; the write
-            // replaces a handler that holds nothing to release, and
-            // `core` is below `NUM_CORES`.
-            unsafe {
-                handlers[core].get().write(RawInterruptHandler::new(
-                    priority,
-                    CoreId::from_u8_unchecked(core as u8),
-                ));
-            }
-            core += 1;
-        }
-        handlers
     }
 
     /// # Safety
@@ -439,3 +408,44 @@ impl RawInterruptHandler {
 
 unsafe impl Sync for RawInterruptHandler {}
 unsafe impl Send for RawInterruptHandler {}
+
+/// One kernel interrupt context per core, each bound to its core: the
+/// alarm's and the service call's. A handler's interior cells
+/// (`owned_locks`, `current_event_handler`, the priorities) belong to the
+/// core whose entry uses it.
+pub(crate) struct KernelInterruptHandlers([UnsafeCell<RawInterruptHandler>; NUM_CORES]);
+
+// SAFETY: `local` alone reaches the handlers, and it selects the calling
+// core's, so a core's handler is reached on that core alone.
+unsafe impl Sync for KernelInterruptHandlers {}
+
+impl KernelInterruptHandlers {
+    /// One handler at `priority` per core.
+    pub(crate) const fn new(priority: Priority) -> KernelInterruptHandlers {
+        let handlers = [const {
+            UnsafeCell::new(RawInterruptHandler::new(
+                Priority::interrupt(0),
+                CoreId::DEFAULT,
+            ))
+        }; NUM_CORES];
+        let mut core = 0;
+        while core < NUM_CORES {
+            // SAFETY: `handlers` is this function's own; the write
+            // replaces a handler that holds nothing to release, and
+            // `core` is below `NUM_CORES`.
+            unsafe {
+                handlers[core].get().write(RawInterruptHandler::new(
+                    priority,
+                    CoreId::from_u8_unchecked(core as u8),
+                ));
+            }
+            core += 1;
+        }
+        KernelInterruptHandlers(handlers)
+    }
+
+    /// The calling core's handler.
+    pub(crate) fn local(&self) -> *mut RawInterruptHandler {
+        self.0[CoreId::current().as_usize()].get()
+    }
+}

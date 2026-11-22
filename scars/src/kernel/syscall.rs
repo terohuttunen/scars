@@ -7,8 +7,8 @@ use crate::time::{Duration, Instant};
 use crate::{
     fault::{KernelPanic, RuntimeError, kernel_panic},
     interrupt::{
-        CriticalSection, RawInterruptHandler, in_interrupt, interrupt_context,
-        restore_current_interrupt, switch_current_interrupt,
+        CriticalSection, KernelInterruptHandlers, RawInterruptHandler, in_interrupt,
+        interrupt_context, restore_current_interrupt, switch_current_interrupt,
     },
     kernel::{
         hal::{clock_ticks, syscall},
@@ -17,7 +17,6 @@ use crate::{
         waiter::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
     },
 };
-use core::cell::SyncUnsafeCell;
 use core::marker::PhantomData;
 use scars_khal::CoreController;
 
@@ -145,12 +144,12 @@ const SERVICE_CALL_BASE_PRIORITY: Priority = match hal::SERVICE_CALL_PRIORITY {
 /// Per-core syscall/service-call interrupt context. Each core runs
 /// its own syscall handler under its own preempt and ceiling state, and
 /// every erased key the handler takes is checked against its `core`.
-static SYSCALL_INTERRUPT_HANDLERS: [SyncUnsafeCell<RawInterruptHandler>;
-    crate::kernel::hal::NUM_CORES] = RawInterruptHandler::per_core(SERVICE_CALL_BASE_PRIORITY);
+static SYSCALL_INTERRUPT_HANDLERS: KernelInterruptHandlers =
+    KernelInterruptHandlers::new(SERVICE_CALL_BASE_PRIORITY);
 
 #[inline]
 fn local_syscall_handler() -> *mut RawInterruptHandler {
-    SYSCALL_INTERRUPT_HANDLERS[crate::kernel::hal::CoreId::current().as_usize()].get()
+    SYSCALL_INTERRUPT_HANDLERS.local()
 }
 
 #[unsafe(no_mangle)]

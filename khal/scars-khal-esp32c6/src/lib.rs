@@ -1,10 +1,7 @@
 #![no_std]
-#![feature(sync_unsafe_cell)]
 #![feature(linkage)]
 use const_env::env_item;
 use core::arch::global_asm;
-use core::cell::SyncUnsafeCell;
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub use defmt::println;
 use defmt_rtt as _;
@@ -16,9 +13,6 @@ global_asm!(include_str!("start.S"));
 
 // Re-export the PAC at crate root
 pub use esp32c6 as pac;
-
-// Static HAL instance
-static HAL: SyncUnsafeCell<MaybeUninit<Esp32C6>> = SyncUnsafeCell::new(MaybeUninit::uninit());
 
 /// Zero-sized: the PAC's peripheral handles are not `Sync`, so the
 /// register blocks are reached through their constant addresses rather
@@ -67,10 +61,6 @@ impl Esp32C6 {
     /// `start_kernel`.
     unsafe fn init() {
         unsafe {
-            // SAFETY: `init` alone reaches the static, and it runs
-            // once.
-            (*HAL.get()).write(Esp32C6 { _private: () });
-
             // Drop every mapping the ROM left behind before interrupts
             // go live. The ROM services its USB-Serial-JTAG console from
             // an interrupt; leaving that mapped routes it into the

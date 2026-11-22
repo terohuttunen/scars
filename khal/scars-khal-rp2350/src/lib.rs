@@ -1,9 +1,6 @@
 #![no_std]
-#![feature(sync_unsafe_cell)]
 #![feature(linkage)]
 
-use core::cell::SyncUnsafeCell;
-use core::mem::MaybeUninit;
 use cortex_m_rt::entry;
 pub use defmt::println;
 use defmt_rtt as _;
@@ -42,8 +39,6 @@ pub(crate) const SIO_BASE: u32 = 0xD000_0000;
 pub(crate) fn sio_cpuid() -> u8 {
     unsafe { core::ptr::read_volatile(SIO_BASE as *const u32) as u8 }
 }
-
-static HAL: SyncUnsafeCell<MaybeUninit<RP2350>> = SyncUnsafeCell::new(MaybeUninit::uninit());
 
 defmt::timestamp!("{=u32:us}", 0);
 
@@ -138,12 +133,10 @@ impl RP2350 {
         nvic::enable(pac::Interrupt::TIMER0_IRQ_0 as u16);
         init_pendsv_priority(&mut SCB);
 
-        unsafe {
-            // SAFETY: `init` alone reaches the static, and it runs
-            // once.
-            let hal = (*HAL.get()).write(RP2350 { frequencies });
+        let mut hal = RP2350 { frequencies };
+        hal.setup_clock();
 
-            hal.setup_clock();
+        unsafe {
             // SAFETY: the kernel alarm's line of core 0, in
             // `KERNEL_INTERRUPTS`, which no handler is attached to.
             <Self as InterruptController>::set_interrupt_priority(

@@ -14,7 +14,7 @@
 //! symbol value `defmt-decoder` reads from the ELF. Non-PIE keeps the runtime
 //! address equal to the link-time address.
 
-use core::cell::SyncUnsafeCell;
+use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use defmt_decoder::{DecodeError, StreamDecoder, Table};
 use std::fs::File;
@@ -47,15 +47,50 @@ fn state() -> &'static Mutex<Inner> {
     })
 }
 
-// Slot holding the locked MutexGuard between `acquire` and `release`.
-// Serialisation is enforced by the Mutex itself — only the thread that
-// obtained the guard ever touches this slot before the guard is dropped.
-static GUARD_SLOT: SyncUnsafeCell<MaybeUninit<MutexGuard<'static, Inner>>> =
-    SyncUnsafeCell::new(MaybeUninit::uninit());
+/// The locked `MutexGuard` between `Logger::acquire` and
+/// `Logger::release`.
+struct GuardSlot(UnsafeCell<MaybeUninit<MutexGuard<'static, Inner>>>);
 
-unsafe fn guard_mut() -> &'static mut Inner {
-    unsafe { (*GUARD_SLOT.get()).assume_init_mut() }
+// SAFETY: `put` runs holding the mutex the guard locks, and `inner` and
+// `take` run before that guard is taken out and dropped. The mutex
+// serializes those sections, so one thread reaches the slot at a time.
+unsafe impl Sync for GuardSlot {}
+
+impl GuardSlot {
+    const fn new() -> GuardSlot {
+        GuardSlot(UnsafeCell::new(MaybeUninit::uninit()))
+    }
+
+    /// Store `guard`.
+    ///
+    /// # Safety
+    /// The slot holds no guard: none stored yet, or the last one taken.
+    unsafe fn put(&self, guard: MutexGuard<'static, Inner>) {
+        // SAFETY: the caller's contract: no reference into the slot is live.
+        unsafe { (*self.0.get()).write(guard) };
+    }
+
+    /// The state the stored guard locks.
+    ///
+    /// # Safety
+    /// The slot holds a guard, and no reference `inner` returned before is
+    /// live.
+    unsafe fn inner(&self) -> &'static mut Inner {
+        // SAFETY: the caller's contract.
+        unsafe { (*self.0.get()).assume_init_mut() }
+    }
+
+    /// Take the stored guard out, emptying the slot.
+    ///
+    /// # Safety
+    /// The slot holds a guard, and no reference `inner` returned is live.
+    unsafe fn take(&self) -> MutexGuard<'static, Inner> {
+        // SAFETY: the caller's contract.
+        unsafe { (*self.0.get()).assume_init_read() }
+    }
 }
+
+static GUARD_SLOT: GuardSlot = GuardSlot::new();
 
 #[::defmt::global_logger]
 struct Logger;
@@ -66,13 +101,18 @@ unsafe impl ::defmt::Logger for Logger {
         // Relabel the guard's borrow to `'static`; the underlying Mutex
         // lives in a `'static` OnceLock, so this is sound.
         let guard: MutexGuard<'static, Inner> = unsafe { core::mem::transmute(guard) };
-        unsafe { (*GUARD_SLOT.get()).write(guard) };
-        let Inner { encoder, decoder } = unsafe { guard_mut() };
+        // SAFETY: this thread holds the mutex, and the `release` before
+        // the mutex was last unlocked took its guard out.
+        unsafe { GUARD_SLOT.put(guard) };
+        // SAFETY: the guard is stored, and no `inner` reference is live.
+        let Inner { encoder, decoder } = unsafe { GUARD_SLOT.inner() };
         encoder.start_frame(|b| decoder.received(b));
     }
 
     unsafe fn write(bytes: &[u8]) {
-        let Inner { encoder, decoder } = unsafe { guard_mut() };
+        // SAFETY: defmt calls `write` between `acquire`, which stored the
+        // guard, and `release`; no earlier `inner` reference is live.
+        let Inner { encoder, decoder } = unsafe { GUARD_SLOT.inner() };
         encoder.write(bytes, |b| decoder.received(b));
     }
 
@@ -81,7 +121,8 @@ unsafe impl ::defmt::Logger for Logger {
     }
 
     unsafe fn release() {
-        let inner = unsafe { guard_mut() };
+        // SAFETY: as for `write`.
+        let inner = unsafe { GUARD_SLOT.inner() };
         {
             let Inner { encoder, decoder } = &mut *inner;
             encoder.end_frame(|b| decoder.received(b));
@@ -100,7 +141,8 @@ unsafe impl ::defmt::Logger for Logger {
                 Err(DecodeError::Malformed) => continue,
             }
         }
-        let guard = unsafe { (*GUARD_SLOT.get()).assume_init_read() };
+        // SAFETY: the guard is stored, and `inner` is not used past this.
+        let guard = unsafe { GUARD_SLOT.take() };
         drop(guard);
     }
 }

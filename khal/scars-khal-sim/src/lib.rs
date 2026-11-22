@@ -1,9 +1,8 @@
-#![feature(sync_unsafe_cell)]
 #![feature(linkage)]
 extern crate libc;
 extern crate std;
 
-use core::cell::SyncUnsafeCell;
+use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use core::sync::atomic::AtomicBool;
 use scars_khal::*;
@@ -29,8 +28,39 @@ pub use timer::{TIMER_FREQ_HZ, VirtualTimer};
 
 pub type HAL = Simulator;
 
-// Static HAL instance using SyncUnsafeCell directly
-static HAL: SyncUnsafeCell<MaybeUninit<Simulator>> = SyncUnsafeCell::new(MaybeUninit::uninit());
+/// The khal's instance: written in place by `Simulator::init`, read
+/// through `Simulator::instance`.
+struct Instance(UnsafeCell<MaybeUninit<Simulator>>);
+
+// SAFETY: the write through `as_uninit` happens once, before any `get`;
+// every later access is through the shared reference `get` returns.
+unsafe impl Sync for Instance where Simulator: Sync {}
+
+impl Instance {
+    const fn new() -> Instance {
+        Instance(UnsafeCell::new(MaybeUninit::uninit()))
+    }
+
+    /// The instance's storage, for its write in place.
+    ///
+    /// # Safety
+    /// Called once, before any `get`.
+    unsafe fn as_uninit(&self) -> *mut Simulator {
+        self.0.get().cast()
+    }
+
+    /// The instance.
+    ///
+    /// # Safety
+    /// Called after the write through `as_uninit`.
+    unsafe fn get(&self) -> &Simulator {
+        // SAFETY: the caller's contract: the instance is written, and
+        // nothing writes it again.
+        unsafe { (*self.0.get()).assume_init_ref() }
+    }
+}
+
+static HAL: Instance = Instance::new();
 
 pub struct Simulator {
     timer: VirtualTimer,
@@ -65,7 +95,9 @@ impl HardwareAbstractionLayer for Simulator {
 impl Simulator {
     /// The khal's instance. Any context once `init` has written it.
     fn instance() -> &'static Self {
-        unsafe { (&*HAL.get()).assume_init_ref() }
+        // SAFETY: `init` writes the instance ahead of `start_kernel`, and
+        // so before any context that calls this runs.
+        unsafe { HAL.get() }
     }
 
     /// Bring up the hardware the kernel takes and write the khal's
@@ -77,10 +109,10 @@ impl Simulator {
     unsafe fn init() {
         // Written field by field in place: the timer's thread takes the
         // timer's address.
-        let hal = HAL.get().cast::<Self>();
-        // SAFETY: the caller's contract: no reference to the instance
-        // exists yet.
+        // SAFETY: the caller's contract: `init` runs once, before any
+        // call of `instance`, so no reference to the instance exists.
         unsafe {
+            let hal = HAL.as_uninit();
             VirtualTimer::init(&raw mut (*hal).timer);
             (*hal).interrupt_controller = VirtualInterruptController::new();
             (*hal).service_call_pending = AtomicBool::new(false);

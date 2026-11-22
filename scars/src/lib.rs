@@ -86,7 +86,6 @@
 #![cfg_attr(test, no_main)]
 #![feature(custom_test_frameworks)]
 #![test_runner(scars_test::test_runner)]
-#![feature(sync_unsafe_cell)]
 #![feature(type_alias_impl_trait)]
 // `#[doc(fake_variadic)]` on the tuple impls, see `tuple`; rustdoc alone.
 #![cfg_attr(doc, feature(rustdoc_internals), allow(internal_features))]

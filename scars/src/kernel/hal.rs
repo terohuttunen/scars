@@ -1,5 +1,4 @@
 use crate::priority::InterruptPriority;
-use core::cell::SyncUnsafeCell;
 use core::mem::MaybeUninit;
 use scars_fault::FaultInfo;
 use scars_khal::*;

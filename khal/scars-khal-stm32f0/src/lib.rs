@@ -1,9 +1,6 @@
 #![no_std]
-#![feature(sync_unsafe_cell)]
 #![feature(linkage)]
 
-use core::cell::SyncUnsafeCell;
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use cortex_m_rt::entry;
 pub use defmt::println;
@@ -22,8 +19,6 @@ pub use stm32f0::stm32f0x1 as pac;
 pub use pac::{Interrupt, Peripherals};
 
 const PRIO_BITS: u8 = pac::NVIC_PRIO_BITS;
-
-static HAL: SyncUnsafeCell<MaybeUninit<STM32F0>> = SyncUnsafeCell::new(MaybeUninit::uninit());
 
 defmt::timestamp!("{=u32:us}", 0);
 
@@ -117,14 +112,12 @@ impl STM32F0 {
         // are reserved for user IRQs.
         init_kernel_priorities(&mut SCB);
 
-        unsafe {
-            // SAFETY: `init` alone reaches the static, and it runs
-            // once.
-            let hal = (*HAL.get()).write(STM32F0 {
-                _frequencies: frequencies,
-            });
+        let mut hal = STM32F0 {
+            _frequencies: frequencies,
+        };
+        hal.setup_clock();
 
-            hal.setup_clock();
+        unsafe {
             // SAFETY: TIM2 is the kernel alarm's line, in
             // `KERNEL_INTERRUPTS`, which no handler is attached to.
             <Self as InterruptController>::set_interrupt_priority(

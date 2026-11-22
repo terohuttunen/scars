@@ -1,9 +1,8 @@
 #![no_std]
-#![feature(sync_unsafe_cell)]
 #![feature(linkage)]
 use const_env::env_item;
 use core::arch::global_asm;
-use core::cell::SyncUnsafeCell;
+use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use defmt_semihosting as _;
@@ -18,8 +17,41 @@ global_asm!(include_str!("start.S"));
 // Re-export the PAC at crate root
 pub use e310x as pac;
 
-// Static HAL instance
-static HAL: SyncUnsafeCell<MaybeUninit<E310x>> = SyncUnsafeCell::new(MaybeUninit::uninit());
+/// The khal's instance: written by `E310x::init`, read through
+/// `E310x::instance`.
+struct Instance(UnsafeCell<MaybeUninit<E310x>>);
+
+// SAFETY: `write` runs once, before any `get`; every later access is
+// through the shared reference `get` returns.
+unsafe impl Sync for Instance where E310x: Sync {}
+
+impl Instance {
+    const fn new() -> Instance {
+        Instance(UnsafeCell::new(MaybeUninit::uninit()))
+    }
+
+    /// Write the instance.
+    ///
+    /// # Safety
+    /// Called once, before any `get`.
+    unsafe fn write(&self, hal: E310x) {
+        // SAFETY: the caller's contract: no reference to the instance
+        // exists.
+        unsafe { (*self.0.get()).write(hal) };
+    }
+
+    /// The instance.
+    ///
+    /// # Safety
+    /// Called after `write`.
+    unsafe fn get(&self) -> &E310x {
+        // SAFETY: the caller's contract: `write` initialized the instance,
+        // and nothing writes it again.
+        unsafe { (*self.0.get()).assume_init_ref() }
+    }
+}
+
+static HAL: Instance = Instance::new();
 
 pub struct E310x {
     clint: e310x::CLINT,
@@ -33,7 +65,9 @@ impl HardwareAbstractionLayer for E310x {
 impl E310x {
     /// The khal's instance. Any context once `init` has written it.
     fn instance() -> &'static Self {
-        unsafe { (&*HAL.get()).assume_init_ref() }
+        // SAFETY: `init` writes the instance ahead of `start_kernel`, and
+        // so before any context that calls this runs.
+        unsafe { HAL.get() }
     }
 
     /// Bring up the hardware the kernel takes and write the khal's
@@ -45,9 +79,9 @@ impl E310x {
     unsafe fn init() {
         unsafe {
             let e310x::Peripherals { PLIC, CLINT, .. } = e310x::Peripherals::steal();
-            // SAFETY: the caller's contract: no reference to the instance
-            // exists yet.
-            (*HAL.get()).write(E310x {
+            // SAFETY: the caller's contract: `init` runs once, before any
+            // call of `instance`.
+            HAL.write(E310x {
                 clint: CLINT,
                 plic: PLIC,
             });

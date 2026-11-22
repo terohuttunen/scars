@@ -7,10 +7,9 @@
 //! that the executor rejects the foreign thread at run time as well.
 #![no_std]
 #![no_main]
-#![feature(sync_unsafe_cell)]
 #![feature(type_alias_impl_trait)]
 
-use core::cell::SyncUnsafeCell;
+use core::cell::UnsafeCell;
 use core::future::Future;
 use core::mem::MaybeUninit;
 use scars::Stack;
@@ -35,10 +34,10 @@ static FOREIGN: Thread<FOREIGN_PRIORITY, ForeignF> = Thread::new("foreign");
 static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 
 /// The smuggling route: a `!Sync` handle in a static.
-struct Smuggled(SyncUnsafeCell<MaybeUninit<ThreadExecutorHandle>>);
+struct Smuggled(UnsafeCell<MaybeUninit<ThreadExecutorHandle>>);
 // SAFETY: written by OWNER before FOREIGN runs, read by FOREIGN alone.
 unsafe impl Sync for Smuggled {}
-static HANDLE: Smuggled = Smuggled(SyncUnsafeCell::new(MaybeUninit::uninit()));
+static HANDLE: Smuggled = Smuggled(UnsafeCell::new(MaybeUninit::uninit()));
 
 type TaskF = impl Future<Output = u32>;
 static POOL: TaskPool<TaskF, 1> = TaskPool::new();
