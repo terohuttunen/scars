@@ -164,8 +164,16 @@ unsafe impl Send for RawCeilingLock {}
 unsafe impl Sync for RawCeilingLock {}
 
 impl RawCeilingLock {
+    /// A lock at `ceiling_priority` on `core`. Panics for an interrupt
+    /// priority above `MAX_INTERRUPT_PRIORITY`, which no threshold
+    /// masks; in a constant, such as a static's initializer, that fails
+    /// to compile.
     #[cfg(feature = "raii-locks")]
     pub const fn new(ceiling_priority: Priority, core: CoreId) -> RawCeilingLock {
+        assert!(
+            ceiling_priority.is_supported(),
+            "Ceiling priority must be at most MAX_INTERRUPT_PRIORITY"
+        );
         RawCeilingLock {
             ceiling_priority,
             core,
