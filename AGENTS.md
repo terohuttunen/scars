@@ -2,9 +2,9 @@
 
 ## Overview
 
-SCARS is a Real-Time Operating System (RTOS) designed for hard real-time applications,
-inspired by the Ada Ravenscar profile. It provides fixed priority preemptive scheduling
-with a built-in async executor, supporting RISC-V, ARM Cortex-M, and a pthreads-based simulator.
+SCARS is a Real-Time Operating System (RTOS) designed for hard real-time applications.
+It provides fixed priority preemptive scheduling with a built-in async executor,
+supporting RISC-V, ARM Cortex-M, and a pthreads-based simulator.
 
 ## Build and Test Commands
 
