@@ -6,7 +6,6 @@
 //! Tested on STM32F429I-DISC1: LD3 on PG13, LD4 on PG14, button on PA0.
 #![no_std]
 #![no_main]
-#![feature(impl_trait_in_assoc_type)]
 #![feature(type_alias_impl_trait)]
 use scars::Priority;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};

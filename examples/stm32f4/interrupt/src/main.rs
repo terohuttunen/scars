@@ -3,15 +3,12 @@
 //! Tested on STM32F429I-DISC1 board.
 #![no_std]
 #![no_main]
-#![feature(impl_trait_in_assoc_type)]
 #![feature(type_alias_impl_trait)]
 use scars::Stack;
 use scars::events::Events;
-use scars::khal::{Interrupt, Peripherals, pac::EXTI};
+use scars::khal::{Interrupt, Peripherals};
 use scars::sync::CeilingChannel;
-use scars::task::{
-    self, EventHandlerExecutor, LocalExecutor, Sleep, WaitForEvents, task_pool::TaskPool,
-};
+use scars::task::{EventHandlerExecutor, LocalExecutor, Sleep, WaitForEvents, task_pool::TaskPool};
 use scars::thread::{Thread, ThreadFn};
 use scars::{
     Priority,

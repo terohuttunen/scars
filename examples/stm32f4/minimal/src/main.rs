@@ -3,12 +3,11 @@
 //! flash-size difference of the multi-threading machinery.
 #![no_std]
 #![no_main]
-#![feature(impl_trait_in_assoc_type)]
 #![feature(type_alias_impl_trait)]
 use scars::Priority;
 use scars::events::Events;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
-use scars::khal::{Interrupt, Peripherals, pac::EXTI};
+use scars::khal::{Interrupt, Peripherals};
 
 const EXTI0_INTERRUPT_PRIO: Priority = Priority::interrupt(1);
 const BUTTON_PRESSED: Events = 1 << 0;

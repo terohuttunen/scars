@@ -11,7 +11,6 @@
 //! Tested on STM32F429I-DISC1.
 #![no_std]
 #![no_main]
-#![feature(impl_trait_in_assoc_type)]
 #![feature(type_alias_impl_trait)]
 
 use core::arch::asm;
