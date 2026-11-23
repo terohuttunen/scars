@@ -341,6 +341,7 @@
 
 #![no_std]
 pub mod callbacks;
+pub mod clock;
 pub use aligned::*;
 pub use callbacks::KernelCallbacks;
 pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};

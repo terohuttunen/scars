@@ -1049,7 +1049,7 @@ execution-time = ["multithreading"]
 # `execution-time`; adds the per-thread budget state and the CPU-budget alarm
 # merging in the scheduler.
 execution-time-monitor = ["execution-time"]
-defmt = ["dep:defmt", "scars-fault/defmt"]
+defmt = ["dep:defmt", "scars-fault/defmt", "scars-khal/defmt"]
 display = ["scars-fault/display"]
 khal-e310x = [
     "dep:scars-khal-e310x",
