@@ -29,8 +29,8 @@ PAC's `Peripherals::take` run under it with interrupts masked.
 
 ## Clock and alarm
 
-TIM2 counts at `TIMER_FREQ_HZ`, 10 MHz, prescaled from the 90 MHz APB1
-timer clock. TIM2's update event is its trigger output, which TIM5 counts
+TIM2 counts at `TIMER_FREQ_HZ`, 10 MHz unless the build sets it,
+prescaled from the APB1 timer clock (90 MHz on the default clock tree). TIM2's update event is its trigger output, which TIM5 counts
 in external clock mode 1, so the two form a 64-bit counter in hardware.
 `clock_ticks` reads TIM5, TIM2 and TIM5 again, under the local lock, and
 repeats on a TIM5 change. The clock wraps after 2^64 ticks.
@@ -99,12 +99,22 @@ the code at the bottom, data, bss and the interrupt stack in the top
   (which includes `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m4"]` on `thumbv7em-none-eabihf`.
   `ram = true` (the F429) runs the tests from RAM.
-- **Clock tree.** `init` starts the 8 MHz HSE crystal oscillator and
-  runs SYSCLK at 180 MHz from the PLL (M = 8, N = 360, P = 2), with AHB at
-  180 MHz, APB1 at 45 MHz (its timers at 90 MHz) and APB2 at 90 MHz, at
-  voltage scale 1 with over-drive and 5 flash wait states, with the ART
-  accelerator's prefetch, instruction cache and data cache on. `init`
-  waits for HSE ready without bound, and takes every frequency from an
-  8 MHz HSE.
+- **Clock tree.** `init` first calls `_scars_configure_clocks`, which
+  brings up the clock tree and returns its `ClockFrequencies`. The
+  default, `configure_default_clocks`, starts the 8 MHz HSE crystal
+  oscillator and runs SYSCLK at 180 MHz from the PLL (M = 8, N = 360,
+  P = 2), with AHB at 180 MHz, APB1 at 45 MHz (its timers at 90 MHz) and
+  APB2 at 90 MHz, at voltage scale 1 with over-drive and 5 flash wait
+  states, with the ART accelerator's prefetch, instruction cache and data
+  cache on. It waits for HSE ready without bound. A board with another
+  oscillator or speed replaces it with a function under
+  `#[scars::configure_clocks]`, which owns RCC, PWR and FLASH, runs
+  before the kernel starts and reports the frequencies it set.
+- **Tick rate.** `SCARS_TIMER_FREQ_HZ` in the build environment (the
+  board manifest's `[env]`, or the application's `.cargo/config.toml`)
+  sets `TIMER_FREQ_HZ`; a value that is not a positive decimal number
+  fails to compile. `init` raises `ClockError::TimerClock` when the APB1
+  timer clock is not a multiple of it, or the divider is past TIM2's
+  16-bit prescaler.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault.

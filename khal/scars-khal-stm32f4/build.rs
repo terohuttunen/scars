@@ -30,6 +30,7 @@ fn main() {
     println!("cargo:rerun-if-changed=memory-f446.x");
     println!("cargo:rerun-if-changed=memory-f429-ram.x");
     println!("cargo:rerun-if-env-changed=SCARS_MEMORY");
+    println!("cargo:rerun-if-env-changed=SCARS_TIMER_FREQ_HZ");
     println!("cargo:rerun-if-changed=default.lds");
     println!("cargo:rerun-if-changed=build.rs");
 }

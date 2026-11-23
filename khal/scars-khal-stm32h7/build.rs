@@ -57,6 +57,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=SCARS_STM32H7_FLASH_ORIGIN");
     println!("cargo:rerun-if-env-changed=SCARS_STM32H7_FLASH_LENGTH");
     println!("cargo:rerun-if-env-changed=SCARS_MEMORY");
+    println!("cargo:rerun-if-env-changed=SCARS_TIMER_FREQ_HZ");
     println!("cargo:rerun-if-changed=default.lds");
     println!("cargo:rerun-if-changed=build.rs");
 }

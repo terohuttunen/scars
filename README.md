@@ -179,6 +179,30 @@ A closure type is named by a type alias, `type LowF = impl ThreadFn;`,
 defined by the function that attaches it through `#[define_opaque(LowF)]`.
 This needs `#![feature(type_alias_impl_trait)]`.
 
+### Clock configuration
+
+The khal brings up the clock tree before the kernel starts. On the
+STM32 and RP2350 khals a board replaces the default tree with a
+function under `#[scars::configure_clocks]`, which programs the clocks
+and returns the `ClockFrequencies` they run at; the khal derives the
+kernel timer's divider from them. `SCARS_TIMER_FREQ_HZ` in the build
+environment sets the kernel timer's tick rate, and a timer clock that
+does not divide to it raises `ClockError::TimerClock` at boot. Each
+khal's README lists its default tree.
+
+```rust
+#[scars::configure_clocks]
+fn clocks() -> scars::khal::ClockFrequencies {
+    // STM32F4: program RCC, PWR and FLASH for the board's oscillator
+    scars::khal::ClockFrequencies {
+        sysclk: 160_000_000,
+        hclk: 160_000_000,
+        pclk1: 40_000_000,
+        pclk1_timer: 80_000_000, // 8 × the default 10 MHz tick
+    }
+}
+```
+
 ## Priorities and execution contexts
 
 `Priority::thread(n)` and `Priority::interrupt(n)` name the two ranges.
@@ -735,7 +759,7 @@ cargo xtask bench --board sim
 | `scars-khal/` | The khal traits |
 | `scars-arch-cortex-m/`, `scars-arch-cortex-m0/`, `scars-arch-riscv/` | Architecture support: ARMv7-M and ARMv8-M, ARMv6-M, RV32 |
 | `khal/` | One khal crate per chip family, each with a README |
-| `scars-macros/` | `#[scars::init]`, `#[scars::idle_thread_hook]` and the trace attributes |
+| `scars-macros/` | `#[scars::init]`, `#[scars::idle_thread_hook]`, `#[scars::configure_clocks]` and the trace attributes |
 | `scars-fault/`, `scars-fault-macros/` | Fault reporting |
 | `scars-test/`, `scars-bench/` | The test and benchmark frameworks |
 | `boards/` | Board manifests |

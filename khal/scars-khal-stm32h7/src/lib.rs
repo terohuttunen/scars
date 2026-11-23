@@ -55,6 +55,9 @@ pub unsafe extern "C" fn __pre_init() {
     );
 }
 
+/// The frequencies of the clock tree `_scars_configure_clocks` brought
+/// up. `setup_clock` derives the kernel timer's prescaler from
+/// `pclk1_timer`.
 #[derive(Copy, Clone, Debug)]
 pub struct ClockFrequencies {
     pub sysclk: u32,
@@ -73,13 +76,18 @@ impl STM32H7 {
     /// which the H7 trigger map routes to TIM3's ITR1; TIM3 counts it
     /// in external clock mode 1. Neither of the 32-bit timers (TIM2,
     /// TIM5) has a trigger input from the other on the H7. The counter
-    /// wraps after 2^48 ticks.
+    /// wraps after 2^48 ticks. Raises `ClockError::TimerClock` when the
+    /// APB1 timer clock does not divide to `TIMER_FREQ_HZ` through TIM2's
+    /// 16-bit prescaler.
     fn setup_clock(&mut self) {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
 
-        let psc = (self.frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
-        tim2.psc().write(|w| unsafe { w.psc().bits(psc as u16) });
+        // TIM2 ticks at pclk1_timer / (PSC + 1).
+        let divider =
+            clock::timer_divider(self.frequencies.pclk1_timer as u64, TIMER_FREQ_HZ, 1 << 16);
+        tim2.psc()
+            .write(|w| unsafe { w.psc().bits((divider - 1) as u16) });
         tim2.egr().write(|w| w.ug().set_bit());
 
         tim2.cr2().modify(|_r, w| w.mms().update());
@@ -146,15 +154,12 @@ fn reset_core_state(syst: &mut SYST, nvic: &mut NVIC, scb: &mut SCB) {
     }
 }
 
-/// Drives the RCC to the clock tree the khal runs on, from any
-/// configuration a bootloader hands off. SYSCLK moves to the 64 MHz HSI
-/// with every domain and bus prescaler at /1, and PLL1-3 and HSE stop,
-/// a state valid at any voltage scale and flash latency. From there
-/// SYSCLK runs at 400 MHz from PLL1 on HSI (/4, x50, /2), at voltage
-/// scale 1, the highest frequency of both silicon revisions there: the
-/// AXI and AHB buses at 200 MHz with 2 flash wait states, the APB buses
-/// at 100 MHz, and the APB1 timers at 200 MHz.
-fn configure_clocks() -> ClockFrequencies {
+/// Drives the RCC from any configuration a bootloader hands off to the
+/// state `_scars_configure_clocks` starts from: SYSCLK on the 64 MHz HSI
+/// with every domain and bus prescaler at /1, PLL1-3 and HSE stopped, a
+/// state valid at any voltage scale and flash latency, and the Sleep-mode
+/// peripheral clock enables at their reset values.
+fn reset_clocks() {
     let rcc = unsafe { &*pac::RCC::ptr() };
 
     rcc.cr().modify(|_, w| w.hsion().on().hsidiv().div1());
@@ -187,7 +192,25 @@ fn configure_clocks() -> ClockFrequencies {
         rcc.apb3lpenr().write(|w| w.bits(0x0000_0048));
         rcc.apb4lpenr().write(|w| w.bits(0x0021_deaa));
     }
+}
 
+/// Bring up the clock tree and report its frequencies. `init` calls it
+/// before the kernel starts, from the state `reset_clocks` leaves: no
+/// kernel API is available. The default runs `configure_default_clocks`;
+/// an application replaces it for its board with a
+/// `#[scars::configure_clocks]` function, which exports this symbol.
+#[linkage = "weak"]
+#[unsafe(no_mangle)]
+pub fn _scars_configure_clocks() -> ClockFrequencies {
+    configure_default_clocks()
+}
+
+/// SYSCLK at 400 MHz from PLL1 on HSI (/4, x50, /2), at voltage scale 1
+/// on the LDO supply, the highest frequency of both silicon revisions
+/// there: the AXI and AHB buses at 200 MHz with 2 flash wait states, the
+/// APB buses at 100 MHz, and the APB1 timers at 200 MHz.
+pub fn configure_default_clocks() -> ClockFrequencies {
+    let rcc = unsafe { &*pac::RCC::ptr() };
     let pwr = unsafe { &*pac::PWR::ptr() };
     // The supply configuration, the LDO, is written once after power-on;
     // a bootloader's write locked it. The voltage scale changes only
@@ -279,7 +302,8 @@ impl STM32H7 {
         SCB.enable_icache();
         SCB.enable_dcache(&mut CPUID);
 
-        let frequencies = configure_clocks();
+        reset_clocks();
+        let frequencies = _scars_configure_clocks();
 
         let rcc = unsafe { &*pac::RCC::ptr() };
         // APB1 LOW enable register — H7 splits APB1 into low/high.
@@ -311,7 +335,14 @@ impl STM32H7 {
     }
 }
 
-pub const TIMER_FREQ_HZ: u64 = 1_000_000;
+/// The kernel timer's tick rate, which the kernel reads as
+/// `TICK_FREQ_HZ`. `SCARS_TIMER_FREQ_HZ` in the build environment, a board
+/// manifest's `[env]` or an application's `.cargo/config.toml`, replaces
+/// the default 1 MHz.
+pub const TIMER_FREQ_HZ: u64 = match option_env!("SCARS_TIMER_FREQ_HZ") {
+    Some(hz) => clock::parse_timer_freq_hz(hz),
+    None => 1_000_000,
+};
 
 pub struct InterruptClaim {
     interrupt_number: u8,

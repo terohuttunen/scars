@@ -33,6 +33,7 @@ fn main() {
 
     println!("cargo:rerun-if-env-changed=SCARS_RP2350_FLASH_LENGTH");
     println!("cargo:rerun-if-env-changed=SCARS_RP2350_RAM_LENGTH");
+    println!("cargo:rerun-if-env-changed=SCARS_TIMER_FREQ_HZ");
     println!("cargo:rerun-if-changed=default.lds");
     println!("cargo:rerun-if-changed=build.rs");
 }

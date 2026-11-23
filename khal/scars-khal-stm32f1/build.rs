@@ -22,5 +22,6 @@ fn main() {
 
     println!("cargo:rerun-if-changed=memory-f103rb.x");
     println!("cargo:rerun-if-changed=default.lds");
+    println!("cargo:rerun-if-env-changed=SCARS_TIMER_FREQ_HZ");
     println!("cargo:rerun-if-changed=build.rs");
 }

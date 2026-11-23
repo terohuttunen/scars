@@ -11,7 +11,7 @@ handlers and event handlers.
 | Resource | Use |
 | --- | --- |
 | TIMER0 | The monotonic clock, 64-bit, taken out of reset through RESETS at `init` |
-| TICKS `TIMER0` generator | TIMER0's 1 MHz tick, from `clk_ref` |
+| TICKS `TIMER0` generator | TIMER0's `TIMER_FREQ_HZ` tick, from `clk_ref` |
 | TIMER0 ALARM0, `TIMER0_IRQ_0` | Core 0's kernel alarm, at SCARS priority 0 in core 0's NVIC |
 | TIMER0 ALARM1, `TIMER0_IRQ_1` | Core 1's kernel alarm, at SCARS priority 0 in core 1's NVIC |
 | SIO doorbells, `SIO_IRQ_BELL` | The cross-core service call, and core 1's exit through core 0, at SCARS priority 0 in each core's NVIC. The kernel owns every doorbell bit of both cores |
@@ -34,8 +34,9 @@ handlers and event handlers.
 
 ## Clock and alarm
 
-TIMER0 counts at `TIMER_FREQ_HZ`, 1 MHz: the TICKS generator divides
-`clk_ref`, which the khal takes to be 12 MHz, by 12. The
+TIMER0 counts at `TIMER_FREQ_HZ`, 1 MHz unless the build sets it: the
+TICKS generator divides `clk_ref` (12 MHz on the default clock tree) by
+`clk_ref / TIMER_FREQ_HZ`. The
 counter is 64-bit in hardware; `clock_ticks` reads `TIMERAWH`, `TIMERAWL`
 and `TIMERAWH` again, and repeats on a change of the high word. It wraps
 after 2^64 ticks.
@@ -91,9 +92,6 @@ parks core 1 with interrupts disabled.
 - **Interrupt masking and the clock.** The counter is 64-bit in
   hardware: masking interrupts for any length leaves `clock_ticks`
   correct. The kernel alarm runs once the masking ends.
-- **System clock.** `init` leaves the clocks in the state the boot ROM
-  hands off, `clk_sys` on the ring oscillator, and takes `clk_ref` to be
-  the 12 MHz crystal oscillator.
 - **RAM images.** probe-rs halts every core when it attaches and starts
   core 0 alone at a RAM image, and core 0's `init` waits for core 1's
   handshake without bound: the RP2350 boards run their tests from
@@ -140,6 +138,19 @@ rustflags. The link fails when the two stacks overlap `.bss`, `.data` or
   `thumbv8m.main-none-eabihf`. A board with more flash or RAM sets
   `SCARS_RP2350_FLASH_LENGTH` or `SCARS_RP2350_RAM_LENGTH` in `[env]`;
   `fruit-jam` sets 16 MiB of flash.
+- **Clock tree.** `init` first calls `_scars_configure_clocks`, before
+  core 1 starts, which brings up the clock tree and returns its
+  `ClockFrequencies`. The default, `configure_default_clocks`, leaves
+  the clocks in the state the boot ROM hands off, `clk_sys` on the ring
+  oscillator, and reports `clk_ref` as the 12 MHz crystal oscillator. A
+  board with another crystal or speed replaces it with a function under
+  `#[scars::configure_clocks]`, which owns CLOCKS, XOSC and the PLLs,
+  runs before the kernel starts and reports the `clk_ref` it set.
+- **Tick rate.** `SCARS_TIMER_FREQ_HZ` in the build environment (the
+  board manifest's `[env]`, or the application's `.cargo/config.toml`)
+  sets `TIMER_FREQ_HZ`; a value that is not a positive decimal number
+  fails to compile. `init` raises `ClockError::TimerClock` when `clk_ref`
+  is not a multiple of it, or the divider is past the TICKS generator's 9-bit `CYCLES`, 511.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault. `fruit-jam`'s 3-pin debug connector has
   no reset line, and its runner omits `--connect-under-reset`.

@@ -27,8 +27,8 @@ fn defmt_panic() -> ! {
     scars_arch_cortex_m::on_exit(1)
 }
 
-/// Resulting clock frequencies after `configure_default_clocks` runs.
-/// `setup_clock` derives the kernel timer's prescaler from
+/// The frequencies of the clock tree `_scars_configure_clocks` brought
+/// up. `setup_clock` derives the kernel timer's prescaler from
 /// `pclk1_timer`.
 #[derive(Copy, Clone, Debug)]
 pub struct ClockFrequencies {
@@ -45,17 +45,17 @@ pub struct STM32F4 {
 
 impl STM32F4 {
     /// Set up TIM2 + TIM5 chained as a 64-bit monotonic clock at
-    /// `TIMER_FREQ_HZ` Hz. Both timers are 32-bit on STM32F4.
+    /// `TIMER_FREQ_HZ` Hz. Both timers are 32-bit on STM32F4. Raises
+    /// `ClockError::TimerClock` when the APB1 timer clock does not divide
+    /// to `TIMER_FREQ_HZ` through TIM2's 16-bit prescaler.
     fn setup_clock(&mut self) {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim5 = unsafe { &*pac::TIM5::ptr() };
 
-        // Prescaler for low-word timer TIM2 targeting 10MHz timer tick.
-        // tick = pclk1_timer / (PSC + 1). With pclk1_timer = 90 MHz and
-        // PSC = 8 → 10 MHz tick. Computed once at boot from the actual
-        // pclk1_timer to keep the math truthful if clocks ever change.
-        let psc = (self.frequencies.pclk1_timer / TIMER_FREQ_HZ as u32) - 1;
-        tim2.psc().write(|w| w.psc().set(psc as u16));
+        // TIM2 ticks at pclk1_timer / (PSC + 1).
+        let divider =
+            clock::timer_divider(self.frequencies.pclk1_timer as u64, TIMER_FREQ_HZ, 1 << 16);
+        tim2.psc().write(|w| w.psc().set((divider - 1) as u16));
 
         // Auto-reload is 0xffff_ffff by default.
         tim2.egr().write(|w| w.ug().set_bit());
@@ -82,11 +82,22 @@ impl STM32F4 {
     }
 }
 
-/// Default clock configuration matching the previous `stm32f4xx-hal`
-/// `Config::hse(8.MHz()).sysclk(180.MHz())` path:
-/// 8 MHz HSE → PLL ×360/8/2 → 180 MHz sysclk, AHB/1, APB1/4, APB2/2,
-/// VOS scale 1 + over-drive, FLASH 5 wait states.
-fn configure_default_clocks() -> ClockFrequencies {
+/// Bring up the clock tree and report its frequencies. `init` calls it
+/// first, before the kernel starts: no kernel API is available. The
+/// default runs `configure_default_clocks`; an application replaces it
+/// for its board with a `#[scars::configure_clocks]` function, which
+/// exports this symbol.
+#[linkage = "weak"]
+#[unsafe(no_mangle)]
+pub fn _scars_configure_clocks() -> ClockFrequencies {
+    configure_default_clocks()
+}
+
+/// The clock tree of an 8 MHz HSE crystal: PLL ×360/8/2 → 180 MHz
+/// SYSCLK, AHB /1, APB1 /4 (45 MHz, timers 90 MHz), APB2 /2, voltage
+/// scale 1 with over-drive, 5 flash wait states and the ART accelerator
+/// on. Waits for HSE ready without bound.
+pub fn configure_default_clocks() -> ClockFrequencies {
     let rcc = unsafe { &*pac::RCC::ptr() };
     let pwr = unsafe { &*pac::PWR::ptr() };
     let flash = unsafe { &*pac::FLASH::ptr() };
@@ -163,7 +174,7 @@ impl STM32F4 {
     unsafe fn init() {
         let cortex_m::Peripherals { mut SCB, .. } = unsafe { cortex_m::Peripherals::steal() };
 
-        let frequencies = configure_default_clocks();
+        let frequencies = _scars_configure_clocks();
 
         let rcc = unsafe { &*pac::RCC::ptr() };
         // Enable TIM2 and TIM5 on APB1.
@@ -189,7 +200,14 @@ impl STM32F4 {
     }
 }
 
-pub const TIMER_FREQ_HZ: u64 = 10_000_000;
+/// The kernel timer's tick rate, which the kernel reads as
+/// `TICK_FREQ_HZ`. `SCARS_TIMER_FREQ_HZ` in the build environment, a board
+/// manifest's `[env]` or an application's `.cargo/config.toml`, replaces
+/// the default 10 MHz.
+pub const TIMER_FREQ_HZ: u64 = match option_env!("SCARS_TIMER_FREQ_HZ") {
+    Some(hz) => clock::parse_timer_freq_hz(hz),
+    None => 10_000_000,
+};
 
 pub struct InterruptClaim {
     interrupt_number: u8,

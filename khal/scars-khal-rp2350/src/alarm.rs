@@ -22,9 +22,15 @@ use scars_khal::{AlarmClockController, InterruptController};
 
 use crate::{RP2350, pac, sio_cpuid};
 
-/// TIMER0 tick frequency in Hz; `setup_clock` programs the TICKS
-/// divider to deliver this rate from `clk_ref`.
-pub const TIMER_FREQ_HZ: u64 = 1_000_000;
+/// TIMER0's tick rate, which the kernel reads as `TICK_FREQ_HZ`;
+/// `setup_clock` programs the TICKS divider to deliver it from `clk_ref`.
+/// `SCARS_TIMER_FREQ_HZ` in the build environment, a board manifest's
+/// `[env]` or an application's `.cargo/config.toml`, replaces the
+/// default 1 MHz.
+pub const TIMER_FREQ_HZ: u64 = match option_env!("SCARS_TIMER_FREQ_HZ") {
+    Some(hz) => scars_khal::clock::parse_timer_freq_hz(hz),
+    None => 1_000_000,
+};
 
 /// Software half of the 64-bit ALARM_N compare. ALARM_N only matches
 /// the low 32 bits of TIMER0, so the ISR re-checks the high half

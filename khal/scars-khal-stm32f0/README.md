@@ -26,8 +26,8 @@ run under it with interrupts masked.
 
 ## Clock and alarm
 
-TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 8 MHz APB
-timer clock. TIM2's update event is its trigger output, which TIM3 takes
+TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz unless the build sets it,
+prescaled from the APB timer clock (8 MHz on the default clock tree). TIM2's update event is its trigger output, which TIM3 takes
 on ITR1 and counts in external clock mode 1: the two form a 48-bit
 counter in hardware. `clock_ticks` reads TIM3, TIM2 and TIM3 again, and
 repeats on a TIM3 change. The clock wraps to 0 after 2^48 ticks, about
@@ -95,7 +95,17 @@ image layout.
   `[linker] script = "khal/scars-khal-stm32f0/default.lds"` (which
   includes `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m0"]` on `thumbv6m-none-eabi`.
-- **Clock tree.** `init` leaves the chip on its reset clock, the 8 MHz
-  HSI without the PLL: SYSCLK, AHB and APB at 8 MHz.
+- **Clock tree.** `init` first calls `_scars_configure_clocks`, which
+  brings up the clock tree and returns its `ClockFrequencies`. The
+  default, `configure_default_clocks`, leaves the chip on its reset
+  clock, the 8 MHz HSI without the PLL: SYSCLK, AHB and APB at 8 MHz. A
+  board with another oscillator or speed replaces it with a function
+  under `#[scars::configure_clocks]`, which owns RCC and FLASH, runs
+  before the kernel starts and reports the frequencies it set.
+- **Tick rate.** `SCARS_TIMER_FREQ_HZ` in the build environment (the
+  board manifest's `[env]`, or the application's `.cargo/config.toml`)
+  sets `TIMER_FREQ_HZ`; a value that is not a positive decimal number
+  fails to compile. `init` raises `ClockError::TimerClock` when the APB timer clock
+  is not a multiple of it, or the divider is past TIM2's 16-bit prescaler.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault.

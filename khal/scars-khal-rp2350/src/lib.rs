@@ -64,12 +64,11 @@ static IMAGE_DEF: [u32; 5] = [
     0xab12_3579, // BLOCK_MARKER_END
 ];
 
+/// The frequencies of the clock tree `_scars_configure_clocks` brought
+/// up. `setup_clock` derives the TICKS divider from `clk_ref`.
 #[derive(Copy, Clone, Debug)]
 pub struct ClockFrequencies {
-    /// Reference clock feeding the TICKS divider. The RP2350 boot ROM
-    /// starts XOSC at 12 MHz before handing control to user code for
-    /// IMAGE_DEF-tagged secure images, so we treat clk_ref = 12 MHz as
-    /// the bring-up baseline.
+    /// The reference clock feeding the TICKS divider.
     pub clk_ref: u32,
 }
 
@@ -77,11 +76,20 @@ pub struct RP2350 {
     frequencies: ClockFrequencies,
 }
 
-/// Leaves system clocks at their post-bootrom state — clk_ref on XOSC
-/// at 12 MHz, clk_sys on ROSC — and drives TIMER0 from the 1 MHz tick
-/// produced by the TICKS divider. Replace this function to bring the
-/// chip up at 150 MHz from the PLL.
-fn configure_default_clocks() -> ClockFrequencies {
+/// Bring up the clock tree and report its frequencies. `init` calls it
+/// before the kernel starts and before core 1 runs: no kernel API is
+/// available. The default runs `configure_default_clocks`; an
+/// application replaces it for its board with a
+/// `#[scars::configure_clocks]` function, which exports this symbol.
+#[linkage = "weak"]
+#[unsafe(no_mangle)]
+pub fn _scars_configure_clocks() -> ClockFrequencies {
+    configure_default_clocks()
+}
+
+/// The clock tree the boot ROM hands off for an IMAGE_DEF-tagged secure
+/// image: clk_ref on the 12 MHz XOSC, clk_sys on ROSC.
+pub fn configure_default_clocks() -> ClockFrequencies {
     ClockFrequencies {
         clk_ref: 12_000_000,
     }
@@ -89,9 +97,11 @@ fn configure_default_clocks() -> ClockFrequencies {
 
 impl RP2350 {
     /// Bring TIMER0 out of reset and program the TICKS divider so the
-    /// counter increments at 1 MHz. CYCLES is the number of clk_ref
-    /// cycles per tick, so for clk_ref = 12 MHz, CYCLES = 12.
+    /// counter increments at `TIMER_FREQ_HZ`. CYCLES is the number of
+    /// clk_ref cycles per tick. Raises `ClockError::TimerClock` when
+    /// clk_ref does not divide to `TIMER_FREQ_HZ` within CYCLES' 9 bits.
     fn setup_clock(&mut self) {
+        let cycles = clock::timer_divider(self.frequencies.clk_ref as u64, TIMER_FREQ_HZ, 511);
         let resets = unsafe { &*pac::RESETS::ptr() };
         resets.reset().modify(|_, w| w.timer0().clear_bit());
         while resets.reset_done().read().timer0().bit_is_clear() {}
@@ -101,7 +111,7 @@ impl RP2350 {
         timer0_ticks.ctrl().write(|w| w.enable().clear_bit());
         timer0_ticks
             .cycles()
-            .write(|w| unsafe { w.bits(self.frequencies.clk_ref / TIMER_FREQ_HZ as u32) });
+            .write(|w| unsafe { w.bits(cycles as u32) });
         timer0_ticks.ctrl().write(|w| w.enable().set_bit());
 
         let timer = unsafe { &*pac::TIMER0::ptr() };
@@ -128,7 +138,7 @@ impl RP2350 {
         // Before `launch_core1`, which starts the other core's atomics.
         global_lock::enable_global_exclusives();
 
-        let frequencies = configure_default_clocks();
+        let frequencies = _scars_configure_clocks();
 
         nvic::enable(pac::Interrupt::TIMER0_IRQ_0 as u16);
         init_pendsv_priority(&mut SCB);

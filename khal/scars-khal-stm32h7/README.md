@@ -30,8 +30,8 @@ under it with interrupts masked.
 
 ## Clock and alarm
 
-TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 200 MHz APB1
-timer clock. TIM2's update event is its trigger output, which the H7
+TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz unless the build sets it,
+prescaled from the APB1 timer clock (200 MHz on the default clock tree). TIM2's update event is its trigger output, which the H7
 trigger map routes to TIM3's ITR1, and TIM3 counts it in external clock
 mode 1: the two form a 48-bit counter in hardware. `clock_ticks` reads
 TIM3, TIM2 and TIM3 again, under the local lock, and repeats on a TIM3
@@ -131,11 +131,23 @@ kernel runs on, whatever a resident bootloader left:
   image behind it; `cube-orange` sets `0x08020000` and `1920K`.
 - **Clock tree.** `init` moves SYSCLK to the 64 MHz HSI with every
   prescaler at /1 and stops PLL1 to PLL3 and the HSE, whatever a
-  bootloader left. It writes the LDO supply configuration where no
-  earlier write locked it, sets voltage scale 1 and 2 flash wait states,
-  and runs SYSCLK at 400 MHz from PLL1 on HSI (/4, x50, /2): the core at
-  400 MHz, the AXI and AHB buses at 200 MHz, the APB buses at 100 MHz
-  and the APB1 timers at 200 MHz. 400 MHz is the highest SYSCLK at
-  voltage scale 1 on both silicon revisions. The HSE is not used.
+  bootloader left, and then calls `_scars_configure_clocks`, which
+  brings up the clock tree from there and returns its
+  `ClockFrequencies`. The default, `configure_default_clocks`, writes the
+  LDO supply configuration where no earlier write locked it, sets
+  voltage scale 1 and 2 flash wait states, and runs SYSCLK at 400 MHz
+  from PLL1 on HSI (/4, x50, /2): the core at 400 MHz, the AXI and AHB
+  buses at 200 MHz, the APB buses at 100 MHz and the APB1 timers at
+  200 MHz. 400 MHz is the highest SYSCLK at voltage scale 1 on both
+  silicon revisions. The HSE is not used. A board with another
+  oscillator, supply or speed replaces it with a function under
+  `#[scars::configure_clocks]`, which owns RCC, PWR and FLASH, runs
+  before the kernel starts and reports the frequencies it set. The
+  supply configuration takes one write after power-on.
+- **Tick rate.** `SCARS_TIMER_FREQ_HZ` in the build environment (the
+  board manifest's `[env]`, or the application's `.cargo/config.toml`)
+  sets `TIMER_FREQ_HZ`; a value that is not a positive decimal number
+  fails to compile. `init` raises `ClockError::TimerClock` when the APB1 timer clock
+  is not a multiple of it, or the divider is past TIM2's 16-bit prescaler.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault.

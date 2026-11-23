@@ -30,8 +30,8 @@ with interrupts masked.
 
 ## Clock and alarm
 
-TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz, prescaled from the 64 MHz APB1
-timer clock. The update events of TIM2 and TIM3 are their trigger
+TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz unless the build sets it,
+prescaled from the APB1 timer clock (64 MHz on the default clock tree). The update events of TIM2 and TIM3 are their trigger
 outputs, which TIM3 takes on ITR1 and TIM4 on ITR2, each counting them
 in external clock mode 1: the three form a 48-bit counter in hardware.
 `clock_ticks` reads TIM4, TIM3, TIM2, then TIM3 and TIM4 again, and
@@ -95,9 +95,20 @@ image layout.
   `[linker] script = "khal/scars-khal-stm32f1/default.lds"` (which
   includes `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m3"]` on `thumbv7m-none-eabi`.
-- **Clock tree.** `init` runs SYSCLK at 64 MHz from the PLL on HSI/2
-  (×16), with AHB at 64 MHz, APB1 at 32 MHz (its timers at 64 MHz) and
-  APB2 at 64 MHz, 2 flash wait states and the prefetch buffer on. The HSE
-  is not used, whatever the board's solder-bridge configuration.
+- **Clock tree.** `init` first calls `_scars_configure_clocks`, which
+  brings up the clock tree and returns its `ClockFrequencies`. The
+  default, `configure_default_clocks`, runs SYSCLK at 64 MHz from the
+  PLL on HSI/2 (×16), with AHB at 64 MHz, APB1 at 32 MHz (its timers at
+  64 MHz) and APB2 at 64 MHz, 2 flash wait states and the prefetch buffer
+  on. The HSE is not used, whatever the board's solder-bridge
+  configuration. A board with another oscillator or speed replaces it
+  with a function under `#[scars::configure_clocks]`, which owns RCC and
+  FLASH, runs before the kernel starts and reports the frequencies it
+  set.
+- **Tick rate.** `SCARS_TIMER_FREQ_HZ` in the build environment (the
+  board manifest's `[env]`, or the application's `.cargo/config.toml`)
+  sets `TIMER_FREQ_HZ`; a value that is not a positive decimal number
+  fails to compile. `init` raises `ClockError::TimerClock` when the APB1 timer clock
+  is not a multiple of it, or the divider is past TIM2's 16-bit prescaler.
 - **Debug probe.** The probe-rs runner passes `--no-catch-hardfault`, so
   the kernel reports a HardFault.
