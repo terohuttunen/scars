@@ -213,6 +213,31 @@ pub fn idle_thread_hook(args: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
+/// Install the annotated `fn() -> scars::khal::ClockFrequencies` as the
+/// khal's clock bring-up for the board, in place of its default. The
+/// khal's `init` calls it before the kernel starts, and derives the
+/// kernel timer's prescaler from the frequencies it returns. A khal
+/// without a clock hook fails to compile.
+#[proc_macro_attribute]
+pub fn configure_clocks(_args: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as ItemFn);
+
+    let attrs = &item.attrs;
+    let vis = &item.vis;
+    let sig = &item.sig;
+    let body = &item.body;
+    let ident = &sig.ident;
+
+    quote! {
+        #[unsafe(export_name = "_scars_configure_clocks")]
+        #(#attrs)* #vis #sig { #body }
+
+        const _: fn() -> ::scars::khal::ClockFrequencies = #ident;
+        const _: fn() -> ::scars::khal::ClockFrequencies = ::scars::khal::_scars_configure_clocks;
+    }
+    .into()
+}
+
 #[proc_macro_attribute]
 pub fn trace_thread_new(_args: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as ItemFn);
