@@ -7,6 +7,7 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::fault::RuntimeError;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::prelude::*;
 use scars::set_fault_hook;
@@ -40,7 +41,10 @@ fn init() {
         scars_test::test_succeed()
     };
     PRIORITY_BEFORE.store(priority(line), Ordering::Relaxed);
-    set_fault_hook(|_| {
+    set_fault_hook(|info| {
+        if info.error.code() != RuntimeError::INTERRUPT_RESERVED {
+            scars_test::expect_fault(info, RuntimeError::INTERRUPT_RESERVED)
+        }
         let line = kernel_line().unwrap();
         if priority(line) == PRIORITY_BEFORE.load(Ordering::Relaxed) {
             scars_test::test_succeed()

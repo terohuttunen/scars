@@ -7,6 +7,7 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::fault::RuntimeError;
 use scars::local::LocalExecutor;
 use scars::prelude::*;
 use scars::set_fault_hook;
@@ -48,7 +49,9 @@ fn starter() -> StarterF {
 
 #[scars::init]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| {
+        scars_test::expect_fault(info, RuntimeError::LOCK_HELD_AT_HANDLER_RETURN)
+    });
 
     let executor = EXECUTOR.init().build().handle();
     let _ = executor.spawn(STARTER_POOL.alloc().unwrap().attach(starter));

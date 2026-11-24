@@ -9,6 +9,7 @@
 
 use core::future::Future;
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::task::{JoinHandle, ThreadExecutor, task_pool::TaskPool};
@@ -39,7 +40,9 @@ fn awaiter(mut join: JoinHandle<u32>) -> AwaiterF {
             scars_test::test_fail()
         }
 
-        set_fault_hook(|_| scars_test::test_succeed());
+        set_fault_hook(|info| {
+            scars_test::expect_fault(info, RuntimeError::POLLED_AFTER_COMPLETION)
+        });
         // The output is taken: must raise PolledAfterCompletion.
         let _ = (&mut join).await;
         scars_test::test_fail()

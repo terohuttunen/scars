@@ -1,11 +1,12 @@
 //! A runtime error raised with interrupts disabled reaches the fault
 //! path as that runtime error. `init` locks an `InterruptLock` twice,
 //! which raises `LockAlreadyHeld` while the first lock holds interrupts
-//! disabled. The fault hook tells a runtime error, which carries the
-//! location that raised it, from a hardware fault, which carries none.
+//! disabled. The expected fault ends the test successfully, and a return
+//! from the second lock fails it.
 #![no_std]
 #![no_main]
 
+use scars::fault::RuntimeError;
 use scars::set_fault_hook;
 use scars::sync::InterruptLock;
 
@@ -13,13 +14,7 @@ static LOCK: InterruptLock = InterruptLock::new();
 
 #[scars::init]
 fn init() {
-    set_fault_hook(|info| {
-        if info.location.is_some() {
-            scars_test::test_succeed()
-        } else {
-            scars_test::test_fail()
-        }
-    });
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::LOCK_ALREADY_HELD));
 
     let _outer = LOCK.lock();
     let _inner = LOCK.lock();

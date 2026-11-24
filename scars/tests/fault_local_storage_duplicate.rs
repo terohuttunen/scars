@@ -6,6 +6,7 @@
 #![no_std]
 #![no_main]
 
+use scars::fault::RuntimeError;
 use scars::local::{ConstLocalCell, LocalStorage};
 use scars::set_fault_hook;
 
@@ -18,7 +19,7 @@ static SECOND: ConstLocalCell<Tag> = ConstLocalCell::new(Tag(2));
 fn init() {
     LocalStorage::put_take(&FIRST);
 
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::LOCAL_STORAGE_DUPLICATE));
     // The storage holds a `Tag`: must raise LocalStorageDuplicate.
     LocalStorage::put_take(&SECOND);
     scars_test::test_fail()

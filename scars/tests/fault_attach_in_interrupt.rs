@@ -11,6 +11,7 @@
 
 use scars::Events;
 use scars::events::{EventHandler, EventHandlerFn};
+use scars::fault::RuntimeError;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::prelude::*;
 use scars::set_fault_hook;
@@ -37,7 +38,7 @@ fn attach_late() {
 #[scars::init]
 #[define_opaque(HandlerF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::NOT_IN_THREAD));
 
     let sender = HANDLER
         .init()

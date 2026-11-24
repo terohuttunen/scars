@@ -10,6 +10,7 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::Mutex;
@@ -50,7 +51,9 @@ static CHECKER: Thread<{ Priority::thread(5) }, CheckerF> = Thread::new("checker
 #[scars::init]
 #[define_opaque(ContenderF, CheckerF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| {
+        scars_test::expect_fault(info, RuntimeError::IDLE_THREAD_INHERITANCE_LOCK)
+    });
     let start = Instant::now();
     START.store(start.as_ticks(), Ordering::SeqCst);
 

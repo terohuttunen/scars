@@ -7,6 +7,7 @@
 #![feature(type_alias_impl_trait)]
 
 use core::future::Future;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::{AsyncCondvar, AsyncMutex};
@@ -50,7 +51,7 @@ fn waiter(guard: scars::sync::AsyncMutexGuard<'static, u32>) -> WaiterF {
 
 #[scars::init]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::WRONG_EXECUTOR));
 
     let binder_executor = BINDER_EXECUTOR.init().build();
     let waiter_executor = WAITER_EXECUTOR.init().build().handle();

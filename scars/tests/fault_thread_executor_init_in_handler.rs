@@ -7,6 +7,7 @@
 #![feature(type_alias_impl_trait)]
 
 use core::future::Future;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::task::{EventHandlerExecutor, ThreadExecutor, task_pool::TaskPool};
@@ -28,7 +29,7 @@ fn claimer() -> ClaimerF {
 
 #[scars::init]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::NOT_IN_THREAD));
 
     let executor = EXECUTOR.init().build();
     let _ = executor.spawn(CLAIMERS.alloc().unwrap().attach(claimer));

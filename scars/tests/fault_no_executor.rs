@@ -5,6 +5,7 @@
 #![no_std]
 #![no_main]
 
+use scars::fault::RuntimeError;
 use scars::local::LocalExecutor;
 use scars::set_fault_hook;
 
@@ -14,7 +15,7 @@ fn init() {
         scars_test::test_fail()
     }
 
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::NO_EXECUTOR));
     // No executor in the idle thread: must raise NoExecutor.
     let _ = LocalExecutor::priority();
     scars_test::test_fail()

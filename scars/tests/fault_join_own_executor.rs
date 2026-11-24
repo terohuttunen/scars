@@ -9,6 +9,7 @@
 
 use core::future::Future;
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::task::{Sleep, ThreadExecutor, task_pool::TaskPool};
@@ -38,7 +39,7 @@ fn task() -> TaskF {
 #[scars::init]
 #[define_opaque(RunnerF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::JOIN_OWN_EXECUTOR));
 
     RUNNER
         .init(RUNNER_STACK.init())

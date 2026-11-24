@@ -6,6 +6,7 @@
 #![no_main]
 #![feature(type_alias_impl_trait)]
 
+use scars::fault::RuntimeError;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::prelude::*;
 use scars::set_fault_hook;
@@ -29,7 +30,7 @@ fn init() {
 
     // A fault from the first attach fails the test: the hook is not yet
     // armed.
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::INTERRUPT_ALREADY_ATTACHED));
 
     let _ = SECOND.init(LINE).attach(|| {});
     scars_test::test_fail()

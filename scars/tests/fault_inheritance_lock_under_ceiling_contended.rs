@@ -12,6 +12,7 @@
 
 use core::pin::Pin;
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::{CeilingLock, Mutex};
@@ -38,7 +39,9 @@ static CHECKER: Thread<{ Priority::thread(5) }, CheckerF> = Thread::new("checker
 #[scars::init]
 #[define_opaque(OwnerF, WaiterF, CheckerF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| {
+        scars_test::expect_fault(info, RuntimeError::INHERITANCE_LOCK_UNDER_CEILING)
+    });
     let start = Instant::now();
 
     OWNER

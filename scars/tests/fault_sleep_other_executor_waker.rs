@@ -2,9 +2,8 @@
 //! another context raises `WrongWaker`. A thread parks a task on its
 //! executor and waits in `block_on`; a task on a second thread's
 //! executor polls a pending `Sleep` with the parked task's waker. The
-//! fault hook tells a runtime error, which carries the location that
-//! raised it, from a hardware fault, which carries none; a return from
-//! the poll fails the test.
+//! expected fault ends the test successfully, and a return from the poll
+//! fails it.
 #![no_std]
 #![no_main]
 #![feature(type_alias_impl_trait)]
@@ -13,6 +12,7 @@ use core::future::{Future, Pending};
 use core::pin::pin;
 use core::task::{Context, Waker};
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::OnceLock;
@@ -56,13 +56,7 @@ fn sleeper(waker: &'static Waker) -> SleeperF {
 #[scars::init]
 #[define_opaque(ParkerF, SleeperThreadF)]
 fn init() {
-    set_fault_hook(|info| {
-        if info.location.is_some() {
-            scars_test::test_succeed()
-        } else {
-            scars_test::test_fail()
-        }
-    });
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::WRONG_WAKER));
 
     PARKER
         .init(PARKER_STACK.init())

@@ -7,6 +7,7 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
 use scars::prelude::*;
@@ -26,7 +27,7 @@ static THREAD: Thread<THREAD_PRIORITY, ThreadF> = Thread::new("thread");
 #[scars::init]
 #[define_opaque(ThreadF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::INTERRUPT_NOT_ATTACHED));
 
     THREAD
         .init(STACK.init())

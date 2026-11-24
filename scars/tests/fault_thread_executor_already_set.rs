@@ -7,6 +7,7 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::task::ThreadExecutor;
@@ -28,7 +29,9 @@ fn init() {
         .attach(|| {
             let _first = FIRST.init().build();
 
-            set_fault_hook(|_| scars_test::test_succeed());
+            set_fault_hook(|info| {
+                scars_test::expect_fault(info, RuntimeError::THREAD_EXECUTOR_ALREADY_SET)
+            });
             // The thread polls FIRST: must raise ThreadExecutorAlreadySet.
             let _second = SECOND.init();
             scars_test::test_fail()

@@ -5,6 +5,7 @@
 #![no_std]
 #![no_main]
 
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::CeilingLock;
@@ -13,7 +14,7 @@ const CEILING: Priority = Priority::thread(1);
 
 #[scars::init]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::IDLE_THREAD_CEILING_LOCK));
 
     CeilingLock::<CEILING>::with(|_| scars_test::test_fail())
 }

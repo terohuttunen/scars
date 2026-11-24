@@ -12,6 +12,7 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +35,9 @@ static RAISER: Thread<{ Priority::thread(1) }, RaiserF> = Thread::new("raiser");
 #[define_opaque(WakerF, RaiserF)]
 fn init() {
     set_fault_hook(|info| {
+        if info.error.code() != RuntimeError::TIME_OVERFLOW {
+            scars_test::expect_fault(info, RuntimeError::TIME_OVERFLOW)
+        }
         if info.location.map(|location| location.file()) != Some(file!()) {
             scars_test::test_fail()
         }

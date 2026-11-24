@@ -10,6 +10,7 @@ extern crate std;
 
 use core::pin::Pin;
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
@@ -35,7 +36,9 @@ static WATCHDOG: Thread<{ Priority::thread(1) }, WatchdogF> = Thread::new("watch
 #[scars::init]
 #[define_opaque(HandlerF, WatchdogF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| {
+        scars_test::expect_fault(info, RuntimeError::LOCK_HELD_AT_HANDLER_RETURN)
+    });
 
     HANDLER
         .init(Interrupt::IRQ0 as u16)

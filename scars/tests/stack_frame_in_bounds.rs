@@ -39,6 +39,15 @@ static SMALL: Thread<{ Priority::thread(1) }, SmallF> = Thread::new("small");
 #[scars::init]
 #[define_opaque(SmallF)]
 fn init() {
+    // The sim refuses a stack below the host's thread stack minimum.
+    #[cfg(feature = "khal-sim")]
+    set_fault_hook(|info| {
+        scars_test::expect_fault(
+            info,
+            scars::khal::SimulatorErrorKind::THREAD_STACK_INIT_FAILED,
+        )
+    });
+    #[cfg(not(feature = "khal-sim"))]
     set_fault_hook(|_| scars_test::test_succeed());
 
     let small = SMALL.init(GUARDED.stack.init()).attach(|| loop {});

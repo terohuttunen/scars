@@ -7,6 +7,7 @@
 #![feature(type_alias_impl_trait)]
 
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::{CeilingLock, Notify, PreemptLock};
@@ -28,7 +29,7 @@ static WAITER: Thread<WAITER_PRIORITY, WaiterF> = Thread::new("waiter");
 #[scars::init]
 #[define_opaque(WaiterF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::BLOCKED_UNDER_LOCK));
 
     WAITER
         .init(WAITER_STACK.init())

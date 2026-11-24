@@ -6,6 +6,7 @@
 #![no_std]
 #![no_main]
 
+use scars::fault::RuntimeError;
 use scars::local::{ConstLocalCell, LocalStorage};
 use scars::set_fault_hook;
 
@@ -18,7 +19,7 @@ fn init() {
     LocalStorage::put_take(&TAG);
     let _exclusive = LocalStorage::borrow_mut::<Tag>();
 
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::BORROW_CONFLICT));
     // Borrowed exclusively: must raise BorrowConflict.
     let _shared = LocalStorage::borrow::<Tag>();
     scars_test::test_fail()

@@ -11,6 +11,7 @@
 
 use core::pin::Pin;
 use scars::Stack;
+use scars::fault::RuntimeError;
 use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::CeilingLock;
@@ -35,7 +36,7 @@ static LOCK: CeilingLock<CEILING> = CeilingLock::new();
 #[scars::init]
 #[define_opaque(HolderF, ReleaserF)]
 fn init() {
-    set_fault_hook(|_| scars_test::test_succeed());
+    set_fault_hook(|info| scars_test::expect_fault(info, RuntimeError::LOCK_NOT_OWNED));
 
     // Take the lock and park while still holding it, so it has an
     // owner that is not RELEASER.
