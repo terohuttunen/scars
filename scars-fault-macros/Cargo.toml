@@ -12,6 +12,7 @@ syn = { version = "3.0", features = ["full", "extra-traits"] }
 [features]
 defmt = []
 display = []
+codes = []
 
 [lib]
 proc-macro = true

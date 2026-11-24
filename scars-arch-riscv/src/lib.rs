@@ -233,8 +233,10 @@ impl TryFrom<usize> for FaultKind {
 }
 
 #[derive(PartialEq, Eq, Copy, Clone, Fault)]
+#[fault(domain = scars_fault::domain::RISCV_EXCEPTION)]
 #[fault("RISCV fault: {kind:?} mtval = {mtval}")]
 pub struct RISCFault {
+    #[fault(number)]
     kind: FaultKind,
     mtval: usize,
     /// The context of the thread the fault interrupted; null for a fault

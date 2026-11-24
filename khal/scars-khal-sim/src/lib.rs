@@ -19,7 +19,7 @@ mod timer;
 pub use ::defmt::println;
 
 pub use context::{VirtualContext, VirtualTrap};
-pub use error::{SimContext, SimulatorError, SimulatorErrorKind};
+pub use error::{SimContext, SimulatorErrorKind};
 pub use interrupt::{
     InterruptClaim as SimInterruptClaim, MAX_INTERRUPT, MAX_INTERRUPT_PRIORITY,
     VirtualInterruptController, pend_interrupt,

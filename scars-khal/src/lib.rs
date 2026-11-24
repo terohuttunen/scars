@@ -344,7 +344,7 @@ pub mod callbacks;
 pub mod clock;
 pub use aligned::*;
 pub use callbacks::KernelCallbacks;
-pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
+pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo};
 
 pub trait GetInterruptNumber {
     fn get_interrupt_number(&self) -> u16;

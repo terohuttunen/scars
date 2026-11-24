@@ -1075,6 +1075,9 @@ execution-time = ["multithreading"]
 execution-time-monitor = ["execution-time"]
 defmt = ["dep:defmt", "scars-fault/defmt", "scars-khal/defmt"]
 display = ["scars-fault/display"]
+# Faults carry their codes and no messages; with `defmt` or `display` a
+# fault formats as its code.
+codes = ["scars-fault/codes"]
 khal-e310x = [
     "dep:scars-khal-e310x",
     "scars-test/semihosting",

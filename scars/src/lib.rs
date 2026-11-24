@@ -80,6 +80,7 @@
 //! - `execution-time`: per-thread CPU clocks and the interrupt clock.
 //! - `execution-time-monitor`: per-thread CPU budgets.
 //! - `tracing`: the kernel's trace hooks.
+//! - `codes`: faults carry their codes and no messages.
 //! - `chip-*` and `khal-*`: the khal, one per chip or chip family.
 #![no_std]
 #![feature(adt_const_params)]
@@ -122,7 +123,7 @@ pub(crate) mod tuple;
 // do not context-switch), so it does not imply `multithreading`.
 extern crate self as scars;
 
-pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
+pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo};
 pub use scars_macros::*;
 
 pub use events::{AtomicEvents, EXECUTOR_WAKEUP_EVENT, EventOptions, Events};

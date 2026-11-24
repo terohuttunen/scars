@@ -10,3 +10,4 @@ scars-fault-macros = { version = "0.1.0", path = "../scars-fault-macros", defaul
 [features]
 defmt = ["dep:defmt", "scars-fault-macros/defmt"]
 display = ["scars-fault-macros/display"]
+codes = ["scars-fault-macros/codes"]

@@ -1,5 +1,5 @@
 use crate::context::TestContext;
-use crate::error::TestError;
+use crate::error::TestErrorKind;
 use crate::{TestHal, hal};
 use core::sync::atomic::Ordering;
 use scars_fault::*;
@@ -9,7 +9,7 @@ impl CoreController for TestHal {
     type StackAlignment = A16;
     const MIN_STACK_SIZE: usize = 0;
     type Context = TestContext;
-    type HardwareError = TestError;
+    type HardwareError = TestErrorKind;
     /// `pump` runs the service call with the threshold unmasked, below
     /// every interrupt priority.
     const SERVICE_CALL_PRIORITY: Option<u8> = None;

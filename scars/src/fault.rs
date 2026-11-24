@@ -8,6 +8,12 @@
 //! [`FaultInfo`] and passes it to the khal's `CoreController::on_fault`,
 //! which reports the fault and ends the run.
 //!
+//! Every fault carries a [`FaultCode`]: its type's [`domain`] and its
+//! number within the type. A `KernelPanic` or `RuntimeError` variant's
+//! number is its discriminant, and the type has a constant of each
+//! variant's code, such as [`RuntimeError::LOCK_NOT_OWNED`]. A fault hook
+//! compares [`Fault::code`] against these.
+//!
 //! A fault is raised from any context: a thread, an interrupt or event
 //! handler, the idle thread and `init`, and before the scheduler runs.
 //! It does not return to the context that raised it.
@@ -24,7 +30,7 @@ use crate::sync::atomic::{AtomicPtr, Ordering};
 use context::{BootstrapContext, InterruptContext, ThreadContext};
 use core::panic::Location;
 use scars_fault::fault_handler;
-pub use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
+pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo, domain};
 
 #[macro_export]
 macro_rules! runtime_error {
@@ -38,89 +44,93 @@ macro_rules! runtime_error {
 /// A kernel invariant broken at runtime, through a kernel defect or a
 /// corruption of kernel memory.
 #[derive(Fault)]
+#[fault(domain = scars_fault::domain::KERNEL_PANIC)]
+#[repr(u16)]
 pub enum KernelPanic {
     /// The stack canary of the thread switched out is overwritten.
     #[fault("Stack overflow in thread {thread_name} with stack size {stack_size}")]
     StackOverflow {
         thread_name: &'static str,
         stack_size: usize,
-    },
+    } = 1,
 
     /// A node linked into an intrusive list it is linked into already,
     /// or pushed to an atomic queue that holds it or is taking it.
-    NodeAlreadyLinked,
+    NodeAlreadyLinked = 2,
 
     /// A node unlinked from a list it is not linked into: a removal, an
     /// ownership release, or a wait disarmed through a handle whose
     /// list does not hold the waiter's entry.
-    NodeNotLinked,
+    NodeNotLinked = 3,
 
     /// A ceiling lock found owned by another context of its core. A
     /// context runs at most at a held ceiling's priority, so no other
     /// context that takes the lock runs while it is held.
-    CeilingLockContended,
+    CeilingLockContended = 4,
 
     /// A syscall with an identifier the kernel does not define.
     #[fault("Invalid syscall {id}")]
-    InvalidSyscall { id: usize },
+    InvalidSyscall { id: usize } = 5,
 
     /// A thread reschedule with none of the block or yield kinds set.
     #[fault("Invalid reschedule kind {kind}")]
-    InvalidRescheduleKind { kind: usize },
+    InvalidRescheduleKind { kind: usize } = 6,
 
     /// The pending event drain run outside the service call's interrupt
     /// context.
-    ServiceCallContext,
+    ServiceCallContext = 7,
 
     /// An interrupt claimed with a number above the khal's
     /// `MAX_INTERRUPT_NUMBER`.
     #[fault("Interrupt number {number} out of range")]
-    InterruptNumberOutOfRange { number: u16 },
+    InterruptNumberOutOfRange { number: u16 } = 8,
 
     /// An interrupt enabled through a handle whose handler is not
     /// attached. Only `attach` creates a handle.
     #[fault("Interrupt {number} enabled with no handler attached")]
-    HandlerNotAttached { number: u16 },
+    HandlerNotAttached { number: u16 } = 9,
 
     /// A thread started from a state other than `Created`. Only the
     /// thread builder's `start`, which consumes the builder, starts a
     /// thread.
-    ThreadAlreadyStarted,
+    ThreadAlreadyStarted = 10,
 
     /// A task cell's lifecycle transition from a state other than
     /// `expected`; `found` is the state the cell holds.
     #[fault("Task state {found} where the transition requires {expected}")]
-    TaskState { expected: u32, found: u32 },
+    TaskState { expected: u32, found: u32 } = 11,
 
     /// A `block_on` returned with its task's output not ready.
-    BlockOnIncomplete,
+    BlockOnIncomplete = 12,
 
     /// A rendezvous result deposited with no accepted call in the slot.
-    RendezvousState,
+    RendezvousState = 13,
 
     /// A `Notify` dropped with a waiter queued on its wait list. The
     /// waiter's entry points into the list.
-    WaitListDropped,
+    WaitListDropped = 14,
 
     /// A `OnceLock` found inside another context's initialization by a
     /// caller that holds its lock. The lock excludes every context of its
     /// core that takes it, and a core-typed lock raises `WrongCore` on
     /// another core.
-    OnceLockContended,
+    OnceLockContended = 15,
 }
 
 /// A misuse of the kernel API by the application, raised in the context
 /// that made the call.
 #[derive(Fault)]
+#[fault(domain = scars_fault::domain::RUNTIME_ERROR)]
+#[repr(u16)]
 pub enum RuntimeError {
     /// A blocking wait or delay from the idle thread, `init` included.
     /// The idle thread stays ready so the core always has a thread to
     /// run.
-    IdleThreadBlocked,
+    IdleThreadBlocked = 1,
 
     /// An operation that runs in a thread, called from an interrupt
     /// handler or an event handler.
-    NotInThread,
+    NotInThread = 2,
 
     /// A block while holding the preempt lock, or a wait, delay or yield
     /// with interrupts disabled or an interrupt ceiling held. The preempt
@@ -128,17 +138,17 @@ pub enum RuntimeError {
     /// interrupts or an interrupt ceiling mask it; a thread switch away
     /// from their holder restores the incoming thread's threshold and
     /// interrupt enable, which admit the interrupts they mask.
-    BlockedUnderLock,
+    BlockedUnderLock = 3,
 
     /// A ceiling lock taken by a context whose priority is above the
     /// lock's ceiling.
-    CeilingBelowPriority,
+    CeilingBelowPriority = 4,
 
     /// A lock released by a context other than the one that holds it.
-    LockNotOwned,
+    LockNotOwned = 5,
 
     /// A lock taken by the context that holds it.
-    LockAlreadyHeld,
+    LockAlreadyHeld = 6,
 
     /// An interrupt handler or an event handler returned holding a scoped
     /// ceiling lock, an interrupt lock or a spin lock: a guard it forgot
@@ -147,101 +157,101 @@ pub enum RuntimeError {
     /// threshold of the context the handler preempted, below a held
     /// ceiling, and an interrupt or spin lock leaves every interrupt
     /// masked with no context to release it.
-    LockHeldAtHandlerReturn,
+    LockHeldAtHandlerReturn = 7,
 
     /// A ceiling lock taken in the idle thread, `init` included.
-    IdleThreadCeilingLock,
+    IdleThreadCeilingLock = 8,
 
     /// An inheritance lock taken in the idle thread, `init` included. The
     /// idle thread is never queued, so a waiter's boost cannot raise it.
     #[cfg(feature = "priority-inheritance")]
-    IdleThreadInheritanceLock,
+    IdleThreadInheritanceLock = 9,
 
     /// An inheritance lock taken by a thread that holds a ceiling lock.
     #[cfg(feature = "priority-inheritance")]
-    InheritanceLockUnderCeiling,
+    InheritanceLockUnderCeiling = 10,
 
     /// A ceiling lock taken by a thread that holds an inheritance lock.
     /// Priority inheritance can boost the holder above the ceiling lock's
     /// ceiling, which breaks the immediate ceiling protocol's
     /// `priority <= ceiling` invariant.
     #[cfg(feature = "priority-inheritance")]
-    CeilingLockUnderInheritance,
+    CeilingLockUnderInheritance = 11,
 
     /// An interrupt taken on a line with no handler attached: the line
     /// was enabled at the interrupt controller other than through an
     /// attached handler.
     #[fault("Interrupt {number} has no handler attached")]
-    InterruptNotAttached { number: u16 },
+    InterruptNotAttached { number: u16 } = 12,
 
     /// An interrupt handler attached to a line that has a handler
     /// attached on the handler's core.
     #[fault("Interrupt {number} already has a handler attached")]
-    InterruptAlreadyAttached { number: u16 },
+    InterruptAlreadyAttached { number: u16 } = 13,
 
     /// An interrupt handler attached to a line the khal dispatches to the
     /// kernel itself, one of `InterruptController::KERNEL_INTERRUPTS`.
     #[fault("Interrupt {number} is reserved for the kernel")]
-    InterruptReserved { number: u16 },
+    InterruptReserved { number: u16 } = 14,
 
     /// A thread, lock or other core-bound object used from a core other
     /// than the one its `CORE` parameter names.
-    WrongCore,
+    WrongCore = 15,
 
     /// An executor-bound async primitive used from an executor other
     /// than the one it is bound to, or `WaitForEvents` polled on an
     /// executor without events.
-    WrongExecutor,
+    WrongExecutor = 16,
 
     /// A future that queues its task, such as `Sleep` or a `Notify`
     /// wait, polled with a waker other than a running task's, such as
     /// `Waker::noop()`, a waker a combinator built or a clone that
     /// outlived its task, or with a task's waker outside a poll cycle of
     /// that task's executor.
-    WrongWaker,
+    WrongWaker = 17,
 
     /// A thread executor driven from a thread other than the one that
     /// owns it.
-    WrongThread,
+    WrongThread = 18,
 
     /// A thread claiming a `ThreadExecutor` while it polls another one.
-    ThreadExecutorAlreadySet,
+    ThreadExecutorAlreadySet = 19,
 
     /// An executor polled from inside one of its own polls, such as
     /// `block_on` called from a task it is running.
-    ExecutorReentered,
+    ExecutorReentered = 20,
 
     /// A `LocalExecutor` call from a context that has no executor.
-    NoExecutor,
+    NoExecutor = 21,
 
     /// A join of a task on the thread executor the calling thread drives
     /// itself: the task cannot run while the thread waits for it.
-    JoinOwnExecutor,
+    JoinOwnExecutor = 22,
 
     /// A `JoinHandle` polled or joined after its output was taken.
-    PolledAfterCompletion,
+    PolledAfterCompletion = 23,
 
     /// An async callee dropped an accepted rendezvous call before
     /// replying; its caller waits for a result nothing produces.
     #[cfg(feature = "async")]
-    RendezvousAbandoned,
+    RendezvousAbandoned = 24,
 
     /// A borrow that conflicts with one held on a `RefCell`,
     /// `PinRefCell`, `LockedRefCell` or local storage entry: a shared
     /// borrow while it is borrowed exclusively, an exclusive borrow or a
     /// `LocalStorage::remove` while it is borrowed, a shared borrow count
     /// past `isize::MAX`, or a `BorrowRef` dropped with no borrow held.
-    BorrowConflict,
+    BorrowConflict = 25,
 
     /// A local storage entry linked for a type the storage holds an entry
     /// of. Local storage is indexed by type.
-    LocalStorageDuplicate,
+    LocalStorageDuplicate = 26,
 
     /// A `Duration` or `Instant` operation whose result falls outside its
     /// type: a difference below zero, a sum, product or quotient past the
     /// type's range, a `Duration` divided by zero, or a float number of
     /// seconds or scale that is negative or NaN.
-    TimeOverflow,
+    TimeOverflow = 27,
 }
 
 /// Report `error` through the fault path with the caller's location.

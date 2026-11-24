@@ -32,7 +32,7 @@ pub mod pac;
 mod timer;
 
 pub use context::TestContext;
-pub use error::{TestError, TestErrorKind};
+pub use error::TestErrorKind;
 pub use interrupt::{InterruptClaim, MAX_INTERRUPT, MAX_INTERRUPT_PRIORITY, pend_interrupt};
 pub use timer::TICK_FREQ_HZ;
 

@@ -2,6 +2,7 @@ use scars_fault::*;
 
 #[repr(u8)]
 #[derive(PartialEq, Eq, Copy, Clone, Fault)]
+#[fault(domain = domain::SIMULATOR)]
 pub enum SimulatorErrorKind {
     #[fault("Mutex lock failed for mutex at {mutex_ptr:?}")]
     MutexLockFailed {
@@ -30,18 +31,6 @@ pub enum SimulatorErrorKind {
     UnhandledException { exception_type: &'static str } = 8,
     #[fault("Unknown error")]
     Unknown = 255,
-}
-
-#[derive(Fault)]
-#[fault("Simulator error: {kind:?}")]
-pub struct SimulatorError {
-    kind: SimulatorErrorKind,
-}
-
-impl SimulatorError {
-    pub fn new(kind: SimulatorErrorKind) -> SimulatorError {
-        SimulatorError { kind }
-    }
 }
 
 #[derive(FaultContext)]

@@ -684,6 +684,24 @@ run with a non-zero exit code. `set_fault_hook(hook)` routes faults to the
 application's `fn(&FaultInfo) -> !` in place of the khal's report. The
 hook runs in the faulting context with the core's interrupts masked.
 
+Every fault carries a `FaultCode`: a domain naming its type
+(`scars::fault::domain`) and a number naming the fault within it. A
+`RuntimeError` or `KernelPanic` variant's number is its discriminant, and
+the type has a constant of each variant's code:
+
+```rust
+set_fault_hook(|info| {
+    if info.error.code() == RuntimeError::LOCK_NOT_OWNED {
+        // ...
+    }
+    // ...
+});
+```
+
+A fault reports as `[<domain>.<number>] <message>`. An application's own
+fault types derive `Fault` in a domain from `domain::APPLICATION`
+(`0x80`) up.
+
 `scars::abort()` ends the run with exit code 1.
 
 ## Execution-time accounting
@@ -709,6 +727,7 @@ reaches the budget, the budget's events are sent once for that window.
 | `execution-time-monitor` | no | Per-thread CPU budgets. Needs `execution-time`. |
 | `tracing` | no | The kernel's trace hooks. |
 | `defmt`, `display` | by khal | Fault formatting through defmt or `core::fmt`. |
+| `codes` | no | Faults carry their codes and no messages; a fault reports as its code. |
 | `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`. |
 | `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x` and `khal-esp32c6` are selected directly. |
 

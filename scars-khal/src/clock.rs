@@ -39,6 +39,8 @@ pub const fn parse_timer_freq_hz(text: &str) -> u64 {
 
 /// A clock tree the kernel timer cannot run on.
 #[derive(Fault)]
+#[fault(domain = scars_fault::domain::CLOCK)]
+#[repr(u16)]
 pub enum ClockError {
     /// The kernel timer's input clock is not a multiple of the tick rate,
     /// or the divider is outside the timer's range `1..=max_divider`.
@@ -49,7 +51,7 @@ pub enum ClockError {
         timer_clock: u64,
         tick_hz: u64,
         max_divider: u64,
-    },
+    } = 1,
 }
 
 /// The divider that takes `timer_clock` to `tick_hz`. Raises

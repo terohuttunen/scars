@@ -94,8 +94,10 @@ pub enum FaultKind {
 }
 
 #[derive(PartialEq, Eq, Copy, Clone, Fault)]
+#[fault(domain = scars_fault::domain::CORTEX_M_EXCEPTION)]
 #[fault("Cortex-M0 fault: {kind:?}")]
 pub struct CortexMFault {
+    #[fault(number)]
     kind: FaultKind,
     frame: *const Context,
 }
