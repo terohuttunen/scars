@@ -1,7 +1,8 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #[allow(unused_imports)]
 use core::panic::PanicInfo;
-use scars_fault::{FaultCode, FaultInfo};
+use scars_fault::FaultCode;
+use scars_khal::FaultReport;
 
 #[cfg(not(any(feature = "std", feature = "semihosting", feature = "rtt")))]
 compile_error!(
@@ -62,11 +63,11 @@ pub fn test_fail() -> ! {
     unsafe { exit_scars(1) }
 }
 
-/// Ends the test from a fault hook: passes when `info` carries the code
-/// `expected`, and fails otherwise, printing the code `info` carries and
-/// where it was raised.
-pub fn expect_fault(info: &FaultInfo, expected: FaultCode) -> ! {
-    let raised = info.error.code();
+/// Ends the test from a fault hook: passes when `report` carries the code
+/// `expected`, and fails otherwise, printing the code `report` carries
+/// and where it was raised.
+pub fn expect_fault(report: &FaultReport, expected: FaultCode) -> ! {
+    let raised = report.error.code();
     if raised == expected {
         test_succeed()
     }
@@ -77,7 +78,7 @@ pub fn expect_fault(info: &FaultInfo, expected: FaultCode) -> ! {
         raised.domain(),
         raised.number()
     );
-    if let Some(location) = info.location {
+    if let Some(location) = report.location {
         println!("at {}:{}", location.file(), location.line());
     }
     test_fail()

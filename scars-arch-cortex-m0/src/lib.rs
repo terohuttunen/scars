@@ -102,12 +102,6 @@ pub struct CortexMFault {
     frame: *const Context,
 }
 
-#[derive(FaultContext)]
-#[fault("cortex-m0 frame at {frame:?}")]
-pub struct CortexMContext {
-    pub frame: *const Context,
-}
-
 /// Report the HardFault the core is taking through the kernel's hardware
 /// exception path, with `H`'s running thread context. From the HardFault
 /// vector of `H` alone.
@@ -194,25 +188,11 @@ pub fn on_exit(exit_code: i32) -> ! {
     }
 }
 
-pub fn on_fault(info: &FaultInfo) -> ! {
-    let plat = CortexMContext {
-        frame: CURRENT_THREAD_CONTEXT.load(core::sync::atomic::Ordering::SeqCst) as *const _,
-    };
-    let plat_node = FaultContextNode {
-        frame: &plat,
-        next: info.context,
-    };
-    let info = info.with_context(&plat_node);
-
-    if let Some(loc) = info.location {
-        defmt::error!("Fault at {}:{}: {}", loc.file(), loc.line(), info.error);
-    } else {
-        defmt::error!("Fault: {}", info.error);
-    }
-    for (i, frame) in info.context_iter().enumerate() {
-        defmt::error!("  {}: {}", i + 1, frame);
-    }
-    on_exit(info.error.code().exit_code())
+pub fn on_fault(report: &FaultReport) -> ! {
+    let frame = CURRENT_THREAD_CONTEXT.load(core::sync::atomic::Ordering::SeqCst) as usize;
+    scars_khal::fault::report(report);
+    defmt::error!("  cortex-m0 frame at {=usize:#x}", frame);
+    on_exit(report.error.code().exit_code())
 }
 
 pub fn on_idle() {
@@ -319,8 +299,8 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn on_fault(info: &::scars_khal::FaultInfo) -> ! {
-                $crate::on_fault(info)
+            fn on_fault(report: &::scars_khal::FaultReport) -> ! {
+                $crate::on_fault(report)
             }
 
             #[inline(always)]

@@ -681,10 +681,29 @@ of one core. `CoreToken<CORE>` proves the running core and lets a lock's
 A misuse of the kernel API raises a `RuntimeError`, a processor fault a
 hardware fault, and a Rust panic, such as a division by zero, a
 `scars::fault::Panic` at the panic's location; none returns. The khal
-reports the fault with the running thread or interrupt handler and ends
-the run with a non-zero exit code. `set_fault_hook(hook)` routes faults to the
-application's `fn(&FaultInfo) -> !` in place of the khal's report. The
-hook runs in the faulting context with the core's interrupts masked.
+reports the fault and ends the run with a non-zero exit code. The report
+is a `FaultReport`: the fault, its location, and the kernel's state on
+the faulting core, read through `report.kernel`: the core's masking
+state, the faulting thread or handler, the locks it holds and the core's
+threads.
+
+```text
+Fault at src/main.rs:65: [3.27] TimeOverflow
+  core 0, threshold none, preempt lock free, interrupt lock depth 0
+  in thread #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact
+  locks held:
+    nesting lock sections, ceiling Thread(6)
+    ceiling lock @0x2002a150, ceiling Thread(5)
+  threads:
+    #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact
+    #2 'sleeper' Blocked, priority Thread(2) (base Thread(2)), stack 0x2002acc8+1008 intact
+    #1 '[idle]' Ready, priority Thread(0) (base Thread(0)), stack 0x2002b0d0+1008 intact
+  cortex-m frame at 0x2002a0d4
+```
+
+`set_fault_hook(hook)` routes the report to the application's
+`fn(&FaultReport) -> !` in place of the khal's. The hook runs in the
+faulting context with the core's interrupts masked.
 
 Every fault carries a `FaultCode`: a domain naming its type
 (`scars::fault::domain`) and a number naming the fault within it. A

@@ -155,12 +155,6 @@ pub struct CortexMFault {
     frame: *const Context,
 }
 
-#[derive(FaultContext)]
-#[fault("cortex-m frame at {frame:?}")]
-pub struct CortexMContext {
-    pub frame: *const Context,
-}
-
 /// Report the fault exception the core is taking through the kernel's
 /// hardware exception path: a [`CortexMFault`] of the exception number
 /// in ICSR, with `H`'s running thread context. From a fault vector of
@@ -269,32 +263,19 @@ pub fn on_exit(exit_code: i32) -> ! {
     }
 }
 
-/// Print `info` with the thread context at `frame` through defmt, then
+/// Print `report` with the thread context at `frame` through defmt, then
 /// end the run with the exit code of the fault's code.
-pub fn on_fault(info: &FaultInfo, frame: *const Context) -> ! {
-    report_fault(info, frame);
-    on_exit(info.error.code().exit_code())
+pub fn on_fault(report: &FaultReport, frame: *const Context) -> ! {
+    report_fault(report, frame);
+    on_exit(report.error.code().exit_code())
 }
 
-/// Print `info` with the thread context at `frame` through defmt. The
+/// Print `report` with the thread context at `frame` through defmt. The
 /// report half of `on_fault`, for a platform that ends the run its own
 /// way.
-pub fn report_fault(info: &FaultInfo, frame: *const Context) {
-    let plat = CortexMContext { frame };
-    let plat_node = FaultContextNode {
-        frame: &plat,
-        next: info.context,
-    };
-    let info = info.with_context(&plat_node);
-
-    if let Some(loc) = info.location {
-        defmt::error!("Fault at {}:{}: {}", loc.file(), loc.line(), info.error);
-    } else {
-        defmt::error!("Fault: {}", info.error);
-    }
-    for (i, frame) in info.context_iter().enumerate() {
-        defmt::error!("  {}: {}", i + 1, frame);
-    }
+pub fn report_fault(report: &FaultReport, frame: *const Context) {
+    scars_khal::fault::report(report);
+    defmt::error!("  cortex-m frame at {=usize:#x}", frame as usize);
 }
 
 pub fn on_idle() {
@@ -508,10 +489,10 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn on_fault(info: &::scars_khal::FaultInfo) -> ! {
+            fn on_fault(report: &::scars_khal::FaultReport) -> ! {
                 let frame = CURRENT_THREAD_CONTEXT
                     .load(::core::sync::atomic::Ordering::Relaxed) as *const _;
-                $crate::on_fault(info, frame)
+                $crate::on_fault(report, frame)
             }
 
             #[inline(always)]

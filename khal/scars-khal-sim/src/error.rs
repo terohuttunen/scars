@@ -32,9 +32,3 @@ pub enum SimulatorErrorKind {
     #[fault("Unknown error")]
     Unknown = 255,
 }
-
-#[derive(FaultContext)]
-#[fault("simulator pid {pid}")]
-pub struct SimContext {
-    pub pid: libc::pid_t,
-}

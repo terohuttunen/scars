@@ -283,7 +283,7 @@
 //!         loop {}
 //!     }
 //!
-//!     fn on_fault(info: &FaultInfo) -> ! {
+//!     fn on_fault(report: &FaultReport) -> ! {
 //!         loop {}
 //!     }
 //!
@@ -342,9 +342,11 @@
 #![no_std]
 pub mod callbacks;
 pub mod clock;
+pub mod fault;
 pub use aligned::*;
 pub use callbacks::KernelCallbacks;
-pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo};
+pub use fault::{FaultContext, FaultReport, KernelState};
+pub use scars_fault::{Fault, FaultCode, FaultInfo};
 
 pub trait GetInterruptNumber {
     fn get_interrupt_number(&self) -> u16;
@@ -719,17 +721,15 @@ pub trait CoreController: Sync {
     /// * `exit_code` - The exit code of the kernel.
     fn on_exit(exit_code: i32) -> !;
 
-    /// Called when an unrecoverable fault occurs.
+    /// Called when an unrecoverable fault occurs, on the faulting core
+    /// with its interrupts masked.
     ///
-    /// Receives the full [`FaultInfo`] — the leaf fault, the original
-    /// capture location, and the context chain accumulated by upstream
-    /// layers (typically the kernel, which has already prepended a
-    /// `ThreadContext` / `InterruptContext` / `BootstrapContext`). The
-    /// implementation may prepend its own platform-specific
-    /// [`FaultContext`] (captured registers, MCAUSE/MEPC, etc.) before
-    /// formatting. Ends the run as [`on_exit`](Self::on_exit) with the
-    /// fault code's [`FaultCode::exit_code`].
-    fn on_fault(info: &FaultInfo) -> !;
+    /// Reports `report`: the fault, its location, and the kernel's state
+    /// read through [`FaultReport::kernel`], with the platform's own state
+    /// beside them (captured registers, MCAUSE/MEPC, etc.). Ends the run
+    /// as [`on_exit`](Self::on_exit) with the fault code's
+    /// [`FaultCode::exit_code`].
+    fn on_fault(report: &FaultReport) -> !;
 
     /// Called by the kernel when the idle thread is running.
     ///

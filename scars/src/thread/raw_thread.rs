@@ -702,15 +702,53 @@ impl RawThread {
     /// for the fault path, which must not take it.
     ///
     /// # Safety
-    /// The caller is the fault path, running in this thread's own context.
-    /// The cells are written only on the thread's core, under its preempt
-    /// lock or in its service call, and neither writer is suspended
-    /// mid-write while this thread runs, so the read races no write. An
-    /// update the thread began under the preempt lock may be half applied:
-    /// the two values need not match each other.
+    /// The caller is the fault path on the thread's core, with the core's
+    /// interrupts masked. The cells are written only on the thread's core,
+    /// under its preempt lock or in its service call, and no writer runs
+    /// while the fault path does, so the read races no write. An update
+    /// the faulting context began under the preempt lock may be half
+    /// applied: the two values need not match each other.
     pub(crate) unsafe fn fault_snapshot(&self) -> (Priority, ThreadExecutionState) {
         // SAFETY: the caller's guarantee.
         unsafe { (*self.priority.as_ptr(), *self.state.as_ptr()) }
+    }
+
+    /// The highest ceiling of the nesting lock sections the thread holds,
+    /// read without the preempt lock for the fault path.
+    ///
+    /// # Safety
+    /// As [`fault_snapshot`](Self::fault_snapshot).
+    pub(crate) unsafe fn fault_nesting_lock_priority(&self) -> PriorityOpt {
+        // SAFETY: the caller's guarantee.
+        unsafe { *self.nesting_lock_priority.as_ptr() }
+    }
+
+    /// The scoped ceiling locks the thread holds, by descending ceiling,
+    /// read without the preempt lock for the fault path.
+    ///
+    /// # Safety
+    /// As [`fault_snapshot`](Self::fault_snapshot).
+    #[cfg(feature = "raii-locks")]
+    pub(crate) unsafe fn fault_ceiling_locks(
+        &self,
+    ) -> Pin<&LinkedList<RawCeilingLock, LockListTag>> {
+        // SAFETY: the caller's guarantee; the list is a field of the
+        // pinned thread and never moves.
+        unsafe { Pin::new_unchecked(&*self.ceiling_locks.as_ptr()) }
+    }
+
+    /// The inheritance locks the thread holds, read without the preempt
+    /// lock for the fault path.
+    ///
+    /// # Safety
+    /// As [`fault_snapshot`](Self::fault_snapshot).
+    #[cfg(feature = "priority-inheritance")]
+    pub(crate) unsafe fn fault_inheritance_locks(
+        &self,
+    ) -> Pin<&LinkedList<CoreInheritanceLock, InheritanceLockListTag>> {
+        // SAFETY: the caller's guarantee; the list is a field of the
+        // pinned thread and never moves.
+        unsafe { Pin::new_unchecked(&*self.inheritance_locks.as_ptr()) }
     }
 
     /// Effective priority for wait-queue ordering: the priority the

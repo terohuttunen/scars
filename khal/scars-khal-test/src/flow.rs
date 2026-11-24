@@ -2,7 +2,6 @@ use crate::context::TestContext;
 use crate::error::TestErrorKind;
 use crate::{TestHal, hal};
 use core::sync::atomic::Ordering;
-use scars_fault::*;
 use scars_khal::*;
 
 impl CoreController for TestHal {
@@ -56,18 +55,22 @@ impl CoreController for TestHal {
         std::process::exit(exit_code)
     }
 
-    fn on_fault(info: &FaultInfo) -> ! {
+    fn on_fault(report: &FaultReport) -> ! {
         // A kernel fault during a unit test is a test failure: report it
         // and exit with the exit code of the fault's code.
-        if let Some(loc) = info.location {
-            std::eprintln!("Fault at {}: {}", loc, info.error);
+        if let Some(loc) = report.location {
+            std::eprintln!("Fault at {}: {}", loc, report.error);
         } else {
-            std::eprintln!("Fault: {}", info.error);
+            std::eprintln!("Fault: {}", report.error);
         }
-        for (i, frame) in info.context_iter().enumerate() {
-            std::eprintln!("  {}: {}", i + 1, frame);
-        }
-        std::process::exit(info.error.code().exit_code());
+        let kernel = report.kernel;
+        std::eprintln!("  {:?}", kernel.core_state());
+        std::eprintln!("  in {:?}", kernel.context());
+        std::eprintln!("  locks held:");
+        kernel.held_locks(&mut |lock| std::eprintln!("    {:?}", lock));
+        std::eprintln!("  threads:");
+        kernel.threads(&mut |thread| std::eprintln!("    {:?}", thread));
+        std::process::exit(report.error.code().exit_code());
     }
 
     #[inline(always)]

@@ -18,8 +18,7 @@
 //! - `display` (used by the test khal): the [`Fault`] trait requires
 //!   `core::fmt::Display`. The default handler `panic!`s.
 //! - `codes`: a fault carries its code and no message. With `defmt` or
-//!   `display` a fault formats as its code; alone, faults do not format
-//!   and [`FaultContext`] frames carry no formatting either.
+//!   `display` a fault formats as its code; alone, faults do not format.
 //!
 //! `defmt` and `display` are mutually exclusive, and a build enables at
 //! least one of the three. A fault formats as `[<code>] <message>`, and
@@ -37,7 +36,7 @@ compile_error!("scars-fault: enable one of features `defmt`, `display` or `codes
 // `#[derive(Fault)]` names its paths through `::scars_fault`.
 extern crate self as scars_fault;
 
-pub use scars_fault_macros::{Fault, FaultContext, fault, fault_handler};
+pub use scars_fault_macros::{Fault, fault, fault_handler};
 
 #[cfg(feature = "defmt")]
 #[doc(hidden)]
@@ -181,30 +180,6 @@ pub trait Fault {
     fn code(&self) -> FaultCode;
 }
 
-/// A contextual frame attached to a propagating fault.
-///
-/// Where [`Fault`] names *what* went wrong (the leaf), `FaultContext`
-/// describes *where and under what conditions* the fault was observed:
-/// the running thread, the active interrupt, captured registers, a
-/// backtrace, etc. Each layer in the propagation pipeline (kernel,
-/// KHAL) can prepend a context node before forwarding.
-///
-/// Implemented through `#[derive(FaultContext)]`, which uses the same
-/// `#[fault("...")]` format-string attribute as `#[derive(Fault)]`.
-#[cfg(feature = "defmt")]
-pub trait FaultContext {
-    /// Format this context frame into the given `defmt::Formatter`.
-    fn defmt_format(&self, fmt: defmt::Formatter<'_>);
-}
-
-/// A contextual frame attached to a propagating fault.
-#[cfg(feature = "display")]
-pub trait FaultContext: core::fmt::Debug + core::fmt::Display {}
-
-/// A contextual frame attached to a propagating fault.
-#[cfg(not(any(feature = "defmt", feature = "display")))]
-pub trait FaultContext {}
-
 #[cfg(feature = "defmt")]
 impl defmt::Format for dyn Fault + '_ {
     fn format(&self, fmt: defmt::Formatter<'_>) {
@@ -212,74 +187,13 @@ impl defmt::Format for dyn Fault + '_ {
     }
 }
 
-#[cfg(feature = "defmt")]
-impl defmt::Format for dyn FaultContext + '_ {
-    fn format(&self, fmt: defmt::Formatter<'_>) {
-        self.defmt_format(fmt)
-    }
-}
-
-/// A node in the singly-linked chain of `FaultContext` frames carried
-/// by a [`FaultInfo`]. Built on the stack of the propagating call
-/// chain — no allocation.
-pub struct FaultContextNode<'a> {
-    /// The contextual frame at this node.
-    pub frame: &'a dyn FaultContext,
-    /// The next (deeper) node in the chain, or `None` at the tail.
-    pub next: Option<&'a FaultContextNode<'a>>,
-}
-
-/// Information about a fault: the value itself, the capture location,
-/// and the context chain accumulated as the fault propagates.
+/// A raised fault: the value and the location that raised it.
 pub struct FaultInfo<'a> {
     /// The fault that occurred.
     pub error: &'a dyn Fault,
-    /// Source location where the fault was raised.
+    /// Source location where the fault was raised; `None` for a hardware
+    /// fault.
     pub location: Option<&'a core::panic::Location<'a>>,
-    /// Innermost context node, or `None` if no context has been
-    /// attached yet.
-    pub context: Option<&'a FaultContextNode<'a>>,
-}
-
-impl<'a> FaultInfo<'a> {
-    /// Borrow `self` and return a new `FaultInfo` with `node` prepended
-    /// to the context chain.
-    ///
-    /// Allocation-free: the caller's stack frame owns `node`. The
-    /// returned `FaultInfo` borrows from the same scope and from
-    /// `node`, so it must be passed onward (e.g. handed to the next
-    /// layer in the propagation pipeline) within that frame's
-    /// lifetime.
-    pub fn with_context<'b>(&'b self, node: &'b FaultContextNode<'b>) -> FaultInfo<'b>
-    where
-        'a: 'b,
-    {
-        FaultInfo {
-            error: self.error,
-            location: self.location,
-            context: Some(node),
-        }
-    }
-
-    /// Iterate the context chain from innermost to outermost frame.
-    pub fn context_iter(&self) -> FaultContextIter<'_> {
-        FaultContextIter { next: self.context }
-    }
-}
-
-/// Iterator over the [`FaultContext`] chain in a [`FaultInfo`].
-pub struct FaultContextIter<'a> {
-    next: Option<&'a FaultContextNode<'a>>,
-}
-
-impl<'a> Iterator for FaultContextIter<'a> {
-    type Item = &'a dyn FaultContext;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let node = self.next?;
-        self.next = node.next;
-        Some(node.frame)
-    }
 }
 
 /// The default fault handler.
@@ -299,19 +213,12 @@ pub unsafe fn _fault_handler(info: &FaultInfo) -> ! {
     } else {
         defmt::error!("Fault: {}", info.error);
     }
-    for (i, frame) in info.context_iter().enumerate() {
-        defmt::error!("  {}: {}", i + 1, frame);
-    }
     defmt::panic!()
 }
 
 /// The default fault handler.
 ///
-/// Walks `info.context` only under the `defmt` backend (where
-/// `defmt::error!` is available without an allocator). The display
-/// backend falls back to a single `panic!` on the leaf fault — the
-/// kernel-installed handler is expected to walk the chain itself
-/// before terminating.
+/// Replaced when a user defines `#[fault_handler]`.
 #[cfg(feature = "display")]
 #[linkage = "weak"]
 #[unsafe(no_mangle)]
@@ -345,7 +252,6 @@ pub fn handle_fault(error: &dyn Fault) -> ! {
     let info = FaultInfo {
         error,
         location: Some(core::panic::Location::caller()),
-        context: None,
     };
     unsafe { _fault_handler(&info) }
 }
@@ -366,7 +272,6 @@ pub fn handle_panic(location: Option<&core::panic::Location<'_>>) -> ! {
     let info = FaultInfo {
         error: &Panic,
         location,
-        context: None,
     };
     // SAFETY: `_fault_handler` resolves to the `#[fault_handler]` function
     // or the weak default, both of the signature declared here.

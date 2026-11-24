@@ -437,6 +437,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_report_state"
+harness = false
+required-features = ["multithreading", "raii-locks"]
+
+[[test]]
 name = "fault_try_wait_in_interrupt_lock"
 harness = false
 required-features = ["multithreading"]

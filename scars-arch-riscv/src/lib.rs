@@ -1,7 +1,8 @@
 #![no_std]
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
-use scars_fault::{Fault, FaultContext, FaultContextNode, FaultInfo};
+use scars_fault::Fault;
+use scars_khal::FaultReport;
 use scars_khal::*;
 
 global_asm!(include_str!("trap.S"));
@@ -250,12 +251,6 @@ impl RISCFault {
     }
 }
 
-#[derive(FaultContext)]
-#[fault("riscv frame at {frame:?}")]
-pub struct RiscvContext {
-    pub frame: *const RISCVTrapFrame,
-}
-
 unsafe extern "C" {
     unsafe fn _start_first_thread(idle_context: *mut ()) -> !;
 
@@ -423,32 +418,18 @@ fn on_exit(_exit_code: i32) -> ! {
     }
 }
 
-fn on_fault(info: &FaultInfo) -> ! {
-    report_fault(info);
-    on_exit(info.error.code().exit_code())
+fn on_fault(report: &FaultReport) -> ! {
+    report_fault(report);
+    on_exit(report.error.code().exit_code())
 }
 
-/// Print `info` with the running thread's trap frame through defmt. The
+/// Print `report` with the running thread's trap frame through defmt. The
 /// fault half of `on_fault`, for a platform that exits through its own
 /// `on_exit`.
-pub fn report_fault(info: &FaultInfo) {
-    let plat = RiscvContext {
-        frame: CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) as *const _,
-    };
-    let plat_node = FaultContextNode {
-        frame: &plat,
-        next: info.context,
-    };
-    let info = info.with_context(&plat_node);
-
-    if let Some(loc) = info.location {
-        defmt::error!("Fault at {}:{}: {}", loc.file(), loc.line(), info.error);
-    } else {
-        defmt::error!("Fault: {}", info.error);
-    }
-    for (i, frame) in info.context_iter().enumerate() {
-        defmt::error!("  {}: {}", i + 1, frame);
-    }
+pub fn report_fault(report: &FaultReport) {
+    let frame = CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) as usize;
+    scars_khal::fault::report(report);
+    defmt::error!("  riscv frame at {=usize:#x}", frame);
 }
 
 #[unsafe(no_mangle)]
@@ -493,8 +474,8 @@ impl CoreController for RISCV32 {
     }
 
     #[inline(always)]
-    fn on_fault(info: &FaultInfo) -> ! {
-        crate::on_fault(info)
+    fn on_fault(report: &FaultReport) -> ! {
+        crate::on_fault(report)
     }
 
     #[inline(always)]

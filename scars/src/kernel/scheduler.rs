@@ -570,6 +570,31 @@ impl Scheduler {
         }
     }
 
+    /// Calls `f` with each thread of the calling core: the running thread,
+    /// the ready threads by descending priority, the blocked threads, and
+    /// the idle thread, at most `limit` of them. Read without the preempt
+    /// lock, for the fault report.
+    ///
+    /// # Safety
+    /// The caller is the fault path on the calling core, with the core's
+    /// interrupts masked, after its `start_on`. The queues are written
+    /// only on the core, and no writer runs while the fault path does.
+    pub(crate) unsafe fn fault_threads(limit: usize, f: &mut dyn FnMut(&RawThread)) {
+        // SAFETY: the caller's guarantee; `start_on` installed the slot.
+        let raw = unsafe { Pin::new_unchecked(&*Scheduler::instance().raw.as_ptr()) };
+        let current = raw.current_thread();
+        let threads = core::iter::once(current);
+        #[cfg(feature = "multithreading")]
+        let threads = threads
+            .chain(raw.ready_queue().cursor_front())
+            .chain(raw.blocked_list().cursor_front());
+        let idle = (!core::ptr::eq(current.get_ref(), raw.idle_thread.get_ref()))
+            .then_some(raw.idle_thread);
+        for thread in threads.chain(idle).take(limit) {
+            f(&thread)
+        }
+    }
+
     /// Ceiling threshold, read from the live hardware register. A thread
     /// switch writes this register directly, bypassing [`Self::set_ceiling`].
     /// `Thread(_)` and `None` share one hardware value; unmasked reads

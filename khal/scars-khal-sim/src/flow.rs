@@ -3,7 +3,7 @@ use crate::context::{
     CURRENT_THREAD_CONTEXT, RUNNING_THREAD_CONTEXT, VirtualContext, VirtualTrap,
     current_thread_context,
 };
-use crate::error::{SimContext, SimulatorErrorKind};
+use crate::error::SimulatorErrorKind;
 use crate::signal::{ALARM_SIGNAL, INTERRUPT_SIGNAL, SYSCALL_SIGNAL};
 use core::mem::MaybeUninit;
 use core::sync::atomic::Ordering;
@@ -78,27 +78,13 @@ impl CoreController for Simulator {
         }
     }
 
-    fn on_fault(info: &FaultInfo) -> ! {
-        let plat = SimContext {
-            pid: unsafe { libc::getpid() },
-        };
-        let plat_node = FaultContextNode {
-            frame: &plat,
-            next: info.context,
-        };
-        let info = info.with_context(&plat_node);
-
-        if let Some(loc) = info.location {
-            defmt::error!("Fault at {}: {}", loc, info.error);
-        } else {
-            defmt::error!("Fault: {}", info.error);
-        }
-        for (i, frame) in info.context_iter().enumerate() {
-            defmt::error!("  {}: {}", i + 1, frame);
-        }
+    fn on_fault(report: &FaultReport) -> ! {
+        scars_khal::fault::report(report);
+        // SAFETY: `getpid` has no preconditions.
+        defmt::error!("  simulator pid {=i32}", unsafe { libc::getpid() });
 
         unsafe {
-            libc::exit(info.error.code().exit_code());
+            libc::exit(report.error.code().exit_code());
         }
     }
 

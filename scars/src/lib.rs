@@ -123,7 +123,8 @@ pub(crate) mod tuple;
 // do not context-switch), so it does not imply `multithreading`.
 extern crate self as scars;
 
-pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo};
+pub use fault::FaultReport;
+pub use scars_fault::{Fault, FaultCode, FaultInfo};
 pub use scars_macros::*;
 
 pub use events::{AtomicEvents, EXECUTOR_WAKEUP_EVENT, EventOptions, Events};

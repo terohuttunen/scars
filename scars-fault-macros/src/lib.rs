@@ -3,7 +3,6 @@
 //! This crate provides procedural macros for the `scars-fault` crate:
 //! - `#[derive(Fault)]`: Derives the `Fault` trait: the fault's code and
 //!   its formatting
-//! - `#[derive(FaultContext)]`: Derives the `FaultContext` trait
 //! - `#[fault_handler]`: Marks a function as the error handler
 //! - `fault!`: Macro for raising faults
 //!
@@ -127,30 +126,9 @@ const MESSAGES: bool = !cfg!(feature = "codes");
 #[proc_macro_derive(Fault, attributes(fault))]
 pub fn derive_fault(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
-    derive(&input, Derive::Fault)
+    derive(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
-}
-
-/// Derives the `FaultContext` trait and a matching formatting impl.
-///
-/// `FaultContext` is the contextual-frame counterpart to [`Fault`]: a
-/// type implementing it represents context attached to a propagating
-/// fault (running thread, captured registers, backtrace, etc.). It
-/// uses the same `#[fault("...")]` format-string attribute as
-/// `#[derive(Fault)]`, and carries no code.
-#[proc_macro_derive(FaultContext, attributes(fault))]
-pub fn derive_fault_context(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as syn::DeriveInput);
-    derive(&input, Derive::Context)
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Derive {
-    Fault,
-    Context,
 }
 
 /// One argument of a `#[fault(...)]` attribute: a message, a bare flag or
@@ -270,34 +248,30 @@ fn message_fields(message: &str) -> (String, Vec<String>) {
     (format, fields)
 }
 
-/// The write of one fault or frame: `[<code>] ` ahead of the message when
-/// `code` is given, and the code alone when a `Fault` drops its messages.
+/// The write of one fault: `[<code>] ` ahead of the message, and the code
+/// alone when the fault drops its messages.
 fn write_message(
-    code: Option<TokenStream2>,
+    code: TokenStream2,
     message: Option<&syn::LitStr>,
     name: &str,
     field: impl Fn(&str) -> TokenStream2,
 ) -> TokenStream2 {
-    let (mut format, mut args) = match (message, code.is_some() && !MESSAGES) {
-        (_, true) => (String::new(), Vec::new()),
-        (Some(message), false) => {
+    let (format, mut args) = match (message, MESSAGES) {
+        (_, false) => ("[{}]".to_string(), Vec::new()),
+        (Some(message), true) => {
             let (format, fields) = message_fields(&message.value());
-            (format, fields.iter().map(|name| field(name)).collect())
+            (
+                format!("[{{}}] {format}"),
+                fields.iter().map(|name| field(name)).collect(),
+            )
         }
-        (None, false) => (name.to_string(), Vec::new()),
+        (None, true) => (format!("[{{}}] {name}"), Vec::new()),
     };
-    if let Some(code) = code {
-        format = if format.is_empty() {
-            "[{}]".to_string()
-        } else {
-            format!("[{{}}] {format}")
-        };
-        args.insert(0, code);
-    }
+    args.insert(0, code);
     backend_write(&format, &args)
 }
 
-fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
+fn derive(input: &syn::DeriveInput) -> syn::Result<TokenStream2> {
     let name = &input.ident;
     let vis = &input.vis;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -307,28 +281,16 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
         syn::Data::Union(_) => {
             return Err(syn::Error::new(
                 input.span(),
-                "fault derives take a struct or an enum",
+                "#[derive(Fault)] takes a struct or an enum",
             ));
         }
     };
     let attrs = fault_attrs(&input.attrs, position)?;
-    if kind == Derive::Context {
-        if let Some(code) = attrs.domain.as_ref().or(attrs.number.as_ref()) {
-            return Err(syn::Error::new(
-                code.span(),
-                "a fault context carries no code",
-            ));
-        }
-    }
-    let domain = match (&attrs.domain, kind) {
-        (Some(domain), _) => Some(domain),
-        (None, Derive::Fault) => {
-            return Err(syn::Error::new(
-                input.ident.span(),
-                "a fault needs its code's domain: #[fault(domain = ...)]",
-            ));
-        }
-        (None, Derive::Context) => None,
+    let Some(domain) = &attrs.domain else {
+        return Err(syn::Error::new(
+            input.ident.span(),
+            "a fault needs its code's domain: #[fault(domain = ...)]",
+        ));
     };
 
     let mut consts = Vec::new();
@@ -358,7 +320,7 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
                     syn::Fields::Unit => quote! {},
                 };
 
-                let code = if let Some(domain) = domain {
+                let code = {
                     let Some((_, discriminant)) = &variant.discriminant else {
                         return Err(syn::Error::new(
                             variant_name.span(),
@@ -401,9 +363,7 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
                             }
                         });
                     }
-                    Some(quote! { Self::#const_name })
-                } else {
-                    None
+                    quote! { Self::#const_name }
                 };
 
                 let write = write_message(
@@ -455,9 +415,8 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
                     number_field = Some(field_access(field, i));
                 }
             }
-            let code = match (domain, &attrs.number, number_field) {
-                (None, _, _) => None,
-                (Some(domain), Some(number), _) => {
+            let code = match (&attrs.number, number_field) {
+                (Some(number), _) => {
                     consts.push(quote! {
                         /// The code of this fault.
                         #vis const CODE: ::scars_fault::FaultCode =
@@ -466,12 +425,12 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
                                 ::scars_fault::__fault_number((#number) as i128),
                             );
                     });
-                    Some(quote! { Self::CODE })
+                    quote! { Self::CODE }
                 }
-                (Some(domain), None, Some(field)) => {
-                    Some(quote! { ::scars_fault::FaultCode::new(#domain, #field as u16) })
+                (None, Some(field)) => {
+                    quote! { ::scars_fault::FaultCode::new(#domain, #field as u16) }
                 }
-                (Some(_), None, None) => {
+                (None, None) => {
                     return Err(syn::Error::new(
                         input.ident.span(),
                         "a fault struct needs #[fault(number = ...)] or a #[fault(number)] field",
@@ -484,17 +443,17 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
                 .enumerate()
                 .map(|(i, field)| field_access(field, i))
                 .collect();
-            code_body = match &code {
-                // Under `codes` no message reads the fields.
-                Some(code) if !MESSAGES => quote! {
+            // Under `codes` no message reads the fields.
+            code_body = if MESSAGES {
+                code
+            } else {
+                quote! {
                     let _ = (#(&#fields),*);
                     #code
-                },
-                Some(code) => code.clone(),
-                None => quote! { unreachable!() },
+                }
             };
             format_body = write_message(
-                code.map(|_| quote! { <Self as ::scars_fault::Fault>::code(self) }),
+                quote! { <Self as ::scars_fault::Fault>::code(self) },
                 attrs.message.as_ref(),
                 &name.to_string(),
                 |field| match field.parse::<usize>() {
@@ -512,17 +471,11 @@ fn derive(input: &syn::DeriveInput, kind: Derive) -> syn::Result<TokenStream2> {
         syn::Data::Union(_) => unreachable!(),
     };
 
-    let trait_path: syn::Path = match kind {
-        Derive::Fault => syn::parse_quote!(::scars_fault::Fault),
-        Derive::Context => syn::parse_quote!(::scars_fault::FaultContext),
-    };
-    let code_fn = match kind {
-        Derive::Fault => quote! {
-            fn code(&self) -> ::scars_fault::FaultCode {
-                #code_body
-            }
-        },
-        Derive::Context => quote! {},
+    let trait_path: syn::Path = syn::parse_quote!(::scars_fault::Fault);
+    let code_fn = quote! {
+        fn code(&self) -> ::scars_fault::FaultCode {
+            #code_body
+        }
     };
     let consts = if consts.is_empty() {
         quote! {}

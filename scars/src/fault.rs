@@ -3,12 +3,14 @@
 //! [`RuntimeError`] is a misuse of the kernel API, [`KernelPanic`] a
 //! kernel invariant broken at runtime, [`Panic`] a Rust panic, and the
 //! khal's `HardwareError` a processor fault. Each reaches
-//! `dispatch_fault`, which masks the core's
-//! interrupts and runs the hook installed by [`set_fault_hook`]. Without
-//! a hook it prepends the running context's frame ([`context`]) to the
-//! [`FaultInfo`] and passes it to the khal's `CoreController::on_fault`,
-//! which reports the fault and ends the run with the exit code of the
-//! fault's [`FaultCode`].
+//! `dispatch_fault`, which masks the core's interrupts and builds a
+//! [`FaultReport`]: the fault, its location, and the kernel's state on
+//! the core, which the report reads in place through [`KernelState`]
+//! (the core's masking state, the faulting context, the locks it holds
+//! and the core's threads). It passes the report to the hook installed
+//! by [`set_fault_hook`], or without one to the khal's
+//! `CoreController::on_fault`, which reports it and ends the run with the
+//! exit code of the fault's [`FaultCode`].
 //!
 //! Every fault carries a [`FaultCode`]: its type's [`domain`] and its
 //! number within the type. A `KernelPanic` or `RuntimeError` variant's
@@ -29,16 +31,18 @@
 //! hook or the khal's report, ends the run through
 //! `CoreController::on_exit` with its exit code, and runs neither again.
 
-pub mod context;
+mod state;
 
 use crate::kernel::hal;
 use crate::kernel::hal::{CoreId, NUM_CORES};
-use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use context::{BootstrapContext, InterruptContext, ThreadContext};
 use core::panic::Location;
 use scars_fault::fault_handler;
-pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo, Panic, domain};
+pub use scars_fault::{Fault, FaultCode, FaultInfo, Panic, domain};
+pub use scars_khal::fault::{
+    CoreState, FaultContext, FaultReport, KernelState, LockKind, LockSnapshot, MAX_ENTRIES,
+    PriorityInfo, ThreadSnapshot, ThreadState,
+};
 
 #[macro_export]
 macro_rules! runtime_error {
@@ -269,7 +273,6 @@ pub fn runtime_error(error: &dyn Fault) -> ! {
     let info = FaultInfo {
         error,
         location: Some(Location::caller()),
-        context: None,
     };
     dispatch_fault(&info)
 }
@@ -279,7 +282,6 @@ pub fn kernel_panic(error: &KernelPanic) -> ! {
     let info = FaultInfo {
         error,
         location: Some(Location::caller()),
-        context: None,
     };
     dispatch_fault(&info)
 }
@@ -289,22 +291,21 @@ pub unsafe fn _hardware_exception_handler(error: &dyn Fault) -> ! {
     let info = FaultInfo {
         error,
         location: None,
-        context: None,
     };
     dispatch_fault(&info)
 }
 
 /// Handler invoked in place of the platform fault entry. Diverges:
 /// a fault is not resumable, so the hook must terminate.
-pub type FaultHook = fn(&FaultInfo) -> !;
+pub type FaultHook = fn(&FaultReport) -> !;
 
 static FAULT_HOOK: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
 /// Route faults to `hook` instead of the platform fault entry.
 ///
-/// The hook runs before any running-context frame is attached, so it
-/// sees `error` and `location` but not the thread/interrupt frame. It
-/// runs in the faulting context with the core's interrupts masked.
+/// The hook receives the report the khal would: the fault, its location
+/// and the kernel's state on the faulting core. It runs in the faulting
+/// context with the core's interrupts masked.
 /// Intended for a test that asserts a path faults, and for
 /// application-level safe-state handling. A fault the hook raises ends
 /// the run with its exit code and no report, as does a panic on a
@@ -329,20 +330,19 @@ fn fault_hook() -> Option<FaultHook> {
 /// first fault and never cleared, since a fault does not return.
 static FAULTING: [AtomicBool; NUM_CORES] = [const { AtomicBool::new(false) }; NUM_CORES];
 
-/// Build the running-context frame for the current execution context
-/// (thread / interrupt / pre-scheduler), prepend it to `info`, and
-/// hand off to the platform fault entry.
-///
-/// Reads the thread's priority and state through
-/// `RawThread::fault_snapshot`, without the preempt lock, because the
-/// fault path must not take any preempt locks — the cells are written
-/// under `CorePreemptLock`, but here we are heading to `-> !` and a
-/// half-applied update is preferable to a deadlock.
+/// Report `info` with the kernel's state on the calling core to the hook
+/// installed by [`set_fault_hook`], or without one to the khal's
+/// `CoreController::on_fault`.
 ///
 /// Runs the hook and the platform fault entry with the core's
 /// interrupts masked: no interrupt handler or thread switch on the core
-/// runs during the report.
+/// runs during the report. The report reads the kernel's state without
+/// the preempt lock, which the fault path does not take.
 fn dispatch_fault(info: &FaultInfo) -> ! {
+    // Read ahead of masking, so the report shows the state the fault was
+    // raised under.
+    let core_state = state::core_state();
+
     // SAFETY: the fault path does not return, so the core switches no
     // thread with the lock held; no release pairs with this acquisition.
     unsafe { hal::acquire_local_lock() };
@@ -353,53 +353,19 @@ fn dispatch_fault(info: &FaultInfo) -> ! {
         hal::exit(info.error.code().exit_code())
     }
 
-    if let Some(hook) = fault_hook() {
-        hook(info)
-    }
+    // SAFETY: the fault path on the calling core, which the local lock
+    // masks, and the state stays on this core.
+    let state = unsafe { state::FaultState::new(core_state) };
+    let report = FaultReport {
+        error: info.error,
+        location: info.location,
+        kernel: &state,
+    };
 
-    if !Scheduler::is_initialized() {
-        let ctx = BootstrapContext;
-        let node = FaultContextNode {
-            frame: &ctx,
-            next: info.context,
-        };
-        let info = info.with_context(&node);
-        hal::fault(&info)
-    } else {
-        match Scheduler::current_execution_context() {
-            ExecutionContext::Thread(thread) => {
-                // SAFETY: this is the fault path, in the thread's own
-                // context.
-                let (active_priority, state) = unsafe { thread.fault_snapshot() };
-                let ctx = ThreadContext {
-                    thread_id: thread.thread_id,
-                    name: thread.name,
-                    base_priority: thread.base_priority,
-                    active_priority,
-                    state,
-                };
-                let node = FaultContextNode {
-                    frame: &ctx,
-                    next: info.context,
-                };
-                let info = info.with_context(&node);
-                hal::fault(&info)
-            }
-            ExecutionContext::Interrupt(irq) => {
-                let ctx = InterruptContext {
-                    irq_number: irq.interrupt_number(),
-                    base_priority: irq.base_priority(),
-                    active_priority: irq.priority(),
-                };
-                let node = FaultContextNode {
-                    frame: &ctx,
-                    next: info.context,
-                };
-                let info = info.with_context(&node);
-                hal::fault(&info)
-            }
-        }
+    if let Some(hook) = fault_hook() {
+        hook(&report)
     }
+    hal::fault(&report)
 }
 
 /*
@@ -422,7 +388,6 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     let info = FaultInfo {
         error: &Panic,
         location: info.location(),
-        context: None,
     };
     dispatch_fault(&info)
 }

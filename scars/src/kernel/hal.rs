@@ -1,6 +1,6 @@
 use crate::priority::InterruptPriority;
 use core::mem::MaybeUninit;
-use scars_fault::FaultInfo;
+use scars_khal::FaultReport;
 use scars_khal::*;
 #[cfg(feature = "khal-e310x")]
 pub use scars_khal_e310x as kernel_hal;
@@ -256,8 +256,8 @@ pub fn exit(exit_code: i32) -> ! {
 
 #[allow(dead_code)]
 #[inline(always)]
-pub fn fault(info: &FaultInfo) -> ! {
-    <kernel_hal::HAL as CoreController>::on_fault(info)
+pub fn fault(report: &FaultReport) -> ! {
+    <kernel_hal::HAL as CoreController>::on_fault(report)
 }
 
 #[allow(dead_code)]
