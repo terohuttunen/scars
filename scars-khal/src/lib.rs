@@ -727,7 +727,8 @@ pub trait CoreController: Sync {
     /// `ThreadContext` / `InterruptContext` / `BootstrapContext`). The
     /// implementation may prepend its own platform-specific
     /// [`FaultContext`] (captured registers, MCAUSE/MEPC, etc.) before
-    /// formatting and terminating. Must not return.
+    /// formatting. Ends the run as [`on_exit`](Self::on_exit) with the
+    /// fault code's [`FaultCode::exit_code`].
     fn on_fault(info: &FaultInfo) -> !;
 
     /// Called by the kernel when the idle thread is running.

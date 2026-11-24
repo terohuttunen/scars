@@ -270,10 +270,10 @@ pub fn on_exit(exit_code: i32) -> ! {
 }
 
 /// Print `info` with the thread context at `frame` through defmt, then
-/// panic through defmt.
+/// end the run with the exit code of the fault's code.
 pub fn on_fault(info: &FaultInfo, frame: *const Context) -> ! {
     report_fault(info, frame);
-    defmt::panic!()
+    on_exit(info.error.code().exit_code())
 }
 
 /// Print `info` with the thread context at `frame` through defmt. The

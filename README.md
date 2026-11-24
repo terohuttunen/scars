@@ -698,9 +698,10 @@ set_fault_hook(|info| {
 });
 ```
 
-A fault reports as `[<domain>.<number>] <message>`. An application's own
-fault types derive `Fault` in a domain from `domain::APPLICATION`
-(`0x80`) up.
+A fault reports as `[<domain>.<number>] <message>`. The khal ends the run
+with the code's `FaultCode::exit_code`, the domain in its low byte; the
+simulator's exit status is that byte. An application's own fault types
+derive `Fault` in a domain from `domain::APPLICATION` (`0x80`) up.
 
 `scars::abort()` ends the run with exit code 1.
 

@@ -57,8 +57,8 @@ impl CoreController for TestHal {
     }
 
     fn on_fault(info: &FaultInfo) -> ! {
-        // A kernel fault during a unit test is a test failure: surface it
-        // and exit non-zero rather than silently continuing.
+        // A kernel fault during a unit test is a test failure: report it
+        // and exit with the exit code of the fault's code.
         if let Some(loc) = info.location {
             std::eprintln!("Fault at {}: {}", loc, info.error);
         } else {
@@ -67,7 +67,7 @@ impl CoreController for TestHal {
         for (i, frame) in info.context_iter().enumerate() {
             std::eprintln!("  {}: {}", i + 1, frame);
         }
-        std::process::exit(101);
+        std::process::exit(info.error.code().exit_code());
     }
 
     #[inline(always)]

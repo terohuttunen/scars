@@ -116,15 +116,15 @@ impl CoreController for RP2350 {
         scars_arch_cortex_m::on_exit(exit_code)
     }
 
-    /// On core 1, reports the fault and exits with code 1 through core 0;
-    /// see `on_exit`.
+    /// On core 1, reports the fault and exits with the exit code of the
+    /// fault's code through core 0; see `on_exit`.
     #[inline(always)]
     fn on_fault(info: &scars_khal::FaultInfo) -> ! {
         let frame =
             CURRENT_THREAD_CONTEXT[sio_cpuid() as usize].load(Ordering::Relaxed) as *const _;
         if sio_cpuid() != 0 {
             scars_arch_cortex_m::report_fault(info, frame);
-            ipi::exit_through_core0(1)
+            ipi::exit_through_core0(info.error.code().exit_code())
         }
         scars_arch_cortex_m::on_fault(info, frame)
     }

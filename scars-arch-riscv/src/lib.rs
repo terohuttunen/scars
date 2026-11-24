@@ -425,7 +425,7 @@ fn on_exit(_exit_code: i32) -> ! {
 
 fn on_fault(info: &FaultInfo) -> ! {
     report_fault(info);
-    on_exit(1)
+    on_exit(info.error.code().exit_code())
 }
 
 /// Print `info` with the running thread's trap frame through defmt. The

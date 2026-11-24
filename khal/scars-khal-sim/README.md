@@ -68,7 +68,9 @@ controller holds the threshold as 0 for `None` and `t + 1` for
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 16 KiB.
 - **Exit.** `on_exit` ends the process with `exit`, `on_abort` with
-  `abort`; a fault prints its report and exits with code 1.
+  `abort`; a fault prints its report and exits with its code's
+  `FaultCode::exit_code`, whose low byte, the fault's domain, is the
+  process's exit status.
 
 ## Configuration
 

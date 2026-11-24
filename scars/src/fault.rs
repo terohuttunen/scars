@@ -6,7 +6,8 @@
 //! interrupts and runs the hook installed by [`set_fault_hook`]. Without
 //! a hook it prepends the running context's frame ([`context`]) to the
 //! [`FaultInfo`] and passes it to the khal's `CoreController::on_fault`,
-//! which reports the fault and ends the run.
+//! which reports the fault and ends the run with the exit code of the
+//! fault's [`FaultCode`].
 //!
 //! Every fault carries a [`FaultCode`]: its type's [`domain`] and its
 //! number within the type. A `KernelPanic` or `RuntimeError` variant's

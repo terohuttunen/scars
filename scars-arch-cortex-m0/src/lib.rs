@@ -212,7 +212,7 @@ pub fn on_fault(info: &FaultInfo) -> ! {
     for (i, frame) in info.context_iter().enumerate() {
         defmt::error!("  {}: {}", i + 1, frame);
     }
-    defmt::panic!()
+    on_exit(info.error.code().exit_code())
 }
 
 pub fn on_idle() {

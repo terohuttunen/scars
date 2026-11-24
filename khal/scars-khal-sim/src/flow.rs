@@ -98,7 +98,7 @@ impl CoreController for Simulator {
         }
 
         unsafe {
-            libc::exit(1);
+            libc::exit(info.error.code().exit_code());
         }
     }
 
