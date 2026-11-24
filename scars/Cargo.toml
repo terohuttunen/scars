@@ -432,6 +432,11 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_panic_in_thread"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_try_wait_in_interrupt_lock"
 harness = false
 required-features = ["multithreading"]

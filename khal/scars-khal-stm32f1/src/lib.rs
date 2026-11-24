@@ -20,12 +20,6 @@ const PRIO_BITS: u8 = pac::NVIC_PRIO_BITS;
 
 defmt::timestamp!("{=u32:us}", 0);
 
-/// Ends the run with exit code 1.
-#[defmt::panic_handler]
-fn defmt_panic() -> ! {
-    scars_arch_cortex_m::on_exit(1)
-}
-
 /// The frequencies of the clock tree `_scars_configure_clocks` brought
 /// up. `setup_clock` derives the kernel timer's prescaler from
 /// `pclk1_timer`.

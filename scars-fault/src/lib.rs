@@ -34,6 +34,9 @@ compile_error!("scars-fault: features `defmt` and `display` are mutually exclusi
 #[cfg(not(any(feature = "defmt", feature = "display", feature = "codes")))]
 compile_error!("scars-fault: enable one of features `defmt`, `display` or `codes`");
 
+// `#[derive(Fault)]` names its paths through `::scars_fault`.
+extern crate self as scars_fault;
+
 pub use scars_fault_macros::{Fault, FaultContext, fault, fault_handler};
 
 #[cfg(feature = "defmt")]
@@ -130,6 +133,8 @@ pub mod domain {
     pub const SIMULATOR: u8 = 7;
     /// The test khal's faults.
     pub const TEST_HARNESS: u8 = 8;
+    /// A Rust panic, [`Panic`](crate::Panic).
+    pub const PANIC: u8 = 9;
     /// The first of the application's domains, `0x80` to `0xFF`.
     pub const APPLICATION: u8 = 0x80;
 }
@@ -342,5 +347,28 @@ pub fn handle_fault(error: &dyn Fault) -> ! {
         location: Some(core::panic::Location::caller()),
         context: None,
     };
+    unsafe { _fault_handler(&info) }
+}
+
+/// A Rust panic: a failed assertion, an `unwrap` of `None` or `Err`, an
+/// index out of bounds, an arithmetic overflow or a division by zero,
+/// among others. The fault carries the panic's location and no message.
+#[derive(Fault)]
+#[fault(domain = domain::PANIC, number = 1)]
+#[fault("Panic")]
+pub struct Panic;
+
+/// Dispatches a [`Panic`] at `location` to the registered handler. A
+/// panic handler calls it, or a hosted target's panic hook. The weak
+/// default handlers panic, so a panic handler that calls it with no
+/// `#[fault_handler]` function linked enters itself again.
+pub fn handle_panic(location: Option<&core::panic::Location<'_>>) -> ! {
+    let info = FaultInfo {
+        error: &Panic,
+        location,
+        context: None,
+    };
+    // SAFETY: `_fault_handler` resolves to the `#[fault_handler]` function
+    // or the weak default, both of the signature declared here.
     unsafe { _fault_handler(&info) }
 }

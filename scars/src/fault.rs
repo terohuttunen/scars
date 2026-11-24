@@ -1,8 +1,9 @@
 //! Faults: the errors the kernel does not return from.
 //!
 //! [`RuntimeError`] is a misuse of the kernel API, [`KernelPanic`] a
-//! kernel invariant broken at runtime, and the khal's `HardwareError` a
-//! processor fault. Each reaches `dispatch_fault`, which masks the core's
+//! kernel invariant broken at runtime, [`Panic`] a Rust panic, and the
+//! khal's `HardwareError` a processor fault. Each reaches
+//! `dispatch_fault`, which masks the core's
 //! interrupts and runs the hook installed by [`set_fault_hook`]. Without
 //! a hook it prepends the running context's frame ([`context`]) to the
 //! [`FaultInfo`] and passes it to the khal's `CoreController::on_fault`,
@@ -19,19 +20,25 @@
 //! handler, the idle thread and `init`, and before the scheduler runs.
 //! It does not return to the context that raised it.
 //!
-//! The kernel's panic handler logs a panic's location and ends the run
-//! with exit code 1 through the khal's `CoreController::on_exit`, without
-//! running the hook or `on_fault`.
+//! A panic reaches `dispatch_fault` as a [`Panic`] at the panic's
+//! location: the kernel's panic handler raises it on a bare-metal khal,
+//! and a hosted khal's panic hook raises it after printing the panic's
+//! message.
+//!
+//! A fault raised on a core while `dispatch_fault` runs there, from the
+//! hook or the khal's report, ends the run through
+//! `CoreController::on_exit` with its exit code, and runs neither again.
 
 pub mod context;
 
 use crate::kernel::hal;
+use crate::kernel::hal::{CoreId, NUM_CORES};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
-use crate::sync::atomic::{AtomicPtr, Ordering};
+use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use context::{BootstrapContext, InterruptContext, ThreadContext};
 use core::panic::Location;
 use scars_fault::fault_handler;
-pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo, domain};
+pub use scars_fault::{Fault, FaultCode, FaultContext, FaultContextNode, FaultInfo, Panic, domain};
 
 #[macro_export]
 macro_rules! runtime_error {
@@ -299,8 +306,10 @@ static FAULT_HOOK: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 /// sees `error` and `location` but not the thread/interrupt frame. It
 /// runs in the faulting context with the core's interrupts masked.
 /// Intended for a test that asserts a path faults, and for
-/// application-level safe-state handling. Installing a hook that
-/// itself faults recurses.
+/// application-level safe-state handling. A fault the hook raises ends
+/// the run with its exit code and no report, as does a panic on a
+/// bare-metal khal; a hosted khal's runtime aborts on a panic inside
+/// its panic hook.
 pub fn set_fault_hook(hook: FaultHook) {
     FAULT_HOOK.store(hook as *mut (), Ordering::Relaxed);
 }
@@ -315,6 +324,10 @@ fn fault_hook() -> Option<FaultHook> {
         Some(unsafe { core::mem::transmute::<*mut (), FaultHook>(hook) })
     }
 }
+
+/// Per core, whether `dispatch_fault` runs on the core. Set by the core's
+/// first fault and never cleared, since a fault does not return.
+static FAULTING: [AtomicBool; NUM_CORES] = [const { AtomicBool::new(false) }; NUM_CORES];
 
 /// Build the running-context frame for the current execution context
 /// (thread / interrupt / pre-scheduler), prepend it to `info`, and
@@ -333,6 +346,12 @@ fn dispatch_fault(info: &FaultInfo) -> ! {
     // SAFETY: the fault path does not return, so the core switches no
     // thread with the lock held; no release pairs with this acquisition.
     unsafe { hal::acquire_local_lock() };
+
+    // Relaxed: only the core itself reads and writes its flag, with its
+    // interrupts masked.
+    if FAULTING[CoreId::current().as_usize()].swap(true, Ordering::Relaxed) {
+        hal::exit(info.error.code().exit_code())
+    }
 
     if let Some(hook) = fault_hook() {
         hook(info)
@@ -400,11 +419,10 @@ fn handle_fault(info: &FaultInfo) -> ! {
 #[cfg(not(any(feature = "khal-sim", feature = "khal-test")))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    if let Some(location) = info.location() {
-        defmt::error!("panic at {}:{}", location.file(), location.line());
-    } else {
-        defmt::error!("panic");
-    }
-
-    hal::exit(1)
+    let info = FaultInfo {
+        error: &Panic,
+        location: info.location(),
+        context: None,
+    };
+    dispatch_fault(&info)
 }

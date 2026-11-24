@@ -24,12 +24,6 @@ const PRIO_BITS: u8 = pac::NVIC_PRIO_BITS;
 
 defmt::timestamp!("{=u32:us}", 0);
 
-/// Ends the run with exit code 1.
-#[defmt::panic_handler]
-fn defmt_panic() -> ! {
-    scars_arch_cortex_m::on_exit(1)
-}
-
 /// Runs from the reset handler before RAM initialization, on the stack
 /// pointer the entry path arrived with. Selects the main stack pointer
 /// for thread mode and clears the FP context flag: a resident bootloader

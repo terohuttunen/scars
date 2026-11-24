@@ -678,9 +678,11 @@ of one core. `CoreToken<CORE>` proves the running core and lets a lock's
 
 ## Faults and runtime errors
 
-A misuse of the kernel API raises a `RuntimeError` and a processor fault a
-hardware fault; neither returns. The khal reports the fault and ends the
-run with a non-zero exit code. `set_fault_hook(hook)` routes faults to the
+A misuse of the kernel API raises a `RuntimeError`, a processor fault a
+hardware fault, and a Rust panic, such as a division by zero, a
+`scars::fault::Panic` at the panic's location; none returns. The khal
+reports the fault with the running thread or interrupt handler and ends
+the run with a non-zero exit code. `set_fault_hook(hook)` routes faults to the
 application's `fn(&FaultInfo) -> !` in place of the khal's report. The
 hook runs in the faulting context with the core's interrupts masked.
 

@@ -122,8 +122,19 @@ impl Simulator {
     }
 }
 
+/// Routes a panic to the kernel's fault path as a `Panic` at its location,
+/// after the default hook prints its message.
+fn route_panics() {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(std::boxed::Box::new(move |info| {
+        print(info);
+        scars_fault::handle_panic(info.location())
+    }));
+}
+
 #[unsafe(no_mangle)]
 fn main() {
+    route_panics();
     // SAFETY: the default core's entry point runs once, and `init`
     // brings up the hardware ahead of `start_kernel`.
     unsafe {
