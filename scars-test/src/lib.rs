@@ -2,7 +2,7 @@
 #[allow(unused_imports)]
 use core::panic::PanicInfo;
 use scars_fault::FaultCode;
-use scars_khal::FaultReport;
+use scars_khal::{CoreController, FaultReport};
 
 #[cfg(not(any(feature = "std", feature = "semihosting", feature = "rtt")))]
 compile_error!(
@@ -66,7 +66,7 @@ pub fn test_fail() -> ! {
 /// Ends the test from a fault hook: passes when `report` carries the code
 /// `expected`, and fails otherwise, printing the code `report` carries
 /// and where it was raised.
-pub fn expect_fault(report: &FaultReport, expected: FaultCode) -> ! {
+pub fn expect_fault<H: CoreController>(report: &FaultReport<'_, H>, expected: FaultCode) -> ! {
     let raised = report.error.code();
     if raised == expected {
         test_succeed()

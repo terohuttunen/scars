@@ -304,7 +304,7 @@ impl CoreController for Esp32C6 {
         }
     }
 
-    fn on_fault(report: &::scars_khal::FaultReport) -> ! {
+    fn on_fault(report: &::scars_khal::FaultReport<'_, Self>) -> ! {
         scars_arch_riscv::report_fault(report);
         <Self as CoreController>::on_exit(report.error.code().exit_code())
     }

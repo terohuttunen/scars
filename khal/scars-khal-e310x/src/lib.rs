@@ -367,8 +367,8 @@ impl CoreController for E310x {
         RISCV32::on_exit(exit_code)
     }
 
-    fn on_fault(report: &::scars_khal::FaultReport) -> ! {
-        RISCV32::on_fault(report)
+    fn on_fault(report: &::scars_khal::FaultReport<'_, Self>) -> ! {
+        scars_arch_riscv::on_fault(report)
     }
 
     fn on_idle() {

@@ -18,8 +18,8 @@ turns on `khal-stm32h7` and selects the chip's PAC.
 | SVCall | Syscalls, at hardware priority 0 |
 | BASEPRI | The interrupt threshold |
 | PRIMASK | The local lock |
-| HardFault | Reported through the kernel's fault path and the fault hook |
-| MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; `init` disables these handlers, so their faults escalate to HardFault |
+| HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
+| MemManage, BusFault, UsageFault | Reported as HardFault is; `init` disables these handlers, and the core enables them with the trap on division by zero (CCR's `DIV_0_TRP`) when it starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; `init` stops SysTick |
 | RCC | Clock tree and Sleep-mode clock enables, set at `init` (see Configuration) |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |

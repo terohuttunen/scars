@@ -78,7 +78,7 @@ impl CoreController for Simulator {
         }
     }
 
-    fn on_fault(report: &FaultReport) -> ! {
+    fn on_fault(report: &FaultReport<'_, Self>) -> ! {
         scars_khal::fault::report(report);
         // SAFETY: `getpid` has no preconditions.
         defmt::error!("  simulator pid {=i32}", unsafe { libc::getpid() });

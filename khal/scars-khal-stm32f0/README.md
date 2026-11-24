@@ -15,7 +15,7 @@ in the `scars` crate).
 | PendSV | The service call, at the lowest hardware priority |
 | SVCall | Syscalls, at the lowest hardware priority |
 | PRIMASK | The interrupt threshold and the local lock |
-| HardFault | Reported through the kernel's fault path and the fault hook |
+| HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked |
 | SysTick, NMI | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 

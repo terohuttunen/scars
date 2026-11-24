@@ -94,6 +94,12 @@ impl ContextInfo for RISCVTrapFrame {
         self.gp_regs[1] as *const u8
     }
 
+    /// The `pc` the trap that switched the thread out saved, or `init`
+    /// set.
+    unsafe fn saved_pc(&self) -> Option<usize> {
+        Some(self.pc)
+    }
+
     unsafe fn init(
         _name: &'static str,
         main_fn: *const (),
@@ -187,10 +193,16 @@ pub unsafe fn dispatch_exception(mepc: usize, mtval: usize, code: usize) {
             context.gp_regs[7] = rval;
         }
         code => {
-            let kind = FaultKind::try_from(code).unwrap_or(FaultKind::Unknown);
-            let frame = CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst);
-            let exception = RISCFault::new(kind, mtval, frame);
-            RISCV32::kernel_exception_handler(&exception);
+            let exception = RISCFault {
+                kind: FaultKind::try_from(code).unwrap_or(FaultKind::Unknown),
+                code,
+                mepc,
+                mtval,
+            };
+            // SAFETY: the RISC-V khals name `RISCFault` as their
+            // `HardwareError`, and this trap handler is linked into a
+            // kernel built with one of them.
+            unsafe { RISCV32::kernel_exception_handler(&exception) };
         }
     }
 }
@@ -233,21 +245,34 @@ impl TryFrom<usize> for FaultKind {
     }
 }
 
+/// A synchronous exception, with the trap CSRs the core latched.
 #[derive(PartialEq, Eq, Copy, Clone, Fault)]
 #[fault(domain = scars_fault::domain::RISCV_EXCEPTION)]
-#[fault("RISCV fault: {kind:?} mtval = {mtval}")]
+#[fault("RISC-V {kind:?}")]
 pub struct RISCFault {
+    /// The exception the core took; `Unknown` for a code this crate does
+    /// not name.
     #[fault(number)]
-    kind: FaultKind,
-    mtval: usize,
-    /// The context of the thread the fault interrupted; null for a fault
-    /// taken before the first thread starts.
-    frame: *const RISCVTrapFrame,
+    pub kind: FaultKind,
+    /// The exception code of `mcause`.
+    pub code: usize,
+    /// `mepc`: the address of the instruction that took the exception.
+    pub mepc: usize,
+    /// `mtval`: the faulting address of an access or misaligned fault, the
+    /// instruction of an illegal instruction, or 0.
+    pub mtval: usize,
 }
 
 impl RISCFault {
-    pub fn new(kind: FaultKind, mtval: usize, frame: *const RISCVTrapFrame) -> RISCFault {
-        RISCFault { kind, mtval, frame }
+    /// Writes the fault's trap CSRs through defmt.
+    pub fn report(&self) {
+        defmt::error!(
+            "  {} at mepc {=usize:#010x}, mcause {=usize}, mtval {=usize:#010x}",
+            self.kind,
+            self.mepc,
+            self.code,
+            self.mtval
+        );
     }
 }
 
@@ -418,18 +443,21 @@ fn on_exit(_exit_code: i32) -> ! {
     }
 }
 
-fn on_fault(report: &FaultReport) -> ! {
+/// Print `report` through defmt, with an exception's trap CSRs, then end
+/// the run with the exit code of the fault's code.
+pub fn on_fault<H: CoreController<HardwareError = RISCFault>>(report: &FaultReport<'_, H>) -> ! {
     report_fault(report);
     on_exit(report.error.code().exit_code())
 }
 
-/// Print `report` with the running thread's trap frame through defmt. The
-/// fault half of `on_fault`, for a platform that exits through its own
+/// Print `report` through defmt, with an exception's trap CSRs. The
+/// report half of `on_fault`, for a platform that exits through its own
 /// `on_exit`.
-pub fn report_fault(report: &FaultReport) {
-    let frame = CURRENT_THREAD_CONTEXT.load(Ordering::SeqCst) as usize;
+pub fn report_fault<H: CoreController<HardwareError = RISCFault>>(report: &FaultReport<'_, H>) {
     scars_khal::fault::report(report);
-    defmt::error!("  riscv frame at {=usize:#x}", frame);
+    if let Some(fault) = report.hardware {
+        fault.report();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -474,7 +502,7 @@ impl CoreController for RISCV32 {
     }
 
     #[inline(always)]
-    fn on_fault(report: &FaultReport) -> ! {
+    fn on_fault(report: &FaultReport<'_, Self>) -> ! {
         crate::on_fault(report)
     }
 

@@ -16,6 +16,7 @@ use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::priority::Priority;
 use crate::sync::lock::preempt_lock::is_preempt_allowed;
 use crate::thread::{RawThread, ThreadExecutionState};
+use scars_khal::ContextInfo;
 
 /// The masking state of the calling core. `dispatch_fault` reads it ahead
 /// of masking the core, so the report shows the state the fault was
@@ -167,6 +168,12 @@ unsafe fn snapshot(thread: &RawThread) -> ThreadSnapshot {
     // SAFETY: `attach` writes the stack before the thread runs or is
     // queued, and the caller's thread is attached.
     let stack = unsafe { thread.stack.assume_init_ref() };
+    let saved_pc = match state {
+        ThreadExecutionState::Running => None,
+        // SAFETY: `attach` initializes the context, and a thread not
+        // running is switched out.
+        _ => unsafe { thread.context.assume_init_ref().saved_pc() },
+    };
     ThreadSnapshot {
         id: thread.thread_id,
         name: thread.name,
@@ -182,6 +189,7 @@ unsafe fn snapshot(thread: &RawThread) -> ThreadSnapshot {
         stack_start: stack.bottom_ptr() as usize - stack.size(),
         stack_size: stack.size(),
         stack_intact: stack.is_alive(),
+        saved_pc,
     }
 }
 

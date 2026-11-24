@@ -42,6 +42,14 @@ impl ContextInfo for Context {
         self.sp as *const _
     }
 
+    /// The return address in the exception frame at `sp`, which the
+    /// exception that switched the thread out stacked, or `init` built.
+    unsafe fn saved_pc(&self) -> Option<usize> {
+        // SAFETY: the caller's contract: a switched-out thread's `sp` points
+        // at its exception frame, whose seventh word is the return address.
+        Some(unsafe { (self.sp as *const u32).add(6).read() } as usize)
+    }
+
     unsafe fn init(
         _name: &'static str,
         main_fn: *const (),
@@ -93,28 +101,89 @@ pub enum FaultKind {
     HardFault = 3,
 }
 
+/// The registers the core stacks on exception entry, in stacking order.
+#[repr(C)]
+#[derive(PartialEq, Eq, Copy, Clone, Debug, defmt::Format)]
+pub struct ExceptionFrame {
+    pub r0: u32,
+    pub r1: u32,
+    pub r2: u32,
+    pub r3: u32,
+    pub r12: u32,
+    pub lr: u32,
+    /// The address of the instruction the exception interrupted: the
+    /// faulting instruction, for a synchronous fault.
+    pub pc: u32,
+    pub xpsr: u32,
+}
+
+/// A HardFault, with the registers the core stacked. ARMv6-M latches no
+/// fault status.
 #[derive(PartialEq, Eq, Copy, Clone, Fault)]
 #[fault(domain = scars_fault::domain::CORTEX_M_EXCEPTION)]
-#[fault("Cortex-M0 fault: {kind:?}")]
+#[fault("Cortex-M0 {kind:?}")]
 pub struct CortexMFault {
+    /// The exception the core took.
     #[fault(number)]
-    kind: FaultKind,
-    frame: *const Context,
+    pub kind: FaultKind,
+    /// The registers the core stacked.
+    pub frame: ExceptionFrame,
+    /// The EXC_RETURN value of the exception entry. Bit 2 set: the core
+    /// stacked the frame on the process stack, in a thread; clear: on the
+    /// main stack, in a handler or before the first thread.
+    pub exc_return: u32,
+}
+
+impl CortexMFault {
+    /// Writes the fault's registers through defmt.
+    pub fn report(&self) {
+        let stack = if self.exc_return & (1 << 2) != 0 {
+            "process stack"
+        } else {
+            "main stack"
+        };
+        let frame = &self.frame;
+        defmt::error!(
+            "  {} at pc {=u32:#010x}, lr {=u32:#010x}, xpsr {=u32:#010x}, from the {=str}",
+            self.kind,
+            frame.pc,
+            frame.lr,
+            frame.xpsr,
+            stack
+        );
+        defmt::error!(
+            "  r0 {=u32:#010x} r1 {=u32:#010x} r2 {=u32:#010x} r3 {=u32:#010x} r12 {=u32:#010x}",
+            frame.r0,
+            frame.r1,
+            frame.r2,
+            frame.r3,
+            frame.r12
+        );
+    }
 }
 
 /// Report the HardFault the core is taking through the kernel's hardware
-/// exception path, with `H`'s running thread context. From the HardFault
-/// vector of `H` alone.
-pub fn fault_exception<H>() -> !
+/// exception path, with the registers stacked at `frame`. Entered from
+/// the HardFault vector of `H` alone, which passes the stack pointer and
+/// the EXC_RETURN value of the exception entry.
+///
+/// # Safety
+/// `frame` is the stack pointer the exception entry stacked its frame at,
+/// and `exc_return` the EXC_RETURN value of that entry.
+pub unsafe extern "C" fn fault_exception<H>(frame: *const ExceptionFrame, exc_return: u32) -> !
 where
     H: CoreController<Context = Context, HardwareError = CortexMFault>,
 {
     use scars_khal::callbacks::KernelCallbacks;
     let fault = CortexMFault {
         kind: FaultKind::HardFault,
-        frame: H::current_thread_context(),
+        // SAFETY: the caller's contract.
+        frame: unsafe { frame.read() },
+        exc_return,
     };
-    H::kernel_exception_handler(&fault)
+    // SAFETY: `H`'s vector is linked into the kernel built with `H` as its
+    // khal, whose `HardwareError` is `CortexMFault`.
+    unsafe { H::kernel_exception_handler(&fault) }
 }
 
 /// # Safety
@@ -188,10 +257,13 @@ pub fn on_exit(exit_code: i32) -> ! {
     }
 }
 
-pub fn on_fault(report: &FaultReport) -> ! {
-    let frame = CURRENT_THREAD_CONTEXT.load(core::sync::atomic::Ordering::SeqCst) as usize;
+/// Print `report` through defmt, with a HardFault's registers, then end
+/// the run with the exit code of the fault's code.
+pub fn on_fault<H: CoreController<HardwareError = CortexMFault>>(report: &FaultReport<'_, H>) -> ! {
     scars_khal::fault::report(report);
-    defmt::error!("  cortex-m0 frame at {=usize:#x}", frame);
+    if let Some(fault) = report.hardware {
+        fault.report();
+    }
     on_exit(report.error.code().exit_code())
 }
 
@@ -253,12 +325,31 @@ macro_rules! impl_core_controller {
         $crate::impl_core_controller!($struct_name, on_idle = $crate::on_idle());
     };
     ($struct_name:ident, on_idle = $on_idle:expr) => {
-        /// HardFault vector: reports the fault through the kernel's
+        /// HardFault vector: passes the exception frame and EXC_RETURN to
+        /// `fault_exception`, which reports the fault through the kernel's
         /// hardware exception path.
         #[unsafe(export_name = "HardFault")]
         #[unsafe(link_section = ".HardFault.user")]
+        #[unsafe(naked)]
         pub unsafe extern "C" fn _scars_hard_fault() -> ! {
-            $crate::fault_exception::<$struct_name>()
+            // Entered with LR holding EXC_RETURN, whose bit 2 selects the
+            // stack the core stacked the frame on: the process stack when
+            // set, the main stack when clear. Nothing is pushed before the
+            // branch, so the selected stack pointer is the frame's address.
+            // `bl` reaches the entry from anywhere in flash; the entry does
+            // not return, so the LR it writes is unused.
+            ::core::arch::naked_asm!(
+                "movs r0, #4",
+                "mov r1, lr",
+                "tst r0, r1",
+                "beq 1f",
+                "mrs r0, psp",
+                "bl {entry}",
+                "1:",
+                "mrs r0, msp",
+                "bl {entry}",
+                entry = sym $crate::fault_exception::<$struct_name>,
+            )
         }
 
         impl ::scars_khal::CoreController for $struct_name {
@@ -299,7 +390,7 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn on_fault(report: &::scars_khal::FaultReport) -> ! {
+            fn on_fault(report: &::scars_khal::FaultReport<'_, Self>) -> ! {
                 $crate::on_fault(report)
             }
 

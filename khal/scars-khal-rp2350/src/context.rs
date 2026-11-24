@@ -93,6 +93,7 @@ impl CoreController for RP2350 {
             multicore::signal_core1_alive();
         }
 
+        scars_arch_cortex_m::enable_fault_exceptions();
         // SAFETY: the caller's contract.
         unsafe { scars_arch_cortex_m::start_first_thread(idle_context) }
     }
@@ -119,14 +120,12 @@ impl CoreController for RP2350 {
     /// On core 1, reports the fault and exits with the exit code of the
     /// fault's code through core 0; see `on_exit`.
     #[inline(always)]
-    fn on_fault(report: &scars_khal::FaultReport) -> ! {
-        let frame =
-            CURRENT_THREAD_CONTEXT[sio_cpuid() as usize].load(Ordering::Relaxed) as *const _;
+    fn on_fault(report: &scars_khal::FaultReport<'_, Self>) -> ! {
         if sio_cpuid() != 0 {
-            scars_arch_cortex_m::report_fault(report, frame);
+            scars_arch_cortex_m::report_fault(report);
             ipi::exit_through_core0(report.error.code().exit_code())
         }
-        scars_arch_cortex_m::on_fault(report, frame)
+        scars_arch_cortex_m::on_fault(report)
     }
 
     #[inline(always)]
@@ -239,28 +238,33 @@ pub unsafe extern "C" fn _scars_rp2350_default_handler() {
     );
 }
 
-/// HardFault vector: reports the fault through the kernel's hardware
-/// exception path, with the faulting core's thread context.
+/// HardFault vector: passes the exception frame and EXC_RETURN to
+/// `fault_exception`, which reports the fault through the kernel's
+/// hardware exception path.
 #[unsafe(export_name = "HardFault")]
 #[unsafe(link_section = ".HardFault.user")]
+#[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_hard_fault() -> ! {
-    scars_arch_cortex_m::fault_exception::<RP2350>()
+    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
 }
 
 /// MemManage vector: as `_scars_rp2350_hard_fault`.
 #[unsafe(export_name = "MemoryManagement")]
+#[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_mem_manage_fault() -> ! {
-    scars_arch_cortex_m::fault_exception::<RP2350>()
+    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
 }
 
 /// BusFault vector: as `_scars_rp2350_hard_fault`.
 #[unsafe(export_name = "BusFault")]
+#[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_bus_fault() -> ! {
-    scars_arch_cortex_m::fault_exception::<RP2350>()
+    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
 }
 
 /// UsageFault vector: as `_scars_rp2350_hard_fault`.
 #[unsafe(export_name = "UsageFault")]
+#[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_usage_fault() -> ! {
-    scars_arch_cortex_m::fault_exception::<RP2350>()
+    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
 }

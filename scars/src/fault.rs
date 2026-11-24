@@ -7,7 +7,8 @@
 //! [`FaultReport`]: the fault, its location, and the kernel's state on
 //! the core, which the report reads in place through [`KernelState`]
 //! (the core's masking state, the faulting context, the locks it holds
-//! and the core's threads). It passes the report to the hook installed
+//! and the core's threads), and for a processor fault the khal's record
+//! of it in [`FaultReport::hardware`]. It passes the report to the hook installed
 //! by [`set_fault_hook`], or without one to the khal's
 //! `CoreController::on_fault`, which reports it and ends the run with the
 //! exit code of the fault's [`FaultCode`].
@@ -39,6 +40,7 @@ use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use core::panic::Location;
 use scars_fault::fault_handler;
 pub use scars_fault::{Fault, FaultCode, FaultInfo, Panic, domain};
+use scars_khal::CoreController;
 pub use scars_khal::fault::{
     CoreState, FaultContext, FaultReport, KernelState, LockKind, LockSnapshot, MAX_ENTRIES,
     PriorityInfo, ThreadSnapshot, ThreadState,
@@ -274,7 +276,7 @@ pub fn runtime_error(error: &dyn Fault) -> ! {
         error,
         location: Some(Location::caller()),
     };
-    dispatch_fault(&info)
+    dispatch_fault(&info, None)
 }
 
 #[track_caller]
@@ -283,21 +285,30 @@ pub fn kernel_panic(error: &KernelPanic) -> ! {
         error,
         location: Some(Location::caller()),
     };
-    dispatch_fault(&info)
+    dispatch_fault(&info, None)
 }
 
+/// The kernel's entry for a processor fault, through the khal's
+/// `KernelCallbacks::kernel_exception_handler`.
+///
+/// # Safety
+/// `error` points at a `HardwareError` of the kernel's khal, valid for the
+/// call.
 #[unsafe(no_mangle)]
-pub unsafe fn _hardware_exception_handler(error: &dyn Fault) -> ! {
+pub unsafe fn _hardware_exception_handler(error: *const ()) -> ! {
+    // SAFETY: the caller's contract.
+    let hardware =
+        unsafe { &*(error as *const <hal::kernel_hal::HAL as CoreController>::HardwareError) };
     let info = FaultInfo {
-        error,
+        error: hardware,
         location: None,
     };
-    dispatch_fault(&info)
+    dispatch_fault(&info, Some(hardware))
 }
 
 /// Handler invoked in place of the platform fault entry. Diverges:
 /// a fault is not resumable, so the hook must terminate.
-pub type FaultHook = fn(&FaultReport) -> !;
+pub type FaultHook = fn(&FaultReport<'_, hal::kernel_hal::HAL>) -> !;
 
 static FAULT_HOOK: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
@@ -330,7 +341,8 @@ fn fault_hook() -> Option<FaultHook> {
 /// first fault and never cleared, since a fault does not return.
 static FAULTING: [AtomicBool; NUM_CORES] = [const { AtomicBool::new(false) }; NUM_CORES];
 
-/// Report `info` with the kernel's state on the calling core to the hook
+/// Report `info`, with `hardware` for a processor fault and the kernel's
+/// state on the calling core, to the hook
 /// installed by [`set_fault_hook`], or without one to the khal's
 /// `CoreController::on_fault`.
 ///
@@ -338,7 +350,10 @@ static FAULTING: [AtomicBool; NUM_CORES] = [const { AtomicBool::new(false) }; NU
 /// interrupts masked: no interrupt handler or thread switch on the core
 /// runs during the report. The report reads the kernel's state without
 /// the preempt lock, which the fault path does not take.
-fn dispatch_fault(info: &FaultInfo) -> ! {
+fn dispatch_fault(
+    info: &FaultInfo,
+    hardware: Option<&<hal::kernel_hal::HAL as CoreController>::HardwareError>,
+) -> ! {
     // Read ahead of masking, so the report shows the state the fault was
     // raised under.
     let core_state = state::core_state();
@@ -359,6 +374,7 @@ fn dispatch_fault(info: &FaultInfo) -> ! {
     let report = FaultReport {
         error: info.error,
         location: info.location,
+        hardware,
         kernel: &state,
     };
 
@@ -379,7 +395,7 @@ unsafe extern "Rust" {
 
 #[fault_handler]
 fn handle_fault(info: &FaultInfo) -> ! {
-    dispatch_fault(info)
+    dispatch_fault(info, None)
 }
 
 #[cfg(not(any(feature = "khal-sim", feature = "khal-test")))]
@@ -389,5 +405,5 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         error: &Panic,
         location: info.location(),
     };
-    dispatch_fault(&info)
+    dispatch_fault(&info, None)
 }

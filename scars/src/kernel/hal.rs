@@ -256,7 +256,7 @@ pub fn exit(exit_code: i32) -> ! {
 
 #[allow(dead_code)]
 #[inline(always)]
-pub fn fault(report: &FaultReport) -> ! {
+pub fn fault(report: &FaultReport<'_, kernel_hal::HAL>) -> ! {
     <kernel_hal::HAL as CoreController>::on_fault(report)
 }
 

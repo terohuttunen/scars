@@ -283,7 +283,7 @@
 //!         loop {}
 //!     }
 //!
-//!     fn on_fault(report: &FaultReport) -> ! {
+//!     fn on_fault(report: &FaultReport<'_, Self>) -> ! {
 //!         loop {}
 //!     }
 //!
@@ -564,6 +564,18 @@ pub trait ContextInfo {
         stack_size: usize,
         context: *mut Self,
     );
+
+    /// The program counter the thread resumes at, read from the context
+    /// of a thread that is switched out; `None` from a khal that keeps no
+    /// saved program counter. Reads the thread's stack where the context
+    /// keeps the program counter there.
+    ///
+    /// # Safety
+    /// The context is initialized by [`init`](Self::init) and its thread is
+    /// switched out.
+    unsafe fn saved_pc(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Trait for flow controllers.
@@ -729,7 +741,7 @@ pub trait CoreController: Sync {
     /// beside them (captured registers, MCAUSE/MEPC, etc.). Ends the run
     /// as [`on_exit`](Self::on_exit) with the fault code's
     /// [`FaultCode::exit_code`].
-    fn on_fault(report: &FaultReport) -> !;
+    fn on_fault(report: &FaultReport<'_, Self>) -> !;
 
     /// Called by the kernel when the idle thread is running.
     ///

@@ -1,8 +1,6 @@
 use super::CoreController;
-use scars_fault::Fault;
 
 mod private {
-    use scars_fault::Fault;
     unsafe extern "Rust" {
         pub unsafe fn _kernel_wakeup_handler();
 
@@ -15,7 +13,7 @@ mod private {
             arg2: usize,
         ) -> usize;
 
-        pub unsafe fn _hardware_exception_handler(error: &dyn Fault) -> !;
+        pub unsafe fn _hardware_exception_handler(error: *const ()) -> !;
 
         pub unsafe fn _current_thread_context() -> *const ();
 
@@ -44,9 +42,15 @@ pub trait KernelCallbacks<Context, Exception> {
         unsafe { private::_kernel_syscall_handler(id, arg0, arg1, arg2) }
     }
 
+    /// Report the processor fault `error` through the kernel's fault path.
+    ///
+    /// # Safety
+    /// `Exception` is the `HardwareError` of the khal the kernel is built
+    /// with, which the kernel reads `error` as.
     #[inline(always)]
-    fn kernel_exception_handler(error: &dyn Fault) -> ! {
-        unsafe { private::_hardware_exception_handler(error) }
+    unsafe fn kernel_exception_handler(error: &Exception) -> ! {
+        // SAFETY: the caller's contract.
+        unsafe { private::_hardware_exception_handler(error as *const Exception as *const ()) }
     }
 
     /// Called by the HAL when the service call executes at lowest interrupt priority.

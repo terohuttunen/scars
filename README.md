@@ -701,9 +701,14 @@ Fault at src/main.rs:65: [3.27] TimeOverflow
   cortex-m frame at 0x2002a0d4
 ```
 
+A processor fault adds the khal's record of it, `report.hardware`: on
+Cortex-M the registers the core stacked and the fault status registers
+(CFSR, HFSR, MMFAR, BFAR), on RISC-V `mcause`, `mepc` and `mtval`. Each
+switched-out thread shows the program counter it resumes at.
+
 `set_fault_hook(hook)` routes the report to the application's
-`fn(&FaultReport) -> !` in place of the khal's. The hook runs in the
-faulting context with the core's interrupts masked.
+`fn(&FaultReport<'_, scars::khal::HAL>) -> !` in place of the khal's.
+The hook runs in the faulting context with the core's interrupts masked.
 
 Every fault carries a `FaultCode`: a domain naming its type
 (`scars::fault::domain`) and a number naming the fault within it. A

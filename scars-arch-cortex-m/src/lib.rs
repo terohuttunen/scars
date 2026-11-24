@@ -77,6 +77,15 @@ impl ContextInfo for Context {
         self.sp as *const _
     }
 
+    /// The return address in the exception frame at `sp`, which the
+    /// exception that switched the thread out stacked, or `init` built.
+    unsafe fn saved_pc(&self) -> Option<usize> {
+        // SAFETY: the caller's contract: a switched-out thread's `sp` points
+        // at its basic exception frame, whose seventh word is the return
+        // address.
+        Some(unsafe { (self.sp as *const u32).add(6).read() } as usize)
+    }
+
     unsafe fn init(
         _name: &'static str,
         main_fn: *const (),
@@ -146,38 +155,228 @@ pub enum FaultKind {
     UsageFault = 6,
 }
 
+/// The registers the core stacks on exception entry, in stacking order.
+#[repr(C)]
+#[derive(PartialEq, Eq, Copy, Clone, Debug, defmt::Format)]
+pub struct ExceptionFrame {
+    pub r0: u32,
+    pub r1: u32,
+    pub r2: u32,
+    pub r3: u32,
+    pub r12: u32,
+    pub lr: u32,
+    /// The address of the instruction the exception interrupted: the
+    /// faulting instruction, for a synchronous fault.
+    pub pc: u32,
+    pub xpsr: u32,
+}
+
+/// A fault exception, with the registers the core stacked and the fault
+/// status registers it latched.
 #[derive(PartialEq, Eq, Copy, Clone, Fault)]
 #[fault(domain = scars_fault::domain::CORTEX_M_EXCEPTION)]
-#[fault("Cortex-M fault: {kind:?}")]
+#[fault("Cortex-M {kind:?}")]
 pub struct CortexMFault {
+    /// The exception the core took.
     #[fault(number)]
-    kind: FaultKind,
-    frame: *const Context,
+    pub kind: FaultKind,
+    /// The registers the core stacked; `None` when stacking itself
+    /// faulted (CFSR's `STKERR`, `MSTKERR` or `STKOF`), and the frame
+    /// holds no registers.
+    pub frame: Option<ExceptionFrame>,
+    /// The EXC_RETURN value of the exception entry. Bit 2 set: the core
+    /// stacked the frame on the process stack, in a thread; clear: on the
+    /// main stack, in a handler or before the first thread.
+    pub exc_return: u32,
+    /// The Configurable Fault Status Register: the MemManage, BusFault and
+    /// UsageFault causes.
+    pub cfsr: u32,
+    /// The HardFault Status Register: `FORCED` when a configurable fault
+    /// escalated to HardFault.
+    pub hfsr: u32,
+    /// The faulting data address of a MemManage fault, when CFSR's
+    /// `MMARVALID` holds.
+    pub mmfar: Option<u32>,
+    /// The faulting data address of a precise BusFault, when CFSR's
+    /// `BFARVALID` holds.
+    pub bfar: Option<u32>,
+}
+
+const CFSR_MMARVALID: u32 = 1 << 7;
+const CFSR_BFARVALID: u32 = 1 << 15;
+/// CFSR's `MSTKERR`, `STKERR` and `STKOF`: the core faulted while stacking
+/// the exception frame.
+const CFSR_STACKING: u32 = (1 << 4) | (1 << 12) | (1 << 20);
+
+/// The CFSR and HFSR bits the report names.
+const CFSR_BITS: [(u32, &str); 18] = [
+    (0, "IACCVIOL: instruction access violation"),
+    (1, "DACCVIOL: data access violation"),
+    (3, "MUNSTKERR: MemManage fault on unstacking"),
+    (4, "MSTKERR: MemManage fault on stacking"),
+    (5, "MLSPERR: MemManage fault on lazy FP state preservation"),
+    (8, "IBUSERR: instruction bus error"),
+    (9, "PRECISERR: precise data bus error"),
+    (10, "IMPRECISERR: imprecise data bus error"),
+    (11, "UNSTKERR: BusFault on unstacking"),
+    (12, "STKERR: BusFault on stacking"),
+    (13, "LSPERR: BusFault on lazy FP state preservation"),
+    (16, "UNDEFINSTR: undefined instruction"),
+    (17, "INVSTATE: invalid EPSR state"),
+    (18, "INVPC: invalid EXC_RETURN"),
+    (19, "NOCP: coprocessor disabled or absent"),
+    (20, "STKOF: stack limit reached"),
+    (24, "UNALIGNED: unaligned access"),
+    (25, "DIVBYZERO: division by zero"),
+];
+const HFSR_BITS: [(u32, &str); 3] = [
+    (1, "VECTTBL: vector table read fault"),
+    (30, "FORCED: a configurable fault escalated"),
+    (31, "DEBUGEVT: debug event"),
+];
+
+impl CortexMFault {
+    /// Writes the fault's registers and the named status bits through
+    /// defmt.
+    pub fn report(&self) {
+        let stack = if self.exc_return & (1 << 2) != 0 {
+            "process stack"
+        } else {
+            "main stack"
+        };
+        match &self.frame {
+            Some(frame) => {
+                defmt::error!(
+                    "  {} at pc {=u32:#010x}, lr {=u32:#010x}, xpsr {=u32:#010x}, from the {=str}",
+                    self.kind,
+                    frame.pc,
+                    frame.lr,
+                    frame.xpsr,
+                    stack
+                );
+                defmt::error!(
+                    "  r0 {=u32:#010x} r1 {=u32:#010x} r2 {=u32:#010x} r3 {=u32:#010x} r12 {=u32:#010x}",
+                    frame.r0,
+                    frame.r1,
+                    frame.r2,
+                    frame.r3,
+                    frame.r12
+                );
+            }
+            None => defmt::error!("  {} while stacking on the {=str}", self.kind, stack),
+        }
+        defmt::error!(
+            "  cfsr {=u32:#010x}, hfsr {=u32:#010x}",
+            self.cfsr,
+            self.hfsr
+        );
+        for (bit, name) in CFSR_BITS {
+            if self.cfsr & (1 << bit) != 0 {
+                defmt::error!("    {=str}", name);
+            }
+        }
+        for (bit, name) in HFSR_BITS {
+            if self.hfsr & (1 << bit) != 0 {
+                defmt::error!("    {=str}", name);
+            }
+        }
+        if let Some(address) = self.mmfar {
+            defmt::error!("  mmfar {=u32:#010x}", address);
+        }
+        if let Some(address) = self.bfar {
+            defmt::error!("  bfar {=u32:#010x}", address);
+        }
+    }
 }
 
 /// Report the fault exception the core is taking through the kernel's
-/// hardware exception path: a [`CortexMFault`] of the exception number
-/// in ICSR, with `H`'s running thread context. From a fault vector of
-/// `H` alone.
-pub fn fault_exception<H>() -> !
+/// hardware exception path: a [`CortexMFault`] of the exception number in
+/// ICSR, with the registers stacked at `frame` and the fault status
+/// registers. Entered from a fault vector of `H` alone, which passes the
+/// stack pointer and the EXC_RETURN value of the exception entry.
+///
+/// # Safety
+/// `frame` is the stack pointer the exception entry stacked its frame at,
+/// and `exc_return` the EXC_RETURN value of that entry.
+pub unsafe extern "C" fn fault_exception<H>(frame: *const ExceptionFrame, exc_return: u32) -> !
 where
     H: CoreController<Context = Context, HardwareError = CortexMFault>,
 {
     use scars_khal::callbacks::KernelCallbacks;
     // SAFETY: `SCB::PTR` is the System Control Block's fixed address, and
-    // a read of ICSR has no side effect.
-    let icsr = unsafe { (*cortex_m::peripheral::SCB::PTR).icsr.read() };
-    let kind = match icsr & 0x1FF {
+    // reads of its status registers have no side effect.
+    let scb = unsafe { &*cortex_m::peripheral::SCB::PTR };
+    let kind = match scb.icsr.read() & 0x1FF {
         4 => FaultKind::MemManage,
         5 => FaultKind::BusFault,
         6 => FaultKind::UsageFault,
         _ => FaultKind::HardFault,
     };
+    let cfsr = scb.cfsr.read();
     let fault = CortexMFault {
         kind,
-        frame: H::current_thread_context(),
+        frame: (cfsr & CFSR_STACKING == 0).then(|| {
+            // SAFETY: the caller's contract, and the stacking completed:
+            // the frame's memory holds the stacked registers.
+            unsafe { frame.read() }
+        }),
+        exc_return,
+        cfsr,
+        hfsr: scb.hfsr.read(),
+        mmfar: (cfsr & CFSR_MMARVALID != 0).then(|| scb.mmfar.read()),
+        bfar: (cfsr & CFSR_BFARVALID != 0).then(|| scb.bfar.read()),
     };
-    H::kernel_exception_handler(&fault)
+    // SAFETY: `H`'s vectors are linked into the kernel built with `H` as
+    // its khal, whose `HardwareError` is `CortexMFault`.
+    unsafe { H::kernel_exception_handler(&fault) }
+}
+
+const CCR_DIV_0_TRP: u32 = 1 << 4;
+const SHCSR_MEMFAULTENA: u32 = 1 << 16;
+const SHCSR_BUSFAULTENA: u32 = 1 << 17;
+const SHCSR_USGFAULTENA: u32 = 1 << 18;
+
+/// Enable the calling core's MemManage, BusFault and UsageFault handlers
+/// and its trap on integer division by zero. A configurable fault then
+/// takes the handler of its kind, at priority 0, and escalates to
+/// HardFault where that handler cannot run: under PRIMASK, from a
+/// handler at priority 0, and during another fault.
+pub fn enable_fault_exceptions() {
+    // SAFETY: `SCB::PTR` is the System Control Block's fixed address; the
+    // writes set enable bits of the calling core's handlers, which the
+    // vectors of this crate's khals serve.
+    unsafe {
+        let scb = &*cortex_m::peripheral::SCB::PTR;
+        scb.ccr.modify(|ccr| ccr | CCR_DIV_0_TRP);
+        scb.shcsr
+            .modify(|shcsr| shcsr | SHCSR_MEMFAULTENA | SHCSR_BUSFAULTENA | SHCSR_USGFAULTENA);
+    }
+    cortex_m::asm::dsb();
+    cortex_m::asm::isb();
+}
+
+/// The body of a naked fault vector: branches to `$entry`, a
+/// [`fault_exception`], with the stack pointer of the exception frame in r0
+/// and EXC_RETURN in r1.
+///
+/// The vector runs on entry with LR holding EXC_RETURN, whose bit 2
+/// selects the stack the core stacked the frame on: the process stack
+/// when set, the main stack when clear. The vector pushes nothing before
+/// the branch, so the selected stack pointer is the frame's address.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! fault_vector {
+    ($entry:path) => {
+        ::core::arch::naked_asm!(
+            "tst lr, #4",
+            "ite eq",
+            "mrseq r0, msp",
+            "mrsne r0, psp",
+            "mov r1, lr",
+            "b {entry}",
+            entry = sym $entry,
+        )
+    };
 }
 
 /// # Safety
@@ -263,19 +462,21 @@ pub fn on_exit(exit_code: i32) -> ! {
     }
 }
 
-/// Print `report` with the thread context at `frame` through defmt, then
-/// end the run with the exit code of the fault's code.
-pub fn on_fault(report: &FaultReport, frame: *const Context) -> ! {
-    report_fault(report, frame);
+/// Print `report` through defmt, then end the run with the exit code of
+/// the fault's code.
+pub fn on_fault<H: CoreController<HardwareError = CortexMFault>>(report: &FaultReport<'_, H>) -> ! {
+    report_fault(report);
     on_exit(report.error.code().exit_code())
 }
 
-/// Print `report` with the thread context at `frame` through defmt. The
-/// report half of `on_fault`, for a platform that ends the run its own
-/// way.
-pub fn report_fault(report: &FaultReport, frame: *const Context) {
+/// Print `report` through defmt: the kernel's report, and a fault
+/// exception's registers. The report half of `on_fault`, for a platform
+/// that ends the run its own way.
+pub fn report_fault<H: CoreController<HardwareError = CortexMFault>>(report: &FaultReport<'_, H>) {
     scars_khal::fault::report(report);
-    defmt::error!("  cortex-m frame at {=usize:#x}", frame as usize);
+    if let Some(fault) = report.hardware {
+        fault.report();
+    }
 }
 
 pub fn on_idle() {
@@ -418,30 +619,35 @@ macro_rules! impl_core_controller {
             );
         }
 
-        /// HardFault vector: reports the fault through the kernel's
+        /// HardFault vector: passes the exception frame and EXC_RETURN to
+        /// `fault_exception`, which reports the fault through the kernel's
         /// hardware exception path.
         #[unsafe(export_name = "HardFault")]
         #[unsafe(link_section = ".HardFault.user")]
+        #[unsafe(naked)]
         pub unsafe extern "C" fn _scars_hard_fault() -> ! {
-            $crate::fault_exception::<$struct_name>()
+            $crate::fault_vector!($crate::fault_exception::<$struct_name>)
         }
 
         /// MemManage vector: as `_scars_hard_fault`.
         #[unsafe(export_name = "MemoryManagement")]
+        #[unsafe(naked)]
         pub unsafe extern "C" fn _scars_mem_manage_fault() -> ! {
-            $crate::fault_exception::<$struct_name>()
+            $crate::fault_vector!($crate::fault_exception::<$struct_name>)
         }
 
         /// BusFault vector: as `_scars_hard_fault`.
         #[unsafe(export_name = "BusFault")]
+        #[unsafe(naked)]
         pub unsafe extern "C" fn _scars_bus_fault() -> ! {
-            $crate::fault_exception::<$struct_name>()
+            $crate::fault_vector!($crate::fault_exception::<$struct_name>)
         }
 
         /// UsageFault vector: as `_scars_hard_fault`.
         #[unsafe(export_name = "UsageFault")]
+        #[unsafe(naked)]
         pub unsafe extern "C" fn _scars_usage_fault() -> ! {
-            $crate::fault_exception::<$struct_name>()
+            $crate::fault_vector!($crate::fault_exception::<$struct_name>)
         }
 
         impl ::scars_khal::CoreController for $struct_name {
@@ -474,8 +680,10 @@ macro_rules! impl_core_controller {
                 // current from here on.
                 unsafe {
                     <Self as ::scars_khal::CoreController>::set_current_thread_context(idle_context);
-                    $crate::start_first_thread(idle_context)
                 }
+                $crate::enable_fault_exceptions();
+                // SAFETY: the caller's contract.
+                unsafe { $crate::start_first_thread(idle_context) }
             }
 
             #[inline(always)]
@@ -489,10 +697,8 @@ macro_rules! impl_core_controller {
             }
 
             #[inline(always)]
-            fn on_fault(report: &::scars_khal::FaultReport) -> ! {
-                let frame = CURRENT_THREAD_CONTEXT
-                    .load(::core::sync::atomic::Ordering::Relaxed) as *const _;
-                $crate::on_fault(report, frame)
+            fn on_fault(report: &::scars_khal::FaultReport<'_, Self>) -> ! {
+                $crate::on_fault(report)
             }
 
             #[inline(always)]

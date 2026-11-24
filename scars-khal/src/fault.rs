@@ -9,20 +9,23 @@
 //! [`MAX_ENTRIES`] entries, so a corrupted list ends the walk and does not
 //! loop. [`report`] writes the whole report through defmt.
 
-use crate::Fault;
+use crate::{CoreController, Fault};
 use core::panic::Location;
 
 /// The bound on the entries one walk of [`KernelState::held_locks`] or
 /// [`KernelState::threads`] reports.
 pub const MAX_ENTRIES: usize = 256;
 
-/// A fault and the kernel's state on the faulting core.
-pub struct FaultReport<'a> {
+/// A fault on a core of khal `H` and the kernel's state on that core.
+pub struct FaultReport<'a, H: CoreController + ?Sized> {
     /// The fault.
     pub error: &'a dyn Fault,
     /// The source location that raised the fault; `None` for a hardware
     /// fault.
     pub location: Option<&'a Location<'a>>,
+    /// The khal's record of a processor fault, the same fault as `error`;
+    /// `None` for a fault software raised.
+    pub hardware: Option<&'a H::HardwareError>,
     /// The kernel's state on the faulting core.
     pub kernel: &'a dyn KernelState,
 }
@@ -135,6 +138,10 @@ pub struct ThreadSnapshot {
     /// Whether the canary below the stack holds its pattern; `false` after
     /// the stack overflowed it.
     pub stack_intact: bool,
+    /// The program counter the thread resumes at, from its saved context;
+    /// `None` for the running thread, and where the khal keeps no saved
+    /// program counter.
+    pub saved_pc: Option<usize>,
 }
 
 /// The kind of a held lock.
@@ -219,7 +226,10 @@ mod format {
                 } else {
                     "OVERFLOWED"
                 }
-            )
+            );
+            if let Some(pc) = self.saved_pc {
+                defmt::write!(fmt, ", saved pc {=usize:#x}", pc);
+            }
         }
     }
 
@@ -273,7 +283,7 @@ mod format {
 /// masking state, the faulting context, the locks it holds and the core's
 /// threads.
 #[cfg(feature = "defmt")]
-pub fn report(report: &FaultReport) {
+pub fn report<H: CoreController + ?Sized>(report: &FaultReport<'_, H>) {
     match report.location {
         Some(location) => defmt::error!(
             "Fault at {=str}:{=u32}: {}",

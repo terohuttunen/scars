@@ -55,7 +55,7 @@ impl CoreController for TestHal {
         std::process::exit(exit_code)
     }
 
-    fn on_fault(report: &FaultReport) -> ! {
+    fn on_fault(report: &FaultReport<'_, Self>) -> ! {
         // A kernel fault during a unit test is a test failure: report it
         // and exit with the exit code of the fault's code.
         if let Some(loc) = report.location {

@@ -17,8 +17,8 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | The interrupt threshold |
 | PRIMASK | The local lock |
-| HardFault | Reported through the kernel's fault path and the fault hook |
-| MemManage, BusFault, UsageFault | Vectors that report the fault kind ICSR names; the khal leaves these handlers disabled, so their faults escalate to HardFault |
+| HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
+| MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | RCC, FLASH | Clock tree and flash wait states, set at `init` (see Configuration) |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
