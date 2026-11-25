@@ -105,6 +105,8 @@ use crate::interrupt::RawInterruptHandler;
 use crate::kernel::hal::{CoreId, CoreToken};
 #[cfg(feature = "raii-locks")]
 use crate::kernel::list::{Node, impl_linked};
+#[cfg(feature = "track-locks")]
+use crate::kernel::lock_tracking::{self, LockKind};
 use crate::kernel::{
     Priority,
     scheduler::{ExecutionContext, Scheduler},
@@ -714,11 +716,13 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     }
 
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with<R>(f: impl FnOnce(CeilingLockKey<'_, CEILING, CORE>) -> R) -> R {
         Self::with_core(CoreToken::<CORE>::current(), f)
     }
 
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with<R>(
         f: impl FnOnce(CeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> Result<R, TryLockError> {
@@ -729,17 +733,22 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     /// [`CoreToken<CORE>`] they already hold instead of re-acquiring
     /// one. Saves the wrong-core check at the call site.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_core<R>(
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CeilingLockKey<'_, CEILING, CORE>) -> R,
     ) -> R {
         let () = Self::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::acquire_nesting_lock(CEILING);
+        #[cfg(feature = "track-locks")]
+        let tracking = lock_tracking::track_section(LockKind::Nesting, PriorityOpt::some(CEILING));
         // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CeilingLockKey::new() };
 
         let result = f(key);
 
+        #[cfg(feature = "track-locks")]
+        lock_tracking::untrack(tracking);
         // SAFETY: the state of the section entered above; `f` returned,
         // so every section it opened is closed.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
@@ -749,6 +758,7 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     /// Like [`try_with`](Self::try_with) but the caller passes in a
     /// [`CoreToken<CORE>`] they already hold.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with_core<R>(
         _core: CoreToken<'_, CORE>,
         f: impl FnOnce(CeilingLockKey<'_, CEILING, CORE>) -> R,
@@ -756,9 +766,13 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
         let () = Self::CEILING_SUPPORTED;
         let restore_state = RawCeilingLock::try_acquire_nesting_lock(CEILING)
             .map_err(|_| TryLockError::WouldBlock)?;
+        #[cfg(feature = "track-locks")]
+        let tracking = lock_tracking::track_section(LockKind::Nesting, PriorityOpt::some(CEILING));
         // SAFETY: the section is open on `CORE`, which the token proved.
         let key = unsafe { CeilingLockKey::new() };
         let result = f(key);
+        #[cfg(feature = "track-locks")]
+        lock_tracking::untrack(tracking);
         // SAFETY: as in `with_core`.
         unsafe { RawCeilingLock::release_nesting_lock(restore_state) };
         Ok(result)

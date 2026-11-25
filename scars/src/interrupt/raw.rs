@@ -37,6 +37,10 @@ pub(crate) struct RawInterruptHandler {
 
     // Nesting ceiling lock priority
     pub(crate) nesting_lock_priority: AtomicPriorityOpt,
+    /// The locks the handler and the event handlers it runs hold, which
+    /// they track as they take them.
+    #[cfg(feature = "track-locks")]
+    pub(crate) lock_tracker: crate::kernel::lock_tracking::LockTracker,
 
     // Guarded (scoped) ceiling Lock priority
     #[cfg(feature = "raii-locks")]
@@ -84,6 +88,8 @@ impl RawInterruptHandler {
             core,
             closure_ptr: core::ptr::null(),
             nesting_lock_priority: AtomicPriorityOpt::new(PriorityOpt::none()),
+            #[cfg(feature = "track-locks")]
+            lock_tracker: crate::kernel::lock_tracking::LockTracker::new(),
             #[cfg(feature = "raii-locks")]
             lock_priority: AtomicPriorityOpt::new(PriorityOpt::none()),
             priority: AtomicPriority::new(prio),

@@ -23,6 +23,8 @@ pub mod abort;
 pub mod atomic_queue;
 pub(crate) mod hal;
 pub mod list;
+#[cfg(feature = "track-locks")]
+pub(crate) mod lock_tracking;
 pub mod syscall;
 pub(crate) mod tracing;
 #[cfg_attr(not(feature = "multithreading"), allow(dead_code))]

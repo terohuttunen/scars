@@ -2,7 +2,11 @@ use super::{NestingLock, TryLockError};
 use crate::kernel::hal::{
     CoreId, CoreToken, NUM_CORES, acquire_local_lock, pend_service_call, release_local_lock,
 };
+#[cfg(feature = "track-locks")]
+use crate::kernel::lock_tracking::{self, LockKind};
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
+#[cfg(feature = "track-locks")]
+use crate::priority::PriorityOpt;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use core::marker::PhantomData;
 
@@ -184,12 +188,14 @@ impl<const CORE: CoreId> PreemptLock<CORE> {
     /// `CORE` once at the wrong-core check (via [`CoreToken::current`]).
     /// User-facing entry point.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with<R>(f: impl FnOnce(PreemptLockKey<'_, CORE>) -> R) -> R {
         let core = CoreToken::<CORE>::current();
         Self::with_core(&core, f)
     }
 
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with<R>(f: impl FnOnce(PreemptLockKey<'_, CORE>) -> R) -> Result<R, TryLockError> {
         let core = CoreToken::<CORE>::current();
         Self::try_with_core(&core, f)
@@ -199,26 +205,36 @@ impl<const CORE: CoreId> PreemptLock<CORE> {
     /// [`CoreToken`] as proof of core affinity. Skips the wrong-core check
     /// — the key already proved we're on `CORE`.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_core<'k, R>(
         _core: &'k CoreToken<'_, CORE>,
         f: impl FnOnce(PreemptLockKey<'k, CORE>) -> R,
     ) -> R {
         let restore_state = unsafe { acquire_nesting_lock_inner() };
+        #[cfg(feature = "track-locks")]
+        let tracking = lock_tracking::track_section(LockKind::Preempt, PriorityOpt::none());
         let key = unsafe { PreemptLockKey::new() };
         let result = f(key);
+        #[cfg(feature = "track-locks")]
+        lock_tracking::untrack(tracking);
         unsafe { release_nesting_lock_inner(restore_state) };
         result
     }
 
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with_core<'k, R>(
         _core: &'k CoreToken<'_, CORE>,
         f: impl FnOnce(PreemptLockKey<'k, CORE>) -> R,
     ) -> Result<R, TryLockError> {
         match unsafe { try_acquire_nesting_lock_inner() } {
             Ok(restore_state) => {
+                #[cfg(feature = "track-locks")]
+                let tracking = lock_tracking::track_section(LockKind::Preempt, PriorityOpt::none());
                 let key = unsafe { PreemptLockKey::new() };
                 let result = f(key);
+                #[cfg(feature = "track-locks")]
+                lock_tracking::untrack(tracking);
                 unsafe { release_nesting_lock_inner(restore_state) };
                 Ok(result)
             }

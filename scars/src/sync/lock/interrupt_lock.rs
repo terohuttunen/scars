@@ -1,5 +1,9 @@
 use super::{LockOps, NestingLock, ScopedLock, TryLockError, Unlock};
 use crate::kernel::hal::{self, CoreId, CoreToken, acquire_local_lock, release_local_lock};
+#[cfg(feature = "track-locks")]
+use crate::kernel::lock_tracking::{self, LockKind, TrackingSlot};
+#[cfg(feature = "track-locks")]
+use crate::priority::PriorityOpt;
 use crate::sync::atomic::{AtomicBool, Ordering};
 use core::marker::PhantomData;
 
@@ -137,15 +141,18 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
         }
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock(&self) -> InterruptLockGuard<'_, CORE> {
         let _core = CoreToken::<CORE>::current();
         self.lock_internal()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock(&self) -> Result<InterruptLockGuard<'_, CORE>, TryLockError> {
         Ok(self.lock())
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock_with_core<'k>(
         &'k self,
         _core: &'k CoreToken<'_, CORE>,
@@ -153,6 +160,7 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
         self.lock_internal()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock_with_core<'k>(
         &'k self,
         _core: &'k CoreToken<'_, CORE>,
@@ -160,38 +168,57 @@ impl<const CORE: CoreId> InterruptLock<CORE> {
         Ok(self.lock_internal())
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn lock_internal(&self) -> InterruptLockGuard<'_, CORE> {
         // SAFETY: every caller proved the calling core is `CORE`; the
         // guard's release pairs with the acquisition.
         unsafe { self.acquire_scoped_lock() };
+        #[cfg(feature = "track-locks")]
+        let location = core::panic::Location::caller();
         InterruptLockGuard {
             lock: self,
             held: true,
+            #[cfg(feature = "track-locks")]
+            tracking: lock_tracking::track_guard(
+                LockKind::Interrupt,
+                self as *const _ as usize,
+                location,
+            ),
+            #[cfg(feature = "track-locks")]
+            location,
             _phantom: PhantomData,
         }
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with<R>(f: impl FnOnce(InterruptLockKey<'_, CORE>) -> R) -> R {
         let core = CoreToken::<CORE>::current();
         Self::with_core(&core, f)
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with<R>(f: impl FnOnce(InterruptLockKey<'_, CORE>) -> R) -> Result<R, TryLockError> {
         let core = CoreToken::<CORE>::current();
         Self::try_with_core(&core, f)
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_core<'k, R>(
         _core: &'k CoreToken<'_, CORE>,
         f: impl FnOnce(InterruptLockKey<'k, CORE>) -> R,
     ) -> R {
         unsafe { acquire_interrupt_lock_inner() };
+        #[cfg(feature = "track-locks")]
+        let tracking = lock_tracking::track_section(LockKind::Interrupt, PriorityOpt::none());
         let key = unsafe { InterruptLockKey::new() };
         let result = f(key);
+        #[cfg(feature = "track-locks")]
+        lock_tracking::untrack(tracking);
         unsafe { release_interrupt_lock_inner() };
         result
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with_core<'k, R>(
         _core: &'k CoreToken<'_, CORE>,
         f: impl FnOnce(InterruptLockKey<'k, CORE>) -> R,
@@ -273,12 +300,20 @@ pub struct InterruptLockGuard<'lock, const CORE: CoreId = { CoreId::DEFAULT }> {
     /// a later `Drop` releases nothing; the guard's own context may hold
     /// the lock again through another guard by then.
     held: bool,
+    /// The guard's slot in its context's lock tracker, while `held`.
+    #[cfg(feature = "track-locks")]
+    tracking: TrackingSlot,
+    /// The call that took the lock, which `relock` records again.
+    #[cfg(feature = "track-locks")]
+    location: &'static core::panic::Location<'static>,
     _phantom: PhantomData<*const ()>,
 }
 
 impl<'lock, const CORE: CoreId> Drop for InterruptLockGuard<'lock, CORE> {
     fn drop(&mut self) {
         if self.held {
+            #[cfg(feature = "track-locks")]
+            lock_tracking::untrack(self.tracking);
             // SAFETY: the guard is `!Send`, so this runs on `CORE`.
             unsafe { self.lock.release_scoped_lock() };
         }
@@ -289,6 +324,8 @@ impl<'lock, const CORE: CoreId> Unlock for InterruptLockGuard<'lock, CORE> {
     unsafe fn unlock(&mut self) {
         if self.held {
             self.held = false;
+            #[cfg(feature = "track-locks")]
+            lock_tracking::untrack(self.tracking);
             // SAFETY: as in `drop`.
             unsafe { self.lock.release_scoped_lock() };
         }
@@ -302,6 +339,14 @@ impl<'lock, const CORE: CoreId> Unlock for InterruptLockGuard<'lock, CORE> {
         // this must not mint a second guard.
         // SAFETY: as in `drop`; the guard's release pairs with it.
         unsafe { self.lock.acquire_scoped_lock() };
+        #[cfg(feature = "track-locks")]
+        {
+            self.tracking = lock_tracking::track_guard(
+                LockKind::Interrupt,
+                self.lock as *const _ as usize,
+                self.location,
+            );
+        }
         self.held = true;
     }
 }

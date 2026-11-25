@@ -692,13 +692,26 @@ Fault at src/main.rs:65: [3.27] TimeOverflow
   core 0, threshold none, preempt lock free, interrupt lock depth 0
   in thread #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact
   locks held:
-    nesting lock sections, ceiling Thread(6)
+    nesting ceiling section, ceiling Thread(6)
     ceiling lock @0x2002a150, ceiling Thread(5)
   threads:
     #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact
     #2 'sleeper' Blocked, priority Thread(2) (base Thread(2)), stack 0x2002acc8+1008 intact
     #1 '[idle]' Ready, priority Thread(0) (base Thread(0)), stack 0x2002b0d0+1008 intact
-  cortex-m frame at 0x2002a0d4
+```
+
+For debugging locks, `track-locks` makes each thread and interrupt
+handler record every nesting ceiling, preempt or interrupt lock section,
+interrupt lock guard and spin lock guard it holds, in a table of eight
+entries, and the report lists each with the call that took it. Each
+acquisition and release updates the table.
+
+```text
+  locks held:
+    nesting ceiling section, ceiling Thread(6), at src/main.rs:50
+    preempt lock section, at src/main.rs:52
+    spin lock @0x2002a570, at src/main.rs:54
+    interrupt lock, at src/main.rs:56
 ```
 
 A processor fault adds the khal's record of it, `report.hardware`: on
@@ -755,6 +768,7 @@ reaches the budget, the budget's events are sent once for that window.
 | `tracing` | no | The kernel's trace hooks. |
 | `defmt`, `display` | by khal | Fault formatting through defmt or `core::fmt`. |
 | `codes` | no | Faults carry their codes and no messages; a fault reports as its code. |
+| `track-locks` | no | For debugging locks: each thread and interrupt handler records the nesting ceiling, preempt and interrupt lock sections, interrupt lock guards and spin lock guards it holds; the fault report lists each with the call that took it. Each acquisition and release updates the record. |
 | `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`. |
 | `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x` and `khal-esp32c6` are selected directly. |
 

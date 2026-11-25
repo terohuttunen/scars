@@ -38,6 +38,8 @@
 use super::interrupt_lock::{acquire_interrupt_lock_inner, release_interrupt_lock_inner};
 use super::{LockOps, ScopedLock, TryLockError, TryLockResult, Unlock};
 use crate::kernel::hal::{acquire_global_lock, release_global_lock, try_acquire_global_lock};
+#[cfg(feature = "track-locks")]
+use crate::kernel::lock_tracking::{self, LockKind, TrackingSlot};
 use crate::sync::atomic::{AtomicBool, Ordering};
 use core::marker::PhantomData;
 
@@ -53,6 +55,12 @@ pub struct SpinLockGuard<'a> {
     /// Whether this guard still owns the lock. `Unlock::unlock` clears
     /// it so a later `Drop` releases nothing a second time.
     held: bool,
+    /// The guard's slot in its context's lock tracker, while `held`.
+    #[cfg(feature = "track-locks")]
+    tracking: TrackingSlot,
+    /// The call that took the lock, which `relock` records again.
+    #[cfg(feature = "track-locks")]
+    location: &'static core::panic::Location<'static>,
     _phantom: PhantomData<*const ()>,
 }
 
@@ -78,15 +86,34 @@ impl SpinLock {
         }
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock(&self) -> SpinLockGuard<'_> {
         self.acquire();
+        self.guard()
+    }
+
+    /// The guard of an acquisition the calling context made, tracked in
+    /// its lock tracker with the location of the caller's caller.
+    #[cfg_attr(feature = "track-locks", track_caller)]
+    fn guard(&self) -> SpinLockGuard<'_> {
+        #[cfg(feature = "track-locks")]
+        let location = core::panic::Location::caller();
         SpinLockGuard {
             lock: self,
             held: true,
+            #[cfg(feature = "track-locks")]
+            tracking: lock_tracking::track_guard(
+                LockKind::Spin,
+                self as *const _ as usize,
+                location,
+            ),
+            #[cfg(feature = "track-locks")]
+            location,
             _phantom: PhantomData,
         }
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock(&self) -> TryLockResult<SpinLockGuard<'_>> {
         // SAFETY: paired with a release below on failure, or with the
         // guard's release on success, as in `acquire`.
@@ -105,17 +132,15 @@ impl SpinLock {
             unsafe { release_interrupt_lock_inner() };
             return Err(TryLockError::WouldBlock);
         }
-        Ok(SpinLockGuard {
-            lock: self,
-            held: true,
-            _phantom: PhantomData,
-        })
+        Ok(self.guard())
     }
 }
 
 impl SpinLockGuard<'_> {
     fn release(&mut self) {
         self.held = false;
+        #[cfg(feature = "track-locks")]
+        lock_tracking::untrack(self.tracking);
         self.lock.locked.store(false, Ordering::Relaxed);
         // SAFETY: pairs with the global acquisition in `lock`, `try_lock`
         // or `relock` that set `held`, under the local lock released
@@ -167,6 +192,14 @@ impl Unlock for SpinLockGuard<'_> {
             crate::runtime_error!(RuntimeError::LockAlreadyHeld);
         }
         self.lock.acquire();
+        #[cfg(feature = "track-locks")]
+        {
+            self.tracking = lock_tracking::track_guard(
+                LockKind::Spin,
+                self.lock as *const _ as usize,
+                self.location,
+            );
+        }
         self.held = true;
     }
 }

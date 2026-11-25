@@ -12,6 +12,8 @@ use super::{
     ThreadSnapshot, ThreadState,
 };
 use crate::kernel::hal::{self, CoreId};
+#[cfg(feature = "track-locks")]
+use crate::kernel::lock_tracking::LockTracker;
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::priority::Priority;
 use crate::sync::lock::preempt_lock::is_preempt_allowed;
@@ -99,12 +101,22 @@ impl KernelState for FaultState {
             ExecutionContext::Thread(thread) => {
                 // SAFETY: `FaultState::new`'s contract: the fault path on
                 // the thread's core, with its interrupts masked.
-                let nesting = unsafe { thread.fault_nesting_lock_priority() };
-                if let Some(ceiling) = nesting.priority() {
-                    report(nesting_sections(ceiling));
+                #[cfg(feature = "track-locks")]
+                unsafe {
+                    tracked_locks(&thread.lock_tracker, &mut report)
+                };
+                #[cfg(not(feature = "track-locks"))]
+                {
+                    // SAFETY: `FaultState::new`'s contract: the fault path
+                    // on the thread's core, with its interrupts masked.
+                    let nesting = unsafe { thread.fault_nesting_lock_priority() };
+                    if let Some(ceiling) = nesting.priority() {
+                        report(nesting_sections(ceiling));
+                    }
                 }
                 #[cfg(feature = "raii-locks")]
-                // SAFETY: as for the nesting ceiling.
+                // SAFETY: `FaultState::new`'s contract: the fault path on
+                // the thread's core, with its interrupts masked.
                 for lock in unsafe { thread.fault_ceiling_locks() }
                     .cursor_front()
                     .take(MAX_ENTRIES)
@@ -112,7 +124,8 @@ impl KernelState for FaultState {
                     report(ceiling_lock(&lock))
                 }
                 #[cfg(feature = "priority-inheritance")]
-                // SAFETY: as for the nesting ceiling.
+                // SAFETY: `FaultState::new`'s contract: the fault path on
+                // the thread's core, with its interrupts masked.
                 for lock in unsafe { thread.fault_inheritance_locks() }
                     .cursor_front()
                     .take(MAX_ENTRIES)
@@ -121,10 +134,18 @@ impl KernelState for FaultState {
                         kind: LockKind::Inheritance,
                         address: Some(&*lock as *const _ as usize),
                         ceiling: None,
+                        location: None,
                     })
                 }
             }
             ExecutionContext::Interrupt(interrupt) => {
+                // SAFETY: `FaultState::new`'s contract: the fault path on
+                // the handler's core, with its interrupts masked.
+                #[cfg(feature = "track-locks")]
+                unsafe {
+                    tracked_locks(&interrupt.lock_tracker, &mut report)
+                };
+                #[cfg(not(feature = "track-locks"))]
                 if let Some(ceiling) = interrupt.nesting_lock_priority().priority() {
                     report(nesting_sections(ceiling));
                 }
@@ -200,12 +221,43 @@ fn priority_info(priority: Priority) -> PriorityInfo {
     }
 }
 
-/// The nesting lock sections a context holds at `ceiling`, their highest.
+/// The nesting ceiling sections a context holds, as one entry at
+/// `ceiling`, the highest of them.
+#[cfg(not(feature = "track-locks"))]
 fn nesting_sections(ceiling: Priority) -> LockSnapshot {
     LockSnapshot {
         kind: LockKind::Nesting,
         address: None,
         ceiling: Some(priority_info(ceiling)),
+        location: None,
+    }
+}
+
+/// Reports the locks `tracker` tracks, in slot order, and an
+/// `Unrecorded` entry for each held lock it has no room for.
+///
+/// # Safety
+/// As [`LockTracker::for_each`].
+#[cfg(feature = "track-locks")]
+unsafe fn tracked_locks(tracker: &LockTracker, report: &mut dyn FnMut(LockSnapshot)) {
+    // SAFETY: the caller's guarantee.
+    let unrecorded = unsafe {
+        tracker.for_each(&mut |lock| {
+            report(LockSnapshot {
+                kind: lock.kind,
+                address: lock.address,
+                ceiling: lock.ceiling.priority().map(priority_info),
+                location: Some(lock.location),
+            })
+        })
+    };
+    for _ in 0..(unrecorded as usize).min(MAX_ENTRIES) {
+        report(LockSnapshot {
+            kind: LockKind::Unrecorded,
+            address: None,
+            ceiling: None,
+            location: None,
+        })
     }
 }
 
@@ -215,5 +267,6 @@ fn ceiling_lock(lock: &crate::sync::RawCeilingLock) -> LockSnapshot {
         kind: LockKind::Ceiling,
         address: Some(lock as *const _ as usize),
         ceiling: Some(priority_info(lock.ceiling_priority)),
+        location: None,
     }
 }

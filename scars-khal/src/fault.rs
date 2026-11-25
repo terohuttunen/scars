@@ -40,15 +40,21 @@ pub trait KernelState {
     /// The context that raised the fault.
     fn context(&self) -> FaultContext;
 
-    /// Calls `f` with each lock the faulting context holds: nesting lock
-    /// sections first, then scoped ceiling locks by descending ceiling,
-    /// then inheritance locks. Stops after [`MAX_ENTRIES`].
+    /// Calls `f` with each lock the faulting context holds: the locks the
+    /// kernel tracks for the context, or without lock tracking one entry
+    /// at the highest ceiling of its nesting ceiling sections, then its
+    /// scoped ceiling locks by descending ceiling, then its inheritance
+    /// locks. Stops after [`MAX_ENTRIES`]. The walk reads the context's
+    /// lists of scoped ceiling and inheritance locks in place: `f` takes
+    /// and releases none of those locks.
     fn held_locks(&self, f: &mut dyn FnMut(&LockSnapshot));
 
     /// Calls `f` with each thread of the faulting core: the running
     /// thread, the ready threads by descending priority, the blocked
     /// threads, and the idle thread. Reports none before the core's
-    /// scheduler runs. Stops after [`MAX_ENTRIES`].
+    /// scheduler runs. Stops after [`MAX_ENTRIES`]. The walk reads the
+    /// scheduler's queues in place: `f` starts, blocks and wakes no
+    /// thread.
     fn threads(&self, f: &mut dyn FnMut(&ThreadSnapshot));
 }
 
@@ -147,13 +153,23 @@ pub struct ThreadSnapshot {
 /// The kind of a held lock.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LockKind {
-    /// Nesting lock sections, at the highest ceiling the context holds in
-    /// them. The kernel keeps the ceiling, not the locks.
+    /// A nesting ceiling section. A kernel that records no held locks
+    /// reports one entry for all of a context's sections, at the highest
+    /// ceiling among them.
     Nesting,
     /// A scoped ceiling lock.
     Ceiling,
     /// A priority inheritance lock.
     Inheritance,
+    /// A preempt lock section.
+    Preempt,
+    /// An interrupt lock section or guard.
+    Interrupt,
+    /// A spin lock guard.
+    Spin,
+    /// A lock the context holds that its lock tracker has no room to
+    /// record.
+    Unrecorded,
 }
 
 /// A lock the faulting context holds.
@@ -161,10 +177,13 @@ pub enum LockKind {
 pub struct LockSnapshot {
     /// The kind of lock.
     pub kind: LockKind,
-    /// The lock's address; `None` for nesting lock sections.
+    /// The lock's address; `None` for a section of a lock with no
+    /// instance.
     pub address: Option<usize>,
-    /// The lock's ceiling; `None` for an inheritance lock.
+    /// The lock's ceiling; `None` for a lock with no ceiling.
     pub ceiling: Option<PriorityInfo>,
+    /// The call that took the lock, where the kernel records held locks.
+    pub location: Option<&'static Location<'static>>,
 }
 
 #[cfg(feature = "defmt")]
@@ -264,16 +283,24 @@ mod format {
 
     impl defmt::Format for LockSnapshot {
         fn format(&self, fmt: defmt::Formatter<'_>) {
-            match self.kind {
-                LockKind::Nesting => defmt::write!(fmt, "nesting lock sections"),
-                LockKind::Ceiling => defmt::write!(fmt, "ceiling lock"),
-                LockKind::Inheritance => defmt::write!(fmt, "inheritance lock"),
-            }
+            let kind = match self.kind {
+                LockKind::Nesting => "nesting ceiling section",
+                LockKind::Ceiling => "ceiling lock",
+                LockKind::Inheritance => "inheritance lock",
+                LockKind::Preempt => "preempt lock section",
+                LockKind::Interrupt => "interrupt lock",
+                LockKind::Spin => "spin lock",
+                LockKind::Unrecorded => "unrecorded lock",
+            };
+            defmt::write!(fmt, "{=str}", kind);
             if let Some(address) = self.address {
                 defmt::write!(fmt, " @{=usize:#x}", address);
             }
             if let Some(ceiling) = self.ceiling {
                 defmt::write!(fmt, ", ceiling {}", ceiling);
+            }
+            if let Some(location) = self.location {
+                defmt::write!(fmt, ", at {=str}:{=u32}", location.file(), location.line());
             }
         }
     }

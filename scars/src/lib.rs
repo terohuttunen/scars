@@ -81,6 +81,10 @@
 //! - `execution-time-monitor`: per-thread CPU budgets.
 //! - `tracing`: the kernel's trace hooks.
 //! - `codes`: faults carry their codes and no messages.
+//! - `track-locks`: for debugging locks. Each context records the nesting
+//!   ceiling, preempt and interrupt lock sections, interrupt lock guards
+//!   and spin lock guards it holds, which the fault report lists with the
+//!   call that took each; each acquisition and release updates the record.
 //! - `chip-*` and `khal-*`: the khal, one per chip or chip family.
 #![no_std]
 #![feature(adt_const_params)]

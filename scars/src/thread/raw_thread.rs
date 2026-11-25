@@ -157,6 +157,10 @@ pub(crate) struct RawThread {
     // Nesting ceiling lock priority
     nesting_lock_priority: LockedCell<PriorityOpt, CorePreemptLock>,
 
+    /// The locks the thread holds, which it tracks as it takes them.
+    #[cfg(feature = "track-locks")]
+    pub(crate) lock_tracker: crate::kernel::lock_tracking::LockTracker,
+
     #[cfg(feature = "priority-inheritance")]
     inherited_priority: LockedCell<PriorityOpt, CorePreemptLock>,
 
@@ -272,6 +276,8 @@ impl RawThread {
             base_priority,
             core,
             nesting_lock_priority: LockedCell::new(PriorityOpt::none()),
+            #[cfg(feature = "track-locks")]
+            lock_tracker: crate::kernel::lock_tracking::LockTracker::new(),
             #[cfg(feature = "priority-inheritance")]
             inherited_priority: LockedCell::new(PriorityOpt::none()),
             priority: LockedCell::new(base_priority),
@@ -718,6 +724,7 @@ impl RawThread {
     ///
     /// # Safety
     /// As [`fault_snapshot`](Self::fault_snapshot).
+    #[cfg(not(feature = "track-locks"))]
     pub(crate) unsafe fn fault_nesting_lock_priority(&self) -> PriorityOpt {
         // SAFETY: the caller's guarantee.
         unsafe { *self.nesting_lock_priority.as_ptr() }

@@ -442,6 +442,11 @@ harness = false
 required-features = ["multithreading", "raii-locks"]
 
 [[test]]
+name = "fault_report_tracked_locks"
+harness = false
+required-features = ["track-locks", "multithreading"]
+
+[[test]]
 name = "fault_try_wait_in_interrupt_lock"
 harness = false
 required-features = ["multithreading"]
@@ -1088,6 +1093,12 @@ display = ["scars-fault/display"]
 # Faults carry their codes and no messages; with `defmt` or `display` a
 # fault formats as its code.
 codes = ["scars-fault/codes"]
+# For debugging locks: every thread and interrupt handler records the
+# nesting ceiling, preempt and interrupt lock sections, interrupt lock
+# guards and spin lock guards it holds, with the call that took each, and
+# the fault report lists them. Each acquisition and release updates the
+# context's table.
+track-locks = []
 khal-e310x = [
     "dep:scars-khal-e310x",
     "scars-test/semihosting",
