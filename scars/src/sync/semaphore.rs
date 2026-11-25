@@ -33,6 +33,7 @@ impl<L: NestingLock> Semaphore<L> {
     }
 
     /// Decrement the count, blocking until it is positive.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn acquire(&'static self) {
         self.count.with_barrier(|key, c| {
             if *c > 0 {
@@ -47,6 +48,7 @@ impl<L: NestingLock> Semaphore<L> {
     /// Like [`acquire`](Self::acquire), but bounded by `deadline`.
     /// Returns `Err(TimedOut)` if the deadline elapses before the
     /// count becomes positive.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn acquire_until(&'static self, deadline: Instant) -> Result<(), TimedOut> {
         self.count.with_barrier_until(deadline, |key, c| {
             if *c > 0 {
@@ -60,6 +62,7 @@ impl<L: NestingLock> Semaphore<L> {
 
     /// Decrement the count if positive; return `true` on success,
     /// `false` if the count is zero.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_acquire(&self) -> bool {
         self.count.with(|_, c| {
             if *c > 0 {
@@ -73,6 +76,7 @@ impl<L: NestingLock> Semaphore<L> {
 
     /// Increment the count, saturating at `u32::MAX`, and wake one
     /// waiter if any.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn release(&'static self) {
         self.count.with(|key, c| {
             *c = c.saturating_add(1);
@@ -81,6 +85,7 @@ impl<L: NestingLock> Semaphore<L> {
     }
 
     /// Current count.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn available(&self) -> u32 {
         self.count.with(|_, c| *c)
     }

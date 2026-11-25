@@ -27,6 +27,7 @@ impl<T: ?Sized, L: LockOps> Guarded<T, L> {
     /// Acquire `L`; the guard reaches the value until it drops. The
     /// `Guarded` is `'static`, as [`LockOps`] takes the lock.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock(&'static self) -> Guard<T, L> {
         Guard {
             guard: self.lock.lock(),
@@ -41,6 +42,7 @@ impl<T: ?Sized, L: LockOps> Guarded<T, L> {
     ///
     /// [`TryLockError::WouldBlock`]: crate::sync::TryLockError::WouldBlock
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock(&'static self) -> TryLockResult<Guard<T, L>> {
         Ok(Guard {
             guard: self.lock.try_lock()?,

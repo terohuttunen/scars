@@ -8,7 +8,11 @@ use crate::runtime_error;
 use crate::sync::Notify;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::thread::{InheritanceLockListTag, RawThread};
+#[cfg(feature = "track-locks")]
+use core::cell::Cell;
 use core::marker::PhantomData;
+#[cfg(feature = "track-locks")]
+use core::panic::Location;
 use core::pin::Pin;
 use pin_project::pin_project;
 
@@ -29,6 +33,12 @@ pub(crate) struct CoreInheritanceLock {
     // Only one thread owns the lock at any given time, and
     // the thread maintains a list of locks it holds.
     lock_list_node: Node<Self, InheritanceLockListTag>,
+
+    /// The call that took the lock, while a guard holds it. Written by
+    /// the holder on `core` after its acquisition, and read by the fault
+    /// path of `core`.
+    #[cfg(feature = "track-locks")]
+    pub(crate) location: Cell<Option<&'static Location<'static>>>,
 }
 
 impl_linked!(lock_list_node, CoreInheritanceLock, InheritanceLockListTag);
@@ -40,6 +50,8 @@ impl CoreInheritanceLock {
             wait_list: Notify::new(),
             core,
             lock_list_node: Node::new(),
+            #[cfg(feature = "track-locks")]
+            location: Cell::new(None),
         }
     }
 
@@ -150,11 +162,13 @@ impl CoreInheritanceLock {
         });
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock(self: Pin<&'static Self>) -> CoreInheritanceLockGuard {
         hal::check_core(self.core);
         unsafe { self.lock_unchecked() }
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock(self: Pin<&'static Self>) -> TryLockResult<CoreInheritanceLockGuard> {
         hal::check_core(self.core);
         unsafe { self.try_lock_unchecked() }
@@ -168,11 +182,14 @@ impl CoreInheritanceLock {
     /// CORE-typed wrapper ([`InheritanceLock<CORE>`]) that vends
     /// a [`CoreToken<CORE>`] for a safe entry point.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub unsafe fn lock_unchecked(self: Pin<&'static Self>) -> CoreInheritanceLockGuard {
         unsafe { self.acquire_lock_unchecked() };
         CoreInheritanceLockGuard {
             lock: self,
             held: true,
+            #[cfg(feature = "track-locks")]
+            location: self.record_location(),
             _phantom: PhantomData,
         }
     }
@@ -183,6 +200,7 @@ impl CoreInheritanceLock {
     ///
     /// Caller must ensure `CoreId::current() == self.core`.
     #[inline(always)]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub unsafe fn try_lock_unchecked(
         self: Pin<&'static Self>,
     ) -> TryLockResult<CoreInheritanceLockGuard> {
@@ -190,17 +208,30 @@ impl CoreInheritanceLock {
         Ok(CoreInheritanceLockGuard {
             lock: self,
             held: true,
+            #[cfg(feature = "track-locks")]
+            location: self.record_location(),
             _phantom: PhantomData,
         })
+    }
+
+    /// Record `Location::caller()` as the call that took the lock, which
+    /// the calling thread holds, and return it.
+    #[cfg(feature = "track-locks")]
+    #[track_caller]
+    fn record_location(&self) -> &'static Location<'static> {
+        let location = Location::caller();
+        self.location.set(Some(location));
+        location
     }
 }
 
 // SAFETY: every acquisition runs on `core`: `lock` and `try_lock` check
 // it, the `_unchecked` forms take it as their precondition, and a guard
 // is `!Send`, so its release runs there too. `wait_list` is therefore
-// reached under `core`'s preempt lock alone, `owner` is atomic, and
+// reached under `core`'s preempt lock alone, `owner` is atomic,
 // `lock_list_node` is linked into the holder's lock list under the
-// holder's preempt lock.
+// holder's preempt lock, and `location` is written by the holder alone
+// and read by the fault path of `core` with the core's interrupts masked.
 unsafe impl Send for CoreInheritanceLock {}
 unsafe impl Sync for CoreInheritanceLock {}
 
@@ -228,6 +259,9 @@ pub(crate) struct CoreInheritanceLockGuard {
     /// a later `Drop` releases nothing; another thread may hold the
     /// lock by then.
     held: bool,
+    /// The call that took the lock, which `relock` records again.
+    #[cfg(feature = "track-locks")]
+    location: &'static Location<'static>,
     _phantom: PhantomData<*const ()>,
 }
 
@@ -253,6 +287,8 @@ impl Unlock for CoreInheritanceLockGuard {
         }
         // The guard is `!Send`, so this runs on the lock's core.
         unsafe { self.lock.acquire_lock_unchecked() };
+        #[cfg(feature = "track-locks")]
+        self.lock.location.set(Some(self.location));
         self.held = true;
     }
 }
@@ -309,10 +345,12 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
         }
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock(self: Pin<&'static Self>) -> InheritanceLockGuard<CORE> {
         self.lock_core(CoreToken::<CORE>::current())
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock(self: Pin<&'static Self>) -> TryLockResult<InheritanceLockGuard<CORE>> {
         self.try_lock_core(CoreToken::<CORE>::current())
     }
@@ -320,6 +358,7 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
     /// Like [`lock`](Self::lock) but the caller passes in a
     /// [`CoreToken<CORE>`] they already hold instead of re-acquiring
     /// one. Saves the wrong-core check at the call site.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock_core(
         self: Pin<&'static Self>,
         _core: CoreToken<'_, CORE>,
@@ -332,12 +371,15 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
         InheritanceLockGuard {
             lock: inner,
             held: true,
+            #[cfg(feature = "track-locks")]
+            location: inner.record_location(),
             _phantom: PhantomData,
         }
     }
 
     /// Like [`try_lock`](Self::try_lock) but the caller passes in a
     /// [`CoreToken<CORE>`] they already hold.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_lock_core(
         self: Pin<&'static Self>,
         _core: CoreToken<'_, CORE>,
@@ -347,6 +389,8 @@ impl<const CORE: CoreId> InheritanceLock<CORE> {
         Ok(InheritanceLockGuard {
             lock: inner,
             held: true,
+            #[cfg(feature = "track-locks")]
+            location: inner.record_location(),
             _phantom: PhantomData,
         })
     }
@@ -380,6 +424,9 @@ pub struct InheritanceLockGuard<const CORE: CoreId = { CoreId::DEFAULT }> {
     lock: Pin<&'static CoreInheritanceLock>,
     /// As in [`CoreInheritanceLockGuard`].
     held: bool,
+    /// As in [`CoreInheritanceLockGuard`].
+    #[cfg(feature = "track-locks")]
+    location: &'static Location<'static>,
     _phantom: PhantomData<*const ()>,
 }
 
@@ -405,6 +452,8 @@ impl<const CORE: CoreId> Unlock for InheritanceLockGuard<CORE> {
         }
         // The guard is `!Send`, so this runs on CORE.
         unsafe { self.lock.acquire_lock_unchecked() };
+        #[cfg(feature = "track-locks")]
+        self.lock.location.set(Some(self.location));
         self.held = true;
     }
 }

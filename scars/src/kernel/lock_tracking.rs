@@ -13,6 +13,18 @@
 //! An acquisition that finds no free slot counts as unrecorded until its
 //! release. A tracker is written only in its own context, and read by the
 //! fault path on its core with the core's interrupts masked.
+//!
+//! The recorded location is `Location::caller()` at the acquisition. The
+//! lock entry points, the `lock`, `try_lock`, `with` and `try_with` of the
+//! lock traits, and the functions of [`crate::sync`] that take a lock,
+//! `async` ones excepted, carry `#[track_caller]`, so the location is the
+//! call that entered the first of them. A lock that an `async` function
+//! of [`crate::sync`] or the drop of its future takes records its line in
+//! [`crate::sync`]. A scoped ceiling lock and an inheritance lock keep the
+//! location of their acquisition in a field of the lock, which the fault
+//! report reads from the holder's lock lists, outside the tracker. A
+//! guard released and taken again through `Unlock` records the location
+//! of the call that took it.
 
 use crate::kernel::scheduler::{ExecutionContext, Scheduler};
 use crate::priority::PriorityOpt;

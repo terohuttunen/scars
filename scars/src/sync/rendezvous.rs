@@ -169,6 +169,7 @@ where
     /// The callee's deposit: `Accepted -> Returned`, or `Abandoned ->
     /// Empty` with the result dropped. Wakes the caller either way,
     /// since it may be waiting for the slot to empty.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn deposit_result(&'static self, result: R) {
         self.slot.with(|_, slot| match slot {
             Slot::Accepted => *slot = Slot::Returned(result),
@@ -228,6 +229,7 @@ where
     /// previous abandoned call and then until the callee's `accept`
     /// returns, without bound. The lock `L` is held only around the
     /// deposit and the pickup.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn entry(&mut self, arg: A) -> R {
         let rendezvous = self.rendezvous;
         // Deposit the argument once the slot is empty, then wake the
@@ -359,6 +361,7 @@ where
     /// `entry` call to receive. Thread context only; blocks until a
     /// caller deposits an argument, without bound. `closure` runs at
     /// the callee's priority with `L` released.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn accept<F: FnOnce(A) -> R>(&mut self, closure: F) {
         let rendezvous = self.rendezvous;
         // Wait for the argument.

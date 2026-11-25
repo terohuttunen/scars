@@ -117,9 +117,13 @@ use crate::runtime_error;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 #[cfg(feature = "raii-locks")]
 use crate::thread::{LockListTag, RawThread};
+#[cfg(all(feature = "raii-locks", feature = "track-locks"))]
+use core::cell::Cell;
 use core::marker::PhantomData;
 #[cfg(feature = "raii-locks")]
 use core::ops::Deref;
+#[cfg(all(feature = "raii-locks", feature = "track-locks"))]
+use core::panic::Location;
 #[cfg(feature = "raii-locks")]
 use core::pin::Pin;
 
@@ -159,12 +163,23 @@ pub struct RawCeilingLock {
     /// preempt lock (thread) or in the holder's own context (interrupt).
     #[cfg(feature = "raii-locks")]
     lock_list_node: Node<Self, LockListTag>,
+
+    /// The call that took the lock, while a guard holds it. Written by
+    /// the holder on `core` after its acquisition, and read by the fault
+    /// path of `core`.
+    #[cfg(all(feature = "raii-locks", feature = "track-locks"))]
+    pub(crate) location: Cell<Option<&'static Location<'static>>>,
 }
 
 #[cfg(feature = "raii-locks")]
 impl_linked!(lock_list_node, RawCeilingLock, LockListTag);
 
 unsafe impl Send for RawCeilingLock {}
+// SAFETY: every acquisition and release runs on `core`. `owner` is
+// atomic. `lock_list_node` is written and read in the holder's own
+// context or under the preempt lock of `core`, and read by the fault path
+// of `core` with the core's interrupts masked. `location` is written by
+// the holder alone and read by that fault path.
 unsafe impl Sync for RawCeilingLock {}
 
 impl RawCeilingLock {
@@ -183,6 +198,8 @@ impl RawCeilingLock {
             core,
             owner: AtomicPtr::new(core::ptr::null_mut()),
             lock_list_node: Node::new(),
+            #[cfg(feature = "track-locks")]
+            location: Cell::new(None),
         }
     }
 
@@ -325,6 +342,7 @@ impl RawCeilingLock {
     /// # Safety
     /// `CoreId::current() == self.core`.
     #[cfg(feature = "raii-locks")]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub unsafe fn lock(self: Pin<&'static Self>) -> RawCeilingLockGuard {
         // SAFETY: the caller's guarantee.
         unsafe {
@@ -333,8 +351,20 @@ impl RawCeilingLock {
         RawCeilingLockGuard {
             lock: self,
             held: true,
+            #[cfg(feature = "track-locks")]
+            location: self.record_location(),
             _phantom: PhantomData,
         }
+    }
+
+    /// Record `Location::caller()` as the call that took the lock, which
+    /// the calling context holds, and return it.
+    #[cfg(all(feature = "raii-locks", feature = "track-locks"))]
+    #[track_caller]
+    fn record_location(&self) -> &'static Location<'static> {
+        let location = Location::caller();
+        self.location.set(Some(location));
+        location
     }
 
     /// # Safety
@@ -602,6 +632,9 @@ pub struct RawCeilingLockGuard {
     /// a later `Drop` releases nothing; the guard's own context may hold
     /// the lock again through another guard by then.
     held: bool,
+    /// The call that took the lock, which `relock` records again.
+    #[cfg(feature = "track-locks")]
+    location: &'static Location<'static>,
     _phantom: PhantomData<*const ()>,
 }
 
@@ -622,6 +655,8 @@ impl Unlock for RawCeilingLockGuard {
         }
         // SAFETY: as in `unlock`.
         unsafe { self.lock.acquire_scoped_lock() };
+        #[cfg(feature = "track-locks")]
+        self.lock.location.set(Some(self.location));
         self.held = true;
     }
 }
@@ -696,6 +731,7 @@ impl<const CEILING: Priority, const CORE: CoreId> CeilingLock<CEILING, CORE> {
     /// The lock is `'static`: it is linked into its holder's lock list
     /// until the guard releases it, and a guard may be forgotten.
     #[cfg(feature = "raii-locks")]
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn lock(self: Pin<&'static Self>) -> CeilingLockGuard<CEILING, CORE> {
         let _core = CoreToken::<CORE>::current();
         // SAFETY: the token proved `CoreId::current() == CORE`, and

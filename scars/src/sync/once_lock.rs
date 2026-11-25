@@ -20,10 +20,12 @@ impl<T, L: NestingLock> OnceLock<T, L> {
         self.cell.get_mut()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn set(&self, value: T) -> Result<(), T> {
         <L as NestingLock>::with(|key| self.cell.set(key, value))
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn get_or_init<F>(&self, init: F) -> &T
     where
         F: FnOnce() -> T,

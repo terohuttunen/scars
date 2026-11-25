@@ -108,14 +108,23 @@ impl<T, L: NestingLock> RawChannel<T, L> {
 /// [`Receiver`] dispatch through it; the lock stays in the implementing
 /// [`RawChannel`].
 trait ChannelOps<T>: Sync {
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn send(&'static self, item: T);
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn send_until(&'static self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>>;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn try_send(&'static self, item: T) -> Result<(), TrySendError<T>>;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn recv(&'static self) -> T;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn recv_until(&'static self, deadline: Instant) -> Result<T, TimedOut>;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn try_recv(&'static self) -> Result<T, TryRecvError>;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn capacity(&self) -> usize;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn free(&self) -> usize;
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn used(&self) -> usize;
 }
 
@@ -223,6 +232,7 @@ pub struct Sender<T: 'static> {
 }
 
 impl<T> Sender<T> {
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn send(&self, t: T) {
         self.channel.send(t)
     }
@@ -231,22 +241,27 @@ impl<T> Sender<T> {
     /// Returns [`SendUntilError::TimedOut`] if the deadline elapses
     /// before a slot becomes free, handing the item back as
     /// [`try_send`](Self::try_send) does.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn send_until(&self, item: T, deadline: Instant) -> Result<(), SendUntilError<T>> {
         self.channel.send_until(item, deadline)
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_send(&self, item: T) -> Result<(), TrySendError<T>> {
         self.channel.try_send(item)
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn capacity(&self) -> usize {
         self.channel.capacity()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn free(&self) -> usize {
         self.channel.free()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn used(&self) -> usize {
         self.channel.used()
     }
@@ -266,6 +281,7 @@ pub struct Receiver<T: 'static> {
 }
 
 impl<T> Receiver<T> {
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn recv(&self) -> T {
         self.channel.recv()
     }
@@ -273,22 +289,27 @@ impl<T> Receiver<T> {
     /// Like [`recv`](Self::recv), but bounded by `deadline`.
     /// Returns `Err(TimedOut)` if the deadline elapses before an item
     /// arrives.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn recv_until(&self, deadline: Instant) -> Result<T, TimedOut> {
         self.channel.recv_until(deadline)
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_recv(&self) -> Result<T, TryRecvError> {
         self.channel.try_recv()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn capacity(&self) -> usize {
         self.channel.capacity()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn free(&self) -> usize {
         self.channel.free()
     }
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn used(&self) -> usize {
         self.channel.used()
     }

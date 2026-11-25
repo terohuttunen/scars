@@ -703,8 +703,15 @@ Fault at src/main.rs:65: [3.27] TimeOverflow
 For debugging locks, `track-locks` makes each thread and interrupt
 handler record every nesting ceiling, preempt or interrupt lock section,
 interrupt lock guard and spin lock guard it holds, in a table of eight
-entries, and the report lists each with the call that took it. Each
-acquisition and release updates the table.
+entries, and each scoped ceiling and inheritance lock record the call
+that took it. The report lists each lock with that call. For a lock that
+a mutex, `Protected`, `OnceLock`, channel, condition variable, semaphore,
+`Notify` or rendezvous takes, the call is the application's call into
+it, and a mutex that a condition variable wait relocks keeps the call
+that locked it. A lock that an `async` method or the drop of its future
+takes, such as the section of each poll of
+`Protected::async_with_barrier`, shows the primitive's own line. Each
+acquisition and release updates the record.
 
 ```text
   locks held:
@@ -712,6 +719,7 @@ acquisition and release updates the table.
     preempt lock section, at src/main.rs:52
     spin lock @0x2002a570, at src/main.rs:54
     interrupt lock, at src/main.rs:56
+    ceiling lock @0x2002a150, ceiling Thread(5), at src/main.rs:47
 ```
 
 A processor fault adds the khal's record of it, `report.hardware`: on
@@ -768,7 +776,7 @@ reaches the budget, the budget's events are sent once for that window.
 | `tracing` | no | The kernel's trace hooks. |
 | `defmt`, `display` | by khal | Fault formatting through defmt or `core::fmt`. |
 | `codes` | no | Faults carry their codes and no messages; a fault reports as its code. |
-| `track-locks` | no | For debugging locks: each thread and interrupt handler records the nesting ceiling, preempt and interrupt lock sections, interrupt lock guards and spin lock guards it holds; the fault report lists each with the call that took it. Each acquisition and release updates the record. |
+| `track-locks` | no | For debugging locks: each thread and interrupt handler records the nesting ceiling, preempt and interrupt lock sections, interrupt lock guards and spin lock guards it holds, and each scoped ceiling and inheritance lock the call that took it; the fault report lists each lock with the call that took it, the call into the mutex or other primitive for a lock one takes, other than from an `async` method. Each acquisition and release updates the record. |
 | `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`. |
 | `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x` and `khal-esp32c6` are selected directly. |
 

@@ -134,6 +134,9 @@ impl KernelState for FaultState {
                         kind: LockKind::Inheritance,
                         address: Some(&*lock as *const _ as usize),
                         ceiling: None,
+                        #[cfg(feature = "track-locks")]
+                        location: lock.location.get(),
+                        #[cfg(not(feature = "track-locks"))]
                         location: None,
                     })
                 }
@@ -267,6 +270,9 @@ fn ceiling_lock(lock: &crate::sync::RawCeilingLock) -> LockSnapshot {
         kind: LockKind::Ceiling,
         address: Some(lock as *const _ as usize),
         ceiling: Some(priority_info(lock.ceiling_priority)),
+        #[cfg(feature = "track-locks")]
+        location: lock.location.get(),
+        #[cfg(not(feature = "track-locks"))]
         location: None,
     }
 }

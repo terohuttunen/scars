@@ -171,6 +171,7 @@ impl<L: NestingLock> Notify<L> {
     /// one section of `L`, without committing the block. Every notifier
     /// takes `L`, so none runs between the two. Raises
     /// `NotInThread` in an interrupt handler.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn arm_current_after(self: Pin<&Self>, release: impl FnOnce()) {
         let thread = match Scheduler::current_execution_context() {
             ExecutionContext::Thread(t) => t,
@@ -201,6 +202,7 @@ impl<L: NestingLock> Notify<L> {
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::NotInThread`] in an interrupt
     /// handler.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_with(&'static self, release: impl FnOnce()) {
         Pin::static_ref(self).arm_current_after(release);
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
@@ -209,6 +211,7 @@ impl<L: NestingLock> Notify<L> {
     /// Like [`wait_with`](Self::wait_with), but bounded by `deadline`.
     /// Returns `Ok(())` on notifier wake or `Err(TimedOut)` if the
     /// deadline elapses first.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_until_with(
         &'static self,
         deadline: Instant,
@@ -229,6 +232,7 @@ impl<L: NestingLock> Notify<L> {
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::NotInThread`] in an interrupt
     /// handler.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait(&'static self) {
         self.wait_with(|| {});
     }
@@ -236,12 +240,14 @@ impl<L: NestingLock> Notify<L> {
     /// Like [`wait`](Self::wait), but bounded by `deadline`. Returns
     /// `Ok(())` on notifier wake or `Err(TimedOut)` if the deadline
     /// elapses first.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_until(&'static self, deadline: Instant) -> Result<(), TimedOut> {
         self.wait_until_with(deadline, || {})
     }
 
     /// Wake the highest-priority waiter, if any. No-op if no waiter
     /// is enqueued.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn notify_one(&'static self) {
         Pin::static_ref(self).notify_one_pinned()
     }
@@ -256,6 +262,7 @@ impl<L: NestingLock> Notify<L> {
     /// [`notify_one`](Self::notify_one) for a pinned, non-`'static`
     /// notify: the composite primitives reach their wait list by pin
     /// projection rather than through a `'static` reference.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub(crate) fn notify_one_pinned(self: Pin<&Self>) {
         L::with(|key| self.notify_one_pinned_with_key(key))
     }
@@ -273,6 +280,7 @@ impl<L: NestingLock> Notify<L> {
     }
 
     /// Wake every waiter currently enqueued.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn notify_all(&'static self) {
         L::with(|key| self.notify_all_with_key(key))
     }

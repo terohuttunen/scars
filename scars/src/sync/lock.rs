@@ -160,8 +160,10 @@ pub trait LockOps: sealed::Sealed {
     // may be dropped in any order.
     type Guard;
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn lock(&'static self) -> Self::Guard;
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn try_lock(&'static self) -> Result<Self::Guard, TryLockError>;
 
     fn get_key<'guard>(_guard: &'guard Self::Guard) -> Self::Key<'guard>
@@ -182,8 +184,10 @@ pub trait ScopedLock: LockOps {
 pub trait NestingLock: sealed::Sealed {
     type Key<'guard>: Copy;
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> R;
 
+    #[cfg_attr(feature = "track-locks", track_caller)]
     fn try_with<R>(f: impl FnOnce(Self::Key<'_>) -> R) -> Result<R, TryLockError>;
 
     /// [`try_with`](Self::try_with) with the admission rule for kernel

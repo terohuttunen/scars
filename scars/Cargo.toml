@@ -447,6 +447,21 @@ harness = false
 required-features = ["track-locks", "multithreading"]
 
 [[test]]
+name = "fault_report_mutex_locations"
+harness = false
+required-features = ["track-locks", "multithreading", "raii-locks"]
+
+[[test]]
+name = "fault_report_inheritance_lock_location"
+harness = false
+required-features = ["track-locks", "multithreading", "priority-inheritance", "raii-locks"]
+
+[[test]]
+name = "fault_report_channel_location"
+harness = false
+required-features = ["khal-sim", "track-locks", "multithreading"]
+
+[[test]]
 name = "fault_try_wait_in_interrupt_lock"
 harness = false
 required-features = ["multithreading"]
@@ -1096,8 +1111,11 @@ codes = ["scars-fault/codes"]
 # For debugging locks: every thread and interrupt handler records the
 # nesting ceiling, preempt and interrupt lock sections, interrupt lock
 # guards and spin lock guards it holds, with the call that took each, and
-# the fault report lists them. Each acquisition and release updates the
-# context's table.
+# each scoped ceiling and inheritance lock the call that took it. The
+# fault report lists them; for a lock a `sync` primitive takes, the call
+# is the one into the primitive, and for one an `async` method or the
+# drop of its future takes, the primitive's own line. Each acquisition
+# and release updates the context's table.
 track-locks = []
 khal-e310x = [
     "dep:scars-khal-e310x",

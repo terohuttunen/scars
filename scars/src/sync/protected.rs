@@ -89,6 +89,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     }
 
     /// Acquire `L`, run `f` with exclusive access, release.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(L::Key<'_>, &mut T) -> R) -> R {
         L::with(|key| self.with_key(key, f))
     }
@@ -96,6 +97,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// Try to acquire `L` without blocking and run `f`. Returns
     /// `Err(TryLockError::WouldBlock)` if `L` is unavailable or the
     /// calling task is already inside this `Protected`.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with<R>(&self, f: impl FnOnce(L::Key<'_>, &mut T) -> R) -> Result<R, TryLockError> {
         L::try_with(|key| {
             if self.in_use.replace(key, true) {
@@ -119,6 +121,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// thread suspends until notified, then the loop retries. The key,
     /// the value borrow and the marker of one run share the section's
     /// lifetime `'k`, so the marker `f` returns ends at the barrier.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_barrier<R, F>(&self, mut f: F) -> R
     where
         F: for<'k> FnMut(L::Key<'k>, &'k mut T) -> BarrierResult<R, WaitMarker<'k>>,
@@ -137,6 +140,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// Like [`with_barrier`](Self::with_barrier) but bounded by
     /// `deadline`. Returns `Err(TimedOut)` if `deadline` elapses
     /// before the closure returns [`BarrierResult::Done`].
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_barrier_until<R, F>(
         &self,
         deadline: crate::time::Instant,
@@ -315,6 +319,7 @@ impl<T, L: NestingLock> PinProtected<T, L> {
     }
 
     /// Acquire `L`, run `f` with pinned exclusive access, release.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with<R>(self: Pin<&Self>, f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R) -> R {
         L::with(|key| self.with_key(key, f))
     }
@@ -322,6 +327,7 @@ impl<T, L: NestingLock> PinProtected<T, L> {
     /// Try to acquire `L` and run `f` with pinned exclusive access.
     /// Returns `Err(TryLockError::WouldBlock)` if `L` is unavailable
     /// or the calling task is already inside this `PinProtected`.
+    #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn try_with<R>(
         self: Pin<&Self>,
         f: impl FnOnce(L::Key<'_>, Pin<&mut T>) -> R,
