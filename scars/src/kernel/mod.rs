@@ -1,4 +1,3 @@
-#![allow(unused_imports)]
 pub(crate) mod clock;
 #[cfg(any(feature = "execution-time", test))]
 pub(crate) mod core_owned;
@@ -8,17 +7,9 @@ pub(crate) mod idle;
 pub(crate) mod scheduler;
 pub(crate) mod stack;
 
-use crate::cell::LockedCell;
-use crate::println;
-pub(crate) use crate::priority::{
-    AnyPriority, AtomicPriority, InterruptPriority, Priority, ThreadPriority,
-};
-use crate::sync::lock::interrupt_lock::InterruptLockKey;
-use core::cell::UnsafeCell;
-use scars_khal::{ContextInfo, CoreController};
+pub(crate) use crate::priority::Priority;
 //pub use scheduler::print_threads;
 pub(crate) use scheduler::Scheduler;
-pub(crate) use stack::Stack;
 pub mod abort;
 pub mod atomic_queue;
 pub(crate) mod hal;

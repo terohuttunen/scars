@@ -31,19 +31,16 @@
 
 use crate::cell::LockedCell;
 use crate::events::{Events, sender::EventSender};
-use crate::kernel::atomic_queue::{AtomicNode, AtomicQueue};
 use crate::kernel::hal::{self, CoreId};
-use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, Node, impl_linked};
+use crate::kernel::list::{LinkedList, LinkedListTag, Node, impl_linked};
 use crate::kernel::scheduler::RawScheduler;
+use crate::kernel::scheduler::Scheduler;
 use crate::kernel::scheduler::work_queue::{
     PendingWorkEntry, PendingWorkHandler, RawPendingWorkEntry,
 };
-use crate::kernel::scheduler::{ExecStateTag, Scheduler};
-use crate::priority::Priority;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::sync::{CoreInterruptLock, CorePreemptLock, CorePreemptLockKey};
 use crate::time::Instant;
-use core::cell::Cell;
 use core::marker::PhantomData;
 use core::pin::Pin;
 

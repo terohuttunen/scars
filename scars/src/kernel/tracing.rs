@@ -1,7 +1,7 @@
-use crate::thread::{ThreadInfo, ThreadRef};
+use crate::thread::ThreadRef;
 
 mod internal {
-    use crate::thread::{ThreadInfo, ThreadRef};
+    use crate::thread::ThreadRef;
     #[allow(dead_code)]
     unsafe extern "Rust" {
         #[link_name = "_scars_trace_thread_new"]

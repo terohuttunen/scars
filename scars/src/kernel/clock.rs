@@ -1,15 +1,8 @@
 use crate::priority::Priority;
-use crate::sync::atomic::{AtomicUsize, Ordering};
-use crate::sync::lock::preempt_lock::PreemptLockKey;
 use crate::{
-    interrupt::{
-        KernelInterruptHandlers, in_interrupt, interrupt_context, restore_current_interrupt,
-        switch_current_interrupt,
-    },
+    interrupt::{KernelInterruptHandlers, in_interrupt, interrupt_context},
     kernel::scheduler::Scheduler,
 };
-use core::ops::{Add, Mul, Sub};
-use critical_section::CriticalSection;
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe fn _kernel_wakeup_handler() {

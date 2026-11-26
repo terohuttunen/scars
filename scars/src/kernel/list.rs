@@ -501,7 +501,7 @@ impl<'list, T: LinkedListNode<N>, N: LinkedListTag> CursorMut<'list, T, N> {
 #[cfg(test)]
 mod test {
     use super::{LinkedList, LinkedListTag, Node};
-    use core::pin::{Pin, pin};
+    use core::pin::pin;
 
     struct Tag0 {}
 

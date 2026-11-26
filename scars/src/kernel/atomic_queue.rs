@@ -1,7 +1,6 @@
 use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::list::LinkedListTag;
 use crate::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use core::cell::Cell;
 use core::marker::PhantomData;
 use core::marker::PhantomPinned;
 use core::pin::Pin;

@@ -1,5 +1,4 @@
 use crate::priority::InterruptPriority;
-use core::mem::MaybeUninit;
 use scars_khal::FaultReport;
 use scars_khal::*;
 #[cfg(feature = "khal-e310x")]

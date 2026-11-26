@@ -1,11 +1,8 @@
-use crate::Scheduler;
 use crate::Stack;
 use crate::kernel::hal::CoreId;
 use crate::priority::Priority;
-use crate::sync::CorePreemptLock;
 #[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
 use crate::task::ThreadExecutor;
-use crate::thread;
 use crate::thread::{RawThread, Thread, ThreadFn};
 
 const IDLE_THREAD_NAME: &'static str = "[idle]";

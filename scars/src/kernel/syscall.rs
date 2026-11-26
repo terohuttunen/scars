@@ -1,24 +1,16 @@
+#[cfg(feature = "multithreading")]
+use crate::interrupt::in_interrupt;
 use crate::kernel::hal;
-use crate::priority::{AnyPriority, Priority};
-use crate::sync::InterruptLock;
-use crate::sync::atomic::Ordering;
-use crate::sync::lock::interrupt_lock::InterruptLockKey;
+#[cfg(feature = "multithreading")]
+use crate::kernel::hal::syscall;
+use crate::priority::Priority;
+#[cfg(feature = "multithreading")]
 use crate::time::{Duration, Instant};
 use crate::{
-    fault::{KernelPanic, RuntimeError, kernel_panic},
-    interrupt::{
-        CriticalSection, KernelInterruptHandlers, RawInterruptHandler, in_interrupt,
-        interrupt_context, restore_current_interrupt, switch_current_interrupt,
-    },
-    kernel::{
-        hal::{clock_ticks, syscall},
-        list::LinkedList,
-        scheduler::Scheduler,
-        wait_queue::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
-    },
+    fault::{KernelPanic, kernel_panic},
+    interrupt::{KernelInterruptHandlers, RawInterruptHandler, interrupt_context},
+    kernel::scheduler::Scheduler,
 };
-use core::marker::PhantomData;
-use scars_khal::CoreController;
 
 #[cfg(feature = "multithreading")]
 pub const SYSCALL_ID_YIELD: usize = 1;

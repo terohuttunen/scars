@@ -41,47 +41,34 @@ pub mod event_queue;
 mod threads;
 pub mod timers;
 mod work_queue;
-use crate::cell::{LockedCell, LockedRefCell, RefMut};
-use crate::events::raw::RawEventHandler;
-use crate::fault::{KernelPanic, RuntimeError, kernel_panic, runtime_error};
-use crate::interrupt::{
-    RawInterruptHandler, current_interrupt, in_interrupt, set_ceiling_threshold,
-};
-use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, impl_linked};
-use crate::kernel::{
-    Stack, ThreadPriority,
-    atomic_queue::{AtomicNode, AtomicQueue},
-    hal::{self, Context, CoreId, set_alarm, start_first_thread},
-    syscall,
-    wait_queue::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
-};
+#[cfg(feature = "execution-time-monitor")]
+use crate::Duration;
+use crate::Instant;
+#[cfg(feature = "multithreading")]
+use crate::fault::{KernelPanic, kernel_panic};
+use crate::interrupt::{RawInterruptHandler, current_interrupt};
+use crate::kernel::hal::{self, CoreId, set_alarm, start_first_thread};
+use crate::kernel::list::{LinkedList, LinkedListTag};
 use crate::println;
-use crate::priority::{AnyPriority, PriorityOpt};
+use crate::priority::PriorityOpt;
 use crate::sync::atomic::Ordering;
-use crate::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize};
+use crate::sync::atomic::{AtomicBool, AtomicUsize};
 use crate::sync::lock::preempt_lock::is_preempt_allowed;
-use crate::sync::lock::{interrupt_lock::InterruptLockKey, preempt_lock::PreemptLockKey};
-use crate::sync::{
-    CorePreemptLock, CorePreemptLockKey, InterruptLock, PinProtected, PreemptLock, RawCeilingLock,
-};
-use crate::thread::{
-    IDLE_THREAD_ID, INVALID_THREAD_ID, RawThread, Thread, ThreadExecutionState, ThreadInfo,
-};
-use crate::{Duration, Instant};
+use crate::sync::{CorePreemptLock, CorePreemptLockKey, PinProtected};
+use crate::thread::{RawThread, ThreadExecutionState, ThreadInfo};
 use core::cell::UnsafeCell;
-use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
-use core::ptr::NonNull;
 use event_queue::PendingEventsQueue;
-use scars_khal::{ContextInfo, CoreController};
+pub use timers::EventTimer;
 pub(crate) use timers::RawKernelTimer;
-pub use timers::{EventTimer, KernelTimer, KernelTimerHandler};
+#[cfg(feature = "multithreading")]
+pub use timers::{KernelTimer, KernelTimerHandler};
 use timers::{TimerQueue, TimerQueueTag};
+#[cfg(feature = "multithreading")]
+pub use work_queue::RawPendingWorkEntry;
 use work_queue::WorkQueue;
-pub use work_queue::{PendingWorkEntry, PendingWorkHandler, RawPendingWorkEntry};
-
-use super::hal::current_thread_context;
+pub use work_queue::{PendingWorkEntry, PendingWorkHandler};
 
 /// Tag of the run-queue link in [`RawThread`] and of the deferred-work
 /// queue link in [`RawPendingWorkEntry`].

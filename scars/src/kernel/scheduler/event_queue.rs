@@ -10,7 +10,7 @@
 //! its closure-scoped locks rely on.
 
 use crate::events::context::event_handler_context;
-use crate::events::{Events, raw::RawEventHandler};
+use crate::events::raw::RawEventHandler;
 use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::atomic_queue::AtomicQueue;
 use crate::kernel::list::LinkedListTag;
@@ -57,7 +57,6 @@ impl PendingEventsQueue {
     /// Runs in the service call, outside the preempt lock. Bounded by
     /// the queued handlers plus those queued during the drain.
     pub fn process_pending_events(&'static self) {
-        use crate::interrupt::interrupt_context;
         use crate::kernel::hal;
 
         let interrupt = match crate::interrupt::current_interrupt() {

@@ -1,21 +1,9 @@
 use crate::Priority;
-use crate::cell::{LockedPinRefCell, PinRefCell};
-use crate::events::raw::RawEventHandler;
-use crate::in_interrupt;
-use crate::kernel::atomic_queue::{AtomicNode, impl_atomic_linked};
-use crate::kernel::list::{LinkedList, LinkedListNode, LinkedListTag, Node, impl_linked};
-use crate::kernel::scheduler::{ExecStateTag, ExecutionContext, Scheduler};
+use crate::kernel::list::{LinkedList, LinkedListTag, Node, impl_linked};
 use crate::priority::AtomicPriority;
-use crate::sync::atomic::{AtomicU32, Ordering};
-use crate::sync::lock::preempt_lock::PreemptLockKey;
-use crate::sync::{CorePreemptLock, CorePreemptLockKey, NestingLock, PreemptLock};
-use crate::task::raw_task::RawTask;
-use crate::thread::RawThread;
-use crate::time::Instant;
-use core::cell::Cell;
-use core::future::{Future, poll_fn};
-use core::pin::{Pin, pin};
-use core::task::{RawWaker, Waker};
+use crate::sync::CorePreemptLockKey;
+use crate::sync::atomic::Ordering;
+use core::pin::Pin;
 
 pub struct WaitQueueTag {}
 

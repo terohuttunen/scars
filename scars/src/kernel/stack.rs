@@ -10,7 +10,6 @@
 
 use crate::kernel::hal::{MIN_STACK_SIZE, StackAlignment};
 use aligned::Aligned;
-use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use static_cell::ConstStaticCell;
 
