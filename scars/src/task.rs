@@ -135,16 +135,17 @@ impl<F: Future> Task<F> {
         unsafe { (*Self::raw_of(this)).unclaim() };
     }
 
-    /// Write `future` into the claimed cell at `this`, publish it as
-    /// running, and return the handle that holds the slot.
+    /// Build the future `future` returns in the claimed cell at `this`,
+    /// which `future` returns into, publish it as running, and return the
+    /// handle that holds the slot.
     ///
     /// # Safety
     /// `this` must point at a task cell the caller holds the claim on.
-    pub(crate) unsafe fn init(this: *mut Task<F>, future: F) -> TaskHandle<F> {
+    pub(crate) unsafe fn init(this: *mut Task<F>, future: impl FnOnce() -> F) -> TaskHandle<F> {
         // SAFETY: `this` is a claimed task cell: the future slot is
         // uninitialized and reachable only by the claim holder.
         unsafe {
-            Self::future_of(this).write(MaybeUninit::new(future));
+            (*Self::future_of(this)).write(future());
             RawTask::init(Self::raw_of(this), this as *mut ());
             TaskHandle::new(Self::raw_of(this).cast_mut())
         }
@@ -500,37 +501,33 @@ pub trait TaskAlloc: Sized {
     }
 }
 
-/// Spawn `future` in a cell claimed from `tasks` onto the current
-/// context's executor, [`LocalExecutor`]. The future stays in the calling
-/// context. `Err(())` when `tasks` has no free cell. Panics when the
+/// Build the future `future` returns in a cell claimed from `tasks` and
+/// spawn it onto the current context's executor, [`LocalExecutor`]. The
+/// future stays in the calling context. `Err(())` when `tasks` has no
+/// free cell, in which case `future` is not called. Panics when the
 /// calling context has no executor.
 pub fn spawn<T: TaskAlloc>(
     tasks: T,
-    future: T::Future,
+    future: impl FnOnce() -> T::Future,
 ) -> Result<JoinHandle<<T::Future as Future>::Output>, ()> {
-    match tasks.alloc() {
-        Some(builder) => {
-            let task_handle = builder.attach(|| future);
-            Ok(LocalExecutor::spawn(task_handle))
-        }
+    match tasks.attach(future) {
+        Some(task_handle) => Ok(LocalExecutor::spawn(task_handle)),
         None => Err(()),
     }
 }
 
-/// Run `future` in a cell claimed from `tasks` to completion on the
-/// current context's executor, [`LocalExecutor`], and return its output.
-/// `Err(())` when `tasks` has no free cell. Panics when the calling
-/// context has no executor, or one that does not support `block_on`; see
+/// Build the future `future` returns in a cell claimed from `tasks`, run
+/// it to completion on the current context's executor, [`LocalExecutor`],
+/// and return its output. `Err(())` when `tasks` has no free cell, in
+/// which case `future` is not called. Panics when the calling context has
+/// no executor, or one that does not support `block_on`; see
 /// [`LocalExecutor::block_on`].
 pub fn block_on<T: TaskAlloc>(
     tasks: T,
-    future: T::Future,
+    future: impl FnOnce() -> T::Future,
 ) -> Result<<T::Future as Future>::Output, ()> {
-    match tasks.alloc() {
-        Some(builder) => {
-            let task_handle = builder.attach(|| future);
-            Ok(LocalExecutor::block_on(task_handle))
-        }
+    match tasks.attach(future) {
+        Some(task_handle) => Ok(LocalExecutor::block_on(task_handle)),
         None => Err(()),
     }
 }

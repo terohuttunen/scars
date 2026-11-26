@@ -101,12 +101,12 @@ impl<F: Future> TaskBuilder<F> {
     /// handle carries the future type; see [`TaskPool`] for which spawns
     /// require `F: Send`.
     pub fn attach<C: FnOnce() -> F>(self, future: C) -> TaskHandle<F> {
-        let future = future();
-        // The handle takes the claim over, so the builder's drop, which
-        // gives the cell back, does not run.
-        let task = core::mem::ManuallyDrop::new(self).task;
         // SAFETY: `task` is the pool cell this builder holds the claim on.
-        unsafe { Task::init(task.as_ptr(), future) }
+        let handle = unsafe { Task::init(self.task.as_ptr(), future) };
+        // The handle took the claim over, so the builder's drop, which
+        // gives the cell back, does not run.
+        core::mem::forget(self);
+        handle
     }
 }
 
