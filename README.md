@@ -24,6 +24,7 @@ pthreads-based simulator on Linux.
 - [Mutexes and condition variables](#mutexes-and-condition-variables)
 - [Channels and other primitives](#channels-and-other-primitives)
 - [Async tasks and executors](#async-tasks-and-executors)
+- [Rendezvous](#rendezvous)
 - [Time and timers](#time-and-timers)
 - [Local storage](#local-storage)
 - [Multi-core](#multi-core)
@@ -529,8 +530,6 @@ The other primitives, each in `scars::sync`:
   condition on the value.
 - `Notify<L>`: a wait queue; `notify_one` wakes the highest-priority
   waiter, `notify_all` every waiter.
-- `Rendezvous` and `CeilingRendezvous`: a call from one party to another
-  that waits for the callee's return value, each side a thread or a task.
 - `Once` and `OnceLock<T, L>`: one-time initialization.
 
 ## Async tasks and executors
@@ -601,6 +600,93 @@ macros.
 executor: each binds to the executor that first uses it, and use from
 another executor raises `WrongExecutor`. The synchronous channels carry
 data between executors, threads and handlers.
+
+## Rendezvous
+
+A rendezvous is a call from one party to another: the caller hands an
+argument to the callee and waits until the callee's closure returns a
+value. Each side is a thread or an async task. The types are in
+`scars::sync::rendezvous` and need `multithreading`; the async
+operations need `async`.
+
+A rendezvous is a `static`. `split()` claims it and returns the
+`(LockedEntry, LockedAccept)` pair; a second `split` panics. Every
+operation of a half takes `&mut self`, and each half moves into the one
+thread or task that uses it.
+
+| Side | In a thread, blocking without bound | In a task |
+| --- | --- | --- |
+| Caller | `entry(arg)` | `async_entry(arg)` |
+| Callee | `accept(closure)` | `async_accept(closure)`, `async_accept_with(service)` |
+
+Either caller operation pairs with any callee operation: a thread's
+`entry` with a task's `async_accept`, a task's `async_entry` with a
+thread's `accept`.
+
+- `accept` runs `closure` at the callee's priority, with the lock
+  released. The call passes no priority to the callee.
+- `async_accept` runs `closure` in the executor's context, where it must
+  not block. `async_accept_with` awaits `service(arg)`, so the callee
+  can drive other async work before it replies.
+- Dropping an `async_entry` future withdraws a call the callee has not
+  taken, or discards the result of one it has; the next call waits until
+  the slot is empty. Dropping an `async_accept_with` future between
+  taking the argument and replying raises `RendezvousAbandoned`.
+
+Every operation takes the rendezvous's lock in its own context, around
+its access to the call slot, so the lock is one both sides' contexts may
+take:
+
+| Type | Thread side | Event-handler-executor side |
+| --- | --- | --- |
+| `Rendezvous<A, R>` (preempt lock) | yes | no |
+| `CeilingRendezvous<A, R, CEILING>`, thread ceiling | yes | no |
+| `CeilingRendezvous<A, R, CEILING>`, interrupt ceiling | yes | with the ceiling at or above the executor's priority |
+| `LockedRendezvous<A, R, InterruptLock>` | yes | yes |
+
+A task on a thread executor is on the thread side.
+
+From `scars/tests/rendezvous.rs`, a caller thread served by a
+lower-priority thread:
+
+```rust
+const CALLER_PRIORITY: Priority = Priority::thread(5);
+const ACCEPTOR_PRIORITY: Priority = Priority::thread(3);
+const CEILING: Priority = CALLER_PRIORITY;
+
+static RV: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
+let (mut entry, mut accept) = RV.split();
+
+// The caller's thread blocks until the callee returns.
+let result = entry.entry(21);
+assert_eq!(result, 42);
+
+// The callee's thread
+accept.accept(|arg| arg * 2);
+```
+
+From `scars/tests/rendezvous_async.rs`, a thread's blocking call served
+by a task whose service awaits before it replies:
+
+```rust
+const EXECUTOR_PRIORITY: Priority = Priority::interrupt(1);
+/// The task side takes the lock from interrupt context.
+const CEILING: Priority = EXECUTOR_PRIORITY;
+
+static TO_TASK: CeilingRendezvous<u32, u32, CEILING> = CeilingRendezvous::new();
+let (mut thread_entry, mut task_accept) = TO_TASK.split();
+
+// The callee's task
+task_accept
+    .async_accept_with(|arg| async move {
+        Sleep::sleep(Duration::from_millis(5)).await;
+        arg * 2
+    })
+    .await;
+
+// The caller's thread blocks until the task replies.
+assert_eq!(thread_entry.entry(21), 42);
+```
 
 ## Time and timers
 
@@ -1000,8 +1086,8 @@ SCARS also provides mechanisms outside both profiles:
 - Blocking under a thread ceiling: a thread may block inside a
   thread-ceiling section. While it is blocked, the scheduler runs only
   threads above that ceiling, or the idle thread.
-- `Rendezvous`: a call from one thread or task to another, which waits
-  for the callee's return value.
+- [`Rendezvous`](#rendezvous): a call from one thread or task to
+  another, which waits for the callee's return value.
 - Event handlers, and async executors whose tasks may be aborted.
 - Execution-time budgets (`execution-time-monitor`), the role of
   `Ada.Execution_Time.Timers`, which Ravenscar excludes.
