@@ -30,6 +30,7 @@ pthreads-based simulator on Linux.
 - [Simulator and test khal](#simulator-and-test-khal)
 - [Building and testing](#building-and-testing)
 - [Repository layout](#repository-layout)
+- [Schedulability analysis](#schedulability-analysis)
 - [Ravenscar and Jorvik](#ravenscar-and-jorvik)
 - [Contributing and license](#contributing-and-license)
 
@@ -43,7 +44,10 @@ pthreads-based simulator on Linux.
 - **Immediate priority ceiling protocol.** Taking a ceiling lock raises
   the holder to the lock's ceiling at once. A context above the ceiling
   may not take the lock, so a ceiling lock is never contended and never
-  blocks; a section holds off nothing above its ceiling. Data behind an
+  blocks; a section holds off nothing above its ceiling. Under ceiling
+  locks a context waits on at most one lower-priority section each time
+  it becomes ready, which bounds its blocking term in a
+  [schedulability analysis](#schedulability-analysis). Data behind an
   interrupt-ceiling lock is shared between threads and interrupt
   handlers with no wait on either side.
 - **Static allocation, started at runtime.** Threads, handlers, stacks,
@@ -841,6 +845,77 @@ cargo xtask bench --board sim
 | `boards/` | Board manifests |
 | `examples/` | Example programs, by board family |
 | `xtask/` | The build, test, run, flash and upload driver |
+
+## Schedulability analysis
+
+Response-time analysis decides, before the program runs, whether every
+thread and handler meets its deadline. The worst-case response time
+`R_i` of a context `i` is the least fixed point of:
+
+```text
+R_i = C_i + B_i + Σ_j ⌈R_i / T_j⌉ · C_j
+```
+
+- `C_i` is the worst-case execution time of an activation: a handler
+  call, or a thread's pass from its release to its wait for the next.
+- `j` ranges over the other contexts of the core at or above `i`'s
+  priority, `T_j` being the minimum time between `j`'s activations.
+- `B_i`, the blocking term, is the longest time `i` waits on contexts
+  below its priority.
+
+Threads and handlers share one priority scale, so a core's threads and
+handlers enter one analysis. The alarm and the service call run at
+`interrupt(0)`, above every thread. A thread that waits within an
+activation, on anything but a `Mutex`, needs an analysis that accounts
+for the suspension.
+
+### Ceiling locks bound the blocking term
+
+With no protocol, `B_i` has no bound in section lengths: contexts
+between a lock's holder and `i` preempt the holder. Under the immediate
+priority ceiling protocol the holder runs at the lock's ceiling, at or
+above the priority of every context that takes it, so:
+
+- a context that becomes ready waits on at most one lower-priority
+  section, before it runs, and finds every ceiling lock it takes free;
+- `B_i = max { cs(k, r) : priority(k) < priority(i) ≤ ceiling(r) }`,
+  `cs(k, r)` being the longest section of `k` under lock `r`;
+- ceiling locks do not deadlock.
+
+A `PreemptLock` section counts as a section with its ceiling at the top
+of the thread range, an `InterruptLock` section as one with its ceiling
+at the top of the interrupt range, and the kernel's own sections count
+the same way. A caller above a ceiling raises `CeilingBelowPriority`; a
+ceiling above its highest caller adds its sections to `B_i` of the
+contexts in between. Blocking inside an interrupt-ceiling section, an
+interrupt lock or the preempt lock raises `BlockedUnderLock`. A thread
+blocked inside a thread-ceiling section keeps the ceiling in force: the
+time blocked counts in the section's length, and no thread at or below
+the ceiling runs to wake it.
+
+### Other terms
+
+- **Event handlers** run one at a time from the service call, in the
+  order they were raised. Until one starts, it waits for every event
+  handler ahead of it and every arriving hardware handler, at any
+  priority; once it runs, hardware handlers above it preempt it.
+- **`Mutex`**: for threads that hold one mutex at a time and do not
+  block while holding it, priority inheritance bounds `B_i` by one
+  section per lower thread or per mutex, whichever sum is smaller. With
+  nesting, the boost lasts until the owner's last release, which extends
+  the section to the owner's whole span holding mutexes. The boost also
+  reaches the immediate owner alone: an owner already waiting on a
+  second mutex passes no later boost on, and every thread between that
+  mutex's owner and the waiter delays the waiter.
+- **`SpinLock`**: the spin and the section run with interrupts masked
+  and enter `B_i` of every other context on the core. The RP2350's
+  global lock grants no order among cores, so a spin spans every section
+  the other core opens before the waiter takes the lock.
+- **Cores** are analysed apart. An event sent from another core is a
+  service-call activation on the receiving core.
+- **`C_i`**: `ThreadRef::wcet` (`execution-time-monitor`) reports the
+  most CPU time a monitored window used. A thread's CPU clock leaves out
+  its syscalls and context switches, which `C_i` includes.
 
 ## Ravenscar and Jorvik
 
