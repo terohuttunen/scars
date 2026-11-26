@@ -213,6 +213,7 @@ unsafe fn snapshot(thread: &RawThread) -> ThreadSnapshot {
         stack_start: stack.bottom_ptr() as usize - stack.size(),
         stack_size: stack.size(),
         stack_intact: stack.is_alive(),
+        stack_peak: stack.peak_used(),
         saved_pc,
     }
 }

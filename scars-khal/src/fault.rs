@@ -144,6 +144,8 @@ pub struct ThreadSnapshot {
     /// Whether the canary below the stack holds its pattern; `false` after
     /// the stack overflowed it.
     pub stack_intact: bool,
+    /// The most bytes of the stack the thread has used.
+    pub stack_peak: usize,
     /// The program counter the thread resumes at, from its saved context;
     /// `None` for the running thread, and where the khal keeps no saved
     /// program counter.
@@ -232,7 +234,7 @@ mod format {
         fn format(&self, fmt: defmt::Formatter<'_>) {
             defmt::write!(
                 fmt,
-                "#{=u32} '{=str}' {}, priority {} (base {}), stack {=usize:#x}+{=usize} {=str}",
+                "#{=u32} '{=str}' {}, priority {} (base {}), stack {=usize:#x}+{=usize} {=str}, peak {=usize}",
                 self.id,
                 self.name,
                 self.state,
@@ -244,7 +246,8 @@ mod format {
                     "intact"
                 } else {
                     "OVERFLOWED"
-                }
+                },
+                self.stack_peak
             );
             if let Some(pc) = self.saved_pc {
                 defmt::write!(fmt, ", saved pc {=usize:#x}", pc);

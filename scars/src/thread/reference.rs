@@ -78,6 +78,17 @@ impl ThreadRef {
         unsafe { self.0.as_ref().base_priority }
     }
 
+    /// The most bytes of its stack the thread has used, from the paint
+    /// `Stack::init` left at the stack's low end. A word written with the
+    /// paint's value at the deepest point counts as unused. O(n) in the
+    /// unused bytes. Any context; for a thread running on another core, a
+    /// best-effort reading of a stack the thread writes concurrently.
+    pub fn stack_peak(&self) -> usize {
+        // SAFETY: a `ThreadRef` names an attached thread, and `attach`
+        // writes the stack.
+        unsafe { self.0.as_ref().stack.assume_init_ref() }.peak_used()
+    }
+
     /// Accumulated CPU time consumed by this thread; see
     /// [`time::execution_time`](crate::time::execution_time) for what
     /// counts.

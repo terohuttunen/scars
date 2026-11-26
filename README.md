@@ -263,6 +263,14 @@ The scheduler runs the highest-priority ready thread. Threads at one
 priority run in arrival order, a preempted thread or lock holder ahead of
 the rest.
 
+`Stack::init` paints the stack with a fill pattern. Its lowest bytes are
+the canary: each switch away from the thread checks that they still hold
+the paint, and raises `StackOverflow` once an overflow has written them.
+Above the canary, `ThreadRef::stack_peak` returns the most bytes the
+thread has used, from the paint left at the stack's low end, and the
+fault report shows it for every thread. The scan is O(n) in the unused
+bytes and runs only on demand.
+
 ### Idle thread
 
 Each core runs an idle thread at `Thread(0)` whenever no other thread on
@@ -690,14 +698,14 @@ threads.
 ```text
 Fault at src/main.rs:65: [3.27] TimeOverflow
   core 0, threshold none, preempt lock free, interrupt lock depth 0
-  in thread #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact
+  in thread #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact, peak 412
   locks held:
     nesting ceiling section, ceiling Thread(6)
     ceiling lock @0x2002a150, ceiling Thread(5)
   threads:
-    #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact
-    #2 'sleeper' Blocked, priority Thread(2) (base Thread(2)), stack 0x2002acc8+1008 intact
-    #1 '[idle]' Ready, priority Thread(0) (base Thread(0)), stack 0x2002b0d0+1008 intact
+    #3 'holder' Running, priority Thread(6) (base Thread(3)), stack 0x2002a4c0+2032 intact, peak 412
+    #2 'sleeper' Blocked, priority Thread(2) (base Thread(2)), stack 0x2002acc8+1008 intact, peak 236
+    #1 '[idle]' Ready, priority Thread(0) (base Thread(0)), stack 0x2002b0d0+1008 intact, peak 168
 ```
 
 For debugging locks, `track-locks` makes each thread and interrupt

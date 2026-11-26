@@ -446,6 +446,11 @@ name = "fault_once_lock_reentrant_init"
 harness = false
 
 [[test]]
+name = "thread_stack_peak"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "fault_report_tracked_locks"
 harness = false
 required-features = ["track-locks", "multithreading"]
