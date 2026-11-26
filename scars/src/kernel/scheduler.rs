@@ -53,7 +53,7 @@ use crate::kernel::{
     atomic_queue::{AtomicNode, AtomicQueue},
     hal::{self, Context, CoreId, set_alarm, start_first_thread},
     syscall,
-    waiter::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
+    wait_queue::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
 };
 use crate::println;
 use crate::priority::{AnyPriority, PriorityOpt};
@@ -163,7 +163,7 @@ pub struct RawScheduler {
     #[cfg(feature = "multithreading")]
     ready_queue: LinkedList<RawThread, ExecStateTag>,
 
-    /// Threads in `Blocked` state, waiting on a wait list or a deadline,
+    /// Threads in `Blocked` state, waiting on a wait queue or a deadline,
     /// by descending held ceiling; a thread holding none sorts after
     /// every holder, in arrival order. Written by
     /// `insert_to_blocked_queue`, `reinsert_to_blocked_queue`,
@@ -438,8 +438,8 @@ static SCHEDULERS: Schedulers = Schedulers::new();
 pub struct Scheduler {
     /// Operations on threads and timers posted from any context or core.
     /// Drained by the service call under the preempt lock; an entry
-    /// whose wait list a preempted thread holds is re-queued and
-    /// retried when that thread releases the list's lock.
+    /// whose wait queue a preempted thread holds is re-queued and
+    /// retried when that thread releases the queue's lock.
     deferred_work_queue: WorkQueue,
 
     /// Interrupt-priority event handlers with events to run. Drained by
@@ -736,9 +736,9 @@ impl Scheduler {
     }
 
     /// Pend a drain for the entries a previous drain re-queued. Called
-    /// by a thread releasing a wait list's nesting lock: an entry
-    /// re-queued because that thread held the list can complete once
-    /// the list is free. Skipped while the preempt lock is held, so a
+    /// by a thread releasing a wait queue's nesting lock: an entry
+    /// re-queued because that thread held the queue can complete once
+    /// the queue is free. Skipped while the preempt lock is held, so a
     /// drain's own release does not re-pend the service call it runs
     /// in.
     pub(crate) fn retry_deferred_work() {
@@ -758,7 +758,7 @@ impl Scheduler {
     /// preempted thread holds the preempt lock, the deferred work stays
     /// queued and the reschedule kind is put back, and that thread's
     /// release pends the service call again. An entry the drain
-    /// re-queued behind a held wait list is retried by
+    /// re-queued behind a held wait queue is retried by
     /// [`retry_deferred_work`](Self::retry_deferred_work) on the
     /// holder's release.
     pub(crate) fn process_pending_work() {
@@ -807,7 +807,7 @@ impl Scheduler {
             .try_with(|pkey, raw| raw.try_resume_thread(pkey, thread));
         match result {
             Ok(Ok(())) => (),
-            // The wait list is held: the drain retries on its release.
+            // The wait queue is held: the drain retries on its release.
             Ok(Err(())) => {
                 thread.schedule_deferred_op(RawThread::OP_RESUME);
             }
@@ -879,7 +879,7 @@ impl Scheduler {
         });
     }
 
-    /// Unlink the current thread from the wait list it armed on and
+    /// Unlink the current thread from the wait queue it armed on and
     /// clear the arm, for an arm abandoned without a block. Thread
     /// context; raises `NotInThread` from an interrupt
     /// handler. Returns for an unarmed thread. The wake paths disarm
@@ -894,7 +894,7 @@ impl Scheduler {
             };
             let entry = thread.get_wait_entry();
             // SAFETY: `handle` was written by the arm that this call
-            // undoes, so it still refers to a live wait list.
+            // undoes, so it still refers to a live wait queue.
             if unsafe { handle.try_remove(pkey, entry) }.is_err() {
                 kernel_panic(&KernelPanic::NodeNotLinked);
             }

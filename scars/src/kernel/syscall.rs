@@ -14,7 +14,7 @@ use crate::{
         hal::{clock_ticks, syscall},
         list::LinkedList,
         scheduler::Scheduler,
-        waiter::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
+        wait_queue::{WaitQueueEntry, WaitQueueHandle, WaitQueueTag},
     },
 };
 use core::marker::PhantomData;

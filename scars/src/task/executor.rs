@@ -18,7 +18,7 @@ use crate::events::Events;
 use crate::kernel::atomic_queue::AtomicQueue;
 use crate::kernel::list::LinkedList;
 use crate::kernel::scheduler::Scheduler;
-use crate::kernel::waiter::WaitQueueTag;
+use crate::kernel::wait_queue::WaitQueueTag;
 use crate::sync::atomic::{AtomicPtr, Ordering};
 use crate::time::Instant;
 use core::future::Future;

@@ -184,7 +184,7 @@ pub struct AtomicWorkQueue {
     /// that lands during a drain re-runs the loop. Read by the
     /// preempt-lock release, which pends the drain.
     work_pending: AtomicBool,
-    /// A drain re-queued an entry whose wait list a preempted thread
+    /// A drain re-queued an entry whose wait queue a preempted thread
     /// holds. Stored `Release` by the drain and taken `AcqRel` by the
     /// next one. Read by
     /// [`Scheduler::retry_deferred_work`](crate::kernel::scheduler::Scheduler::retry_deferred_work)
@@ -267,7 +267,7 @@ impl AtomicWorkQueue {
         self.work_pending.load(Ordering::Acquire)
     }
 
-    /// A drain re-queued an entry behind a held wait list.
+    /// A drain re-queued an entry behind a held wait queue.
     pub fn has_deferred(&'static self) -> bool {
         self.deferred.load(Ordering::Acquire)
     }

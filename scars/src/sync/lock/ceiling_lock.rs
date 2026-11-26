@@ -587,9 +587,9 @@ impl RawCeilingLock {
     /// A thread ceiling is below every interrupt, so the regular check
     /// rejects the drain as a caller above the ceiling. The drain acts
     /// for the waiting thread, not for itself. Its only competitor is a
-    /// notifier thread on this core inside the same wait list. The
+    /// notifier thread on this core inside the same wait queue. The
     /// drain holds the preempt lock, which excludes that thread; a
-    /// notifier preempted inside its closure is caught by the list's
+    /// notifier preempted inside its closure is caught by the queue's
     /// `in_use` guard. A thread ceiling therefore admits the drain
     /// without the check and raises the ceiling as usual.
     ///

@@ -5,8 +5,8 @@
 //! core's preempt-lock key; the queue invariants are those of
 //! [`RawScheduler`]. A switch writes the next thread's context pointer
 //! for the architecture's exception return; the switch itself happens
-//! when the syscall or service call returns. A wake from a wait list
-//! needs the list's lock: `try_wakeup_thread` and `try_resume_thread`
+//! when the syscall or service call returns. A wake from a wait queue
+//! needs the queue's lock: `try_wakeup_thread` and `try_resume_thread`
 //! return `Err(())` when a preempted thread holds it, and the caller
 //! defers the operation to the deferred-work queue.
 
@@ -150,8 +150,8 @@ impl RawScheduler {
     }
 
     /// Move a blocked `thread` to its current held-ceiling rank, and to
-    /// its current waiting priority in the wait list it is queued on.
-    /// A wait list held by a preempted thread defers the reorder to
+    /// its current waiting priority in the wait queue it is queued on.
+    /// A wait queue held by a preempted thread defers the reorder to
     /// `OP_REINSERT_WAIT_QUEUE`, which applies the priority current at
     /// its drain.
     #[cfg(feature = "priority-inheritance")]
@@ -170,7 +170,7 @@ impl RawScheduler {
         if let Some(handle) = thread.wait_queue(pkey) {
             let entry = thread.get_wait_entry();
             // SAFETY: `handle` was written by the arm of the wait the
-            // thread is blocked in, so it refers to a live wait list.
+            // thread is blocked in, so it refers to a live wait queue.
             if unsafe { handle.try_reinsert(thread.waiting_priority(pkey), entry) }.is_err() {
                 thread.schedule_deferred_op(RawThread::OP_REINSERT_WAIT_QUEUE);
             }
@@ -184,7 +184,7 @@ impl RawScheduler {
     /// list it is queued on, mark the wait timed out when this wake
     /// unlinked the entry or the wait is an event wait, and make the
     /// thread ready when it is blocked. `Err(())` when a preempted
-    /// thread holds the wait list; nothing has changed, and the caller
+    /// thread holds the wait queue; nothing has changed, and the caller
     /// defers the wake.
     /// Raises `IdleThreadBlocked` for the idle thread. Pends a yield
     /// when the woken thread outranks the current thread and every
@@ -204,7 +204,7 @@ impl RawScheduler {
         if let Some(handle) = thread.wait_queue(pkey) {
             let wait_entry = thread.get_wait_entry();
             // SAFETY: `handle` was written by the arm of the wait the
-            // thread is blocked in, so it refers to a live wait list.
+            // thread is blocked in, so it refers to a live wait queue.
             let removed = unsafe { handle.try_remove(pkey, wait_entry)? };
             thread.disarm_wait(pkey);
             if removed {
@@ -247,11 +247,11 @@ impl RawScheduler {
         Ok(())
     }
 
-    /// Make `thread` ready: unlink it from the wait list it is queued
+    /// Make `thread` ready: unlink it from the wait queue it is queued
     /// on, cancel its deadline, and queue it when it is blocked or
     /// started. A ready or running thread is left as it is; a created
     /// thread has no context to run. `Err(())` when a preempted thread
-    /// holds the wait list; nothing has changed, and the caller defers
+    /// holds the wait queue; nothing has changed, and the caller defers
     /// the resume. Pends a yield when the thread outranks the current
     /// thread and every held ceiling.
     pub(crate) fn try_resume_thread(
@@ -472,7 +472,7 @@ impl RawScheduler {
     }
 
     /// Commit the block the current thread requested with
-    /// `RESCHEDULE_KIND_BLOCK_CURRENT`: the requester armed a wait list
+    /// `RESCHEDULE_KIND_BLOCK_CURRENT`: the requester armed a wait queue
     /// and, for a deadlined block, wrote `pending_block_deadline` before
     /// pending. `true` when the thread is suspended; `false` when a wake
     /// disarmed the wait between the request and the drain, in which

@@ -72,7 +72,7 @@ use super::{ExecutorHandle, TaskVTable};
 use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::atomic_queue::*;
 use crate::kernel::list::{LinkedListTag, Node, impl_linked};
-use crate::kernel::waiter::{WaitQueueEntryHandler, WaitQueueTag};
+use crate::kernel::wait_queue::{WaitQueueEntryHandler, WaitQueueTag};
 use crate::sync::SpinLock;
 use crate::sync::atomic::{AtomicU32, Ordering};
 use crate::time::Instant;

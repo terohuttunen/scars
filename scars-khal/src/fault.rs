@@ -119,7 +119,7 @@ pub enum ThreadState {
     Ready,
     /// Running on its core.
     Running,
-    /// Waiting on a wait list or a deadline.
+    /// Waiting on a wait queue or a deadline.
     Blocked,
 }
 

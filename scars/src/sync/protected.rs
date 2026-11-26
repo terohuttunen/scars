@@ -217,7 +217,7 @@ impl<T, L: NestingLock + 'static> Protected<T, L> {
 /// The marker owns the arm until the barrier takes it over with
 /// `commit`. Dropping it any other way undoes the arm,
 /// so an [`arm`](crate::sync::Notify::arm) whose marker never reaches a
-/// barrier cannot leave the thread queued on a wait list it will never
+/// barrier cannot leave the thread queued on a wait queue it will never
 /// block on.
 ///
 /// `'k` is the lifetime of the key the arm took, so the marker does
@@ -368,7 +368,7 @@ impl<T, L: NestingLock> PinProtected<T, L> {
 
     /// [`try_with`](Self::try_with) with the kernel-drain
     /// admission rule of [`NestingLock::kernel_try_with`]. The
-    /// `in_use` check is what rejects a wait list whose holder was
+    /// `in_use` check is what rejects a wait queue whose holder was
     /// preempted mid-closure.
     #[cfg(feature = "multithreading")]
     pub(crate) fn kernel_try_with<R>(

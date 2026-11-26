@@ -28,7 +28,7 @@ pub(crate) mod lock_tracking;
 pub mod syscall;
 pub(crate) mod tracing;
 #[cfg_attr(not(feature = "multithreading"), allow(dead_code))]
-pub(crate) mod waiter;
+pub(crate) mod wait_queue;
 
 /// Start the kernel on the calling core: install its scheduler and run
 /// its idle thread. The khal reaches it through

@@ -25,7 +25,7 @@ pub(crate) struct CoreInheritanceLock {
 
     // Threads waiting for the lock
     #[pin]
-    wait_list: Notify<CorePreemptLock>,
+    wait_queue: Notify<CorePreemptLock>,
 
     pub core: CoreId,
 
@@ -47,7 +47,7 @@ impl CoreInheritanceLock {
     pub const fn new(core: CoreId) -> Self {
         Self {
             owner: AtomicOwner::new(),
-            wait_list: Notify::new(),
+            wait_queue: Notify::new(),
             core,
             lock_list_node: Node::new(),
             #[cfg(feature = "track-locks")]
@@ -92,7 +92,7 @@ impl CoreInheritanceLock {
                         // thread blocked on a free lock).
                         let current_priority = current_thread.priority(pkey);
                         owner.inherit_priority(pkey, current_priority);
-                        self.project_ref().wait_list.arm_current();
+                        self.project_ref().wait_queue.arm_current();
                         false
                     }
                 }
@@ -152,7 +152,7 @@ impl CoreInheritanceLock {
             unsafe { current_thread.inheritance_lock_released(pkey, self) };
             self.owner.release_ownership(current_thread);
             self.project_ref()
-                .wait_list
+                .wait_queue
                 .notify_one_pinned_with_key(pkey);
             // The release may have dropped this thread's effective
             // priority (inherited boost reset). Yield to any ready
@@ -227,7 +227,7 @@ impl CoreInheritanceLock {
 
 // SAFETY: every acquisition runs on `core`: `lock` and `try_lock` check
 // it, the `_unchecked` forms take it as their precondition, and a guard
-// is `!Send`, so its release runs there too. `wait_list` is therefore
+// is `!Send`, so its release runs there too. `wait_queue` is therefore
 // reached under `core`'s preempt lock alone, `owner` is atomic,
 // `lock_list_node` is linked into the holder's lock list under the
 // holder's preempt lock, and `location` is written by the holder alone

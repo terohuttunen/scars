@@ -135,33 +135,33 @@ pub(crate) struct WaitQueueVTable {
         unsafe fn(*const (), Priority, *const WaitQueueEntry) -> Result<(), ()>,
 }
 
-/// Priority-ordered wait list of [`WaitQueueEntry`] without an owning
+/// Priority-ordered wait queue of [`WaitQueueEntry`] without an owning
 /// lock. Intended to live inside a
 /// [`PinProtected`](crate::sync::PinProtected) `T` field; mutual
 /// exclusion is provided by the enclosing `PinProtected::with`.
 /// All entries are pinned (they hold intrusive
 /// pointers), so all mutating methods take `Pin<&mut Self>`.
 ///
-/// An entry's owner unlinks it under the list's lock before the entry's
+/// An entry's owner unlinks it under the queue's lock before the entry's
 /// storage ends: a thread's entry lives in its `'static` `RawThread`, a
 /// task's in the `AsyncWaiter` whose drop releases it under `L`.
-pub struct WaitList {
+pub struct WaitQueue {
     list: LinkedList<WaitQueueEntry, WaitQueueTag>,
 }
 
-/// Code outside the crate names neither `WaitList` nor `WaitQueueEntry`.
+/// Code outside the crate names neither `WaitQueue` nor `WaitQueueEntry`.
 ///
 /// ```compile_fail,E0603
 /// #![no_std]
 ///
-/// use scars::kernel::waiter::{WaitList, WaitQueueEntry};
+/// use scars::kernel::wait_queue::{WaitQueue, WaitQueueEntry};
 /// ```
 #[cfg(doctest)]
-struct WaitListCrateOnly;
+struct WaitQueueCrateOnly;
 
-impl WaitList {
-    pub const fn new() -> WaitList {
-        WaitList {
+impl WaitQueue {
+    pub const fn new() -> WaitQueue {
+        WaitQueue {
             list: LinkedList::new(),
         }
     }

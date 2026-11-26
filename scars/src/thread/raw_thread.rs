@@ -40,7 +40,7 @@ use core::pin::Pin;
 #[cfg(feature = "multithreading")]
 use {
     crate::events::WaitEvents,
-    crate::kernel::waiter::{WaitQueueEntry, WaitQueueEntryHandler, WaitQueueHandle},
+    crate::kernel::wait_queue::{WaitQueueEntry, WaitQueueEntryHandler, WaitQueueHandle},
     crate::kernel::{
         hal::CoreId,
         list::{Node, impl_linked},
@@ -838,7 +838,7 @@ impl RawThread {
     }
 
     /// Set `wait_queue` to `handle`. The caller must have already
-    /// enqueued this thread on the wait list referenced by `handle`;
+    /// enqueued this thread on the wait queue referenced by `handle`;
     /// the commit then fires via
     /// `Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT)`.
     pub(crate) fn arm_wait(&self, pkey: CorePreemptLockKey<'_>, handle: WaitQueueHandle) {
@@ -853,7 +853,7 @@ impl RawThread {
         self.wait_queue.set(pkey, None);
     }
 
-    /// The wait list the thread is armed on, if any. Raises `WrongCore`
+    /// The wait queue the thread is armed on, if any. Raises `WrongCore`
     /// unless `pkey` is this thread's core's.
     pub(crate) fn wait_queue(&self, pkey: CorePreemptLockKey<'_>) -> Option<WaitQueueHandle> {
         pkey.check_core(self.core);
@@ -929,7 +929,7 @@ impl RawThread {
     /// Resume the thread when its pending events satisfy the wait it has
     /// published. `pkey` is the thread's core's, so the thread does not
     /// run between the read of its wait and the resume. `Err` while the
-    /// thread's wait list is held; the caller retries.
+    /// thread's wait queue is held; the caller retries.
     #[cfg(feature = "multithreading")]
     pub(crate) fn check_events(
         self: Pin<&'static Self>,

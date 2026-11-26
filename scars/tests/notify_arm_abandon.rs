@@ -1,5 +1,5 @@
 //! A `Notify::arm` whose `WaitMarker` never reaches a barrier must undo
-//! the arm. Otherwise the thread stays queued on a wait list it never
+//! the arm. Otherwise the thread stays queued on a wait queue it never
 //! blocks on, and its next wait trips the list's single-owner assert.
 #![no_std]
 #![no_main]

@@ -120,9 +120,9 @@ pub enum KernelPanic {
     /// A rendezvous result deposited with no accepted call in the slot.
     RendezvousState = 13,
 
-    /// A `Notify` dropped with a waiter queued on its wait list. The
-    /// waiter's entry points into the list.
-    WaitListDropped = 14,
+    /// A `Notify` dropped with a waiter queued on its wait queue. The
+    /// waiter's entry points into the queue.
+    WaitQueueDropped = 14,
 }
 
 /// A misuse of the kernel API by the application, raised in the context
