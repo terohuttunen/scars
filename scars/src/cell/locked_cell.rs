@@ -1,7 +1,7 @@
 pub use super::{BorrowError, BorrowMutError};
 pub use crate::cell::pincell::{PinRef, PinRefMut};
 pub use crate::cell::refcell::{BorrowFlag, BorrowRef};
-use crate::fault::{KernelPanic, kernel_panic};
+use crate::runtime_error;
 use crate::sync::{NestingLock, Once};
 use core::cell::{Cell, UnsafeCell};
 use core::marker::PhantomData;
@@ -371,17 +371,26 @@ impl<T, L: NestingLock> LockedOnceCell<T, L> {
         value.map_or(Ok(()), Err)
     }
 
-    pub fn get_or_init(&self, key: L::Key<'_>, init: impl FnOnce() -> T) -> &T {
+    /// The value, initialized by `init` when the cell is unset. `init`
+    /// runs inside the cell's initialization and returns into the cell. A
+    /// call on the cell from inside `init` raises `LockAlreadyHeld`.
+    pub fn get_or_init(&self, _key: L::Key<'_>, init: impl FnOnce() -> T) -> &T {
         if !self.once.is_completed() {
-            let value = init();
-            let _ = self.set(key, value);
+            let _ = self.once.call_once(|| {
+                // SAFETY: the `call_once` that runs this closure is the
+                // cell's one initialization, so the slot is uninitialized
+                // and no reference to it exists; `_key` holds `L` against
+                // every other context of the core.
+                unsafe { (*self.value.as_ptr()).write(init()) };
+            });
         }
         match self.get() {
             Some(value) => value,
-            // `set` lost to a context still inside its `call_once`. `L`
-            // excludes every context of the calling core that takes it,
-            // and a core-typed `L` raises `WrongCore` on another core.
-            None => kernel_panic(&KernelPanic::OnceLockContended),
+            // `call_once` lost to an initialization still running. `L`
+            // excludes every other context of the calling core that takes
+            // it, and a core-typed `L` raises `WrongCore` on another core,
+            // so the running one is this context's: `init` called again.
+            None => runtime_error!(RuntimeError::LockAlreadyHeld),
         }
     }
 
@@ -525,6 +534,21 @@ mod tests {
 
     fn set<T>(cell: &LockedOnceCell<T, CorePreemptLock>, value: T) {
         assert!(CorePreemptLock::with(|key| cell.set(key, value)).is_ok());
+    }
+
+    /// `get_or_init` builds the value once; a later call returns it and
+    /// runs no `init`.
+    #[test_case]
+    fn get_or_init_builds_the_value_once() {
+        let cell: LockedOnceCell<u32, CorePreemptLock> = LockedOnceCell::new();
+        let runs = Cell::new(0u32);
+        let init = |value| {
+            runs.set(runs.get() + 1);
+            value
+        };
+        let first = CorePreemptLock::with(|key| *cell.get_or_init(key, || init(7)));
+        let second = CorePreemptLock::with(|key| *cell.get_or_init(key, || init(8)));
+        assert_eq!((first, second, runs.get()), (7, 7, 1));
     }
 
     #[test_case]

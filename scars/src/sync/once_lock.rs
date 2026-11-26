@@ -25,6 +25,9 @@ impl<T, L: NestingLock> OnceLock<T, L> {
         <L as NestingLock>::with(|key| self.cell.set(key, value))
     }
 
+    /// The value, initialized by `init` under `L` when unset. `init`
+    /// returns into the cell. A call on this `OnceLock` from inside `init`
+    /// raises `LockAlreadyHeld`.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn get_or_init<F>(&self, init: F) -> &T
     where
