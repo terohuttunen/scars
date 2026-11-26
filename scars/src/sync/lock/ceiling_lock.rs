@@ -20,6 +20,13 @@
 //! handler. A thread inside an interrupt-ceiling section does not
 //! block: its delays, waits and yields raise `BlockedUnderLock`.
 //!
+//! A ceiling lock has no wait list. The scheduler and the interrupt
+//! threshold run a context only while its priority is above every
+//! ceiling that another context of its core holds, so no other context
+//! holds a ceiling lock it requests, and taking one never waits. No
+//! context waits for a ceiling lock while holding another: ceiling locks
+//! do not deadlock.
+//!
 //! Two forms enter a ceiling:
 //!
 //! - The closure-scoped section, [`CeilingLock::with`], needs no

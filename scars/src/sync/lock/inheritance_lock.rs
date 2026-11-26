@@ -293,17 +293,17 @@ impl Unlock for CoreInheritanceLockGuard {
     }
 }
 
-/// Lock of core `CORE` with single-hop priority inheritance.
+/// Lock of core `CORE` with single-hop priority inheritance, for
+/// compatibility with code written without ceiling locks.
 ///
 /// When a thread blocks on a contended lock, the lock owner's priority is
 /// raised to the blocker's priority. The boost lasts until the owner
 /// releases its last inheritance lock. Only the immediate owner is boosted;
 /// chains of waiting threads are not walked transitively.
 ///
-/// Deadlock prevention is the caller's responsibility. Unlike
-/// [`CeilingLock`](super::CeilingLock), which prevents deadlock by design
-/// through static ceiling assignment, `InheritanceLock` permits arbitrary
-/// acquisition order and therefore arbitrary deadlock.
+/// The lock is not deadlock free. It imposes no acquisition order:
+/// threads whose lock orders form a cycle can deadlock, each blocked on
+/// a lock the next holds. A consistent lock order excludes it.
 ///
 /// [`lock`](Self::lock) / [`try_lock`](Self::try_lock) check the calling
 /// core against `CORE` through a [`CoreToken<CORE>`] and raise

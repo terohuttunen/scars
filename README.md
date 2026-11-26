@@ -4,7 +4,10 @@ SCARS is a real-time operating system kernel in Rust for hard real-time
 applications. It schedules threads by fixed priority with preemption,
 runs interrupt handlers and threads under one priority model, and polls
 async tasks on executors bound to threads and interrupt-level handlers.
-It runs on RISC-V and Arm Cortex-M microcontrollers and in a
+Its ceiling locks follow the immediate priority ceiling protocol: they
+cannot deadlock, and lower-priority code holding a ceiling lock delays
+a thread or handler for at most the length of one critical section. It
+runs on RISC-V and Arm Cortex-M microcontrollers and in a
 pthreads-based simulator on Linux.
 
 ## Contents
@@ -43,11 +46,12 @@ pthreads-based simulator on Linux.
   API.
 - **Immediate priority ceiling protocol.** Taking a ceiling lock raises
   the holder to the lock's ceiling at once. A context above the ceiling
-  may not take the lock, so a ceiling lock is never contended and never
-  blocks; a section holds off nothing above its ceiling. Under ceiling
-  locks a context waits on at most one lower-priority section each time
-  it becomes ready, which bounds its blocking term in a
-  [schedulability analysis](#schedulability-analysis). Data behind an
+  may not take the lock, so a ceiling lock is never contended, never
+  blocks and never deadlocks; a section holds off nothing above its
+  ceiling. A ceiling lock has no wait list: the scheduler and the
+  interrupt threshold hold a context off for at most one lower-priority
+  section each time it becomes ready, which bounds its blocking term in
+  a [schedulability analysis](#schedulability-analysis). Data behind an
   interrupt-ceiling lock is shared between threads and interrupt
   handlers with no wait on either side.
 - **Static allocation, started at runtime.** Threads, handlers, stacks,
@@ -446,13 +450,15 @@ A ceiling above `MAX_INTERRUPT_PRIORITY` fails to compile, in
 that dereferences to the value and releases the lock when dropped. Three
 aliases name the supported locks:
 
-- **`Mutex<T>`** (`priority-inheritance`) is an `InheritanceLock`. A
-  thread that blocks on a held mutex raises the owner to its own
-  priority. The boost reaches the immediate owner only and lasts until
-  the owner releases its last inheritance lock. Lock order is the
-  program's to keep; mutexes taken in opposite orders deadlock. The idle
-  thread and `init` raise `IdleThreadInheritanceLock`, and a thread
-  holding a ceiling lock raises `InheritanceLockUnderCeiling`.
+- **`Mutex<T>`** (`priority-inheritance`) is an `InheritanceLock`, for
+  compatibility with code written without ceiling locks. It is not
+  deadlock free: threads whose lock orders form a cycle can deadlock,
+  and a consistent lock order excludes it. A thread that blocks on a
+  held mutex raises the owner to its own priority. The boost reaches the
+  immediate owner only and lasts until the owner releases its last
+  inheritance lock. The idle thread and `init` raise
+  `IdleThreadInheritanceLock`, and a thread holding a ceiling lock
+  raises `InheritanceLockUnderCeiling`.
 - **`CeilingMutex<T, CEILING>`** is a `CeilingLock`: never contended,
   never blocking.
 - **`InterruptMutex<T>`** is an `InterruptLock`.
@@ -779,7 +785,7 @@ reaches the budget, the budget's events are sent once for that window.
 | Feature | Default | Provides |
 | --- | --- | --- |
 | `multithreading` | yes | Threads and blocking calls. Without it the kernel runs the idle thread, interrupt handlers and event handlers. |
-| `priority-inheritance` | yes | `InheritanceLock` and `Mutex`. Needs `multithreading`. |
+| `priority-inheritance` | yes | `InheritanceLock` and `Mutex`, for compatibility with code written without ceiling locks; not deadlock free. Needs `multithreading`. |
 | `raii-locks` | yes | Guard-form locking: `Guarded`, `Mutex`, `CeilingMutex`, `InterruptMutex`, `Condvar`, scoped `CeilingLock` guards. Needs `multithreading`. |
 | `async` | yes | Executors, tasks and the async primitives. `ThreadExecutor` also needs `multithreading`. |
 | `multi-core` | no | A scheduler per core. Turned on by `chip-rp2350`. |
@@ -874,13 +880,17 @@ for the suspension.
 With no protocol, `B_i` has no bound in section lengths: contexts
 between a lock's holder and `i` preempt the holder. Under the immediate
 priority ceiling protocol the holder runs at the lock's ceiling, at or
-above the priority of every context that takes it, so:
+above the priority of every context that takes it. A ceiling lock has
+no wait list: the scheduler and the core's interrupt threshold hold off
+every context at or below the ceiling while the section is open. So:
 
-- a context that becomes ready waits on at most one lower-priority
-  section, before it runs, and finds every ceiling lock it takes free;
+- a context that becomes ready is held off by at most one
+  lower-priority section, before it runs, and finds every ceiling lock
+  it takes free;
 - `B_i = max { cs(k, r) : priority(k) < priority(i) ≤ ceiling(r) }`,
   `cs(k, r)` being the longest section of `k` under lock `r`;
-- ceiling locks do not deadlock.
+- taking a ceiling lock never waits, so no context waits for a ceiling
+  lock while holding another: ceiling locks do not deadlock.
 
 A `PreemptLock` section counts as a section with its ceiling at the top
 of the thread range, an `InterruptLock` section as one with its ceiling
@@ -985,7 +995,8 @@ between threads and interrupt handlers.
 SCARS also provides mechanisms outside both profiles:
 
 - `Mutex` (`priority-inheritance`): a blocking lock with priority
-  inheritance, outside the ceiling protocol.
+  inheritance, outside the ceiling protocol and not deadlock free, for
+  compatibility with code written without ceiling locks.
 - Blocking under a thread ceiling: a thread may block inside a
   thread-ceiling section. While it is blocked, the scheduler runs only
   threads above that ceiling, or the idle thread.
