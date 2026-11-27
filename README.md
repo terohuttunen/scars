@@ -82,6 +82,7 @@ takes, the khal's limits and its configuration.
 | --- | --- | --- | --- | --- | --- | --- |
 | [`scars-khal-e310x`](khal/scars-khal-e310x/README.md) | SiFive E310 (QEMU `sifive_e`) | 1 | — | 0–6 | `e310x-qemu` | `riscv32imac-unknown-none-elf` |
 | [`scars-khal-esp32c6`](khal/scars-khal-esp32c6/README.md) | ESP32-C6, high-performance core | 1 | — | 0–14 | `esp32c6` | `riscv32imac-unknown-none-elf` |
+| [`scars-khal-nrf52840`](khal/scars-khal-nrf52840/README.md) | nRF52840 (Cortex-M4F) | 1 | single | 0–6 | `nrf52840-dk` | `thumbv7em-none-eabihf` |
 | [`scars-khal-stm32f0`](khal/scars-khal-stm32f0/README.md) | STM32F051 (Cortex-M0) | 1 | — | 0–3 | `stm32f0discovery` | `thumbv6m-none-eabi` |
 | [`scars-khal-stm32f1`](khal/scars-khal-stm32f1/README.md) | STM32F103 (Cortex-M3) | 1 | — | 0–14 | `nucleo-f103rb` | `thumbv7m-none-eabi` |
 | [`scars-khal-stm32f4`](khal/scars-khal-stm32f4/README.md) | STM32F429, STM32F446 (Cortex-M4F) | 1 | single | 0–14 | `stm32f429i-disco`, `nucleo-f446ze` | `thumbv7em-none-eabihf` |
@@ -192,13 +193,14 @@ This needs `#![feature(type_alias_impl_trait)]`.
 ### Clock configuration
 
 The khal brings up the clock tree before the kernel starts. On the
-STM32 and RP2350 khals a board replaces the default tree with a
-function under `#[scars::configure_clocks]`, which programs the clocks
+STM32, RP2350 and nRF52840 khals a board replaces the default tree with
+a function under `#[scars::configure_clocks]`, which programs the clocks
 and returns the `ClockFrequencies` they run at; the khal derives the
 kernel timer's divider from them. `SCARS_TIMER_FREQ_HZ` in the build
 environment sets the kernel timer's tick rate, and a timer clock that
-does not divide to it raises `ClockError::TimerClock` at boot. Each
-khal's README lists its default tree.
+does not divide to it raises `ClockError::TimerClock` at boot, or
+`ClockError::TimerPrescaler` on the nRF52840, whose timer divides by
+powers of two alone. Each khal's README lists its default tree.
 
 ```rust
 #[scars::configure_clocks]
@@ -983,7 +985,7 @@ reaches the budget, the budget's events are sent once for that window.
 | `defmt`, `display` | by khal | Fault formatting through defmt or `core::fmt`. |
 | `codes` | no | Faults carry their codes and no messages; a fault reports as its code. |
 | `track-locks` | no | For debugging locks: each thread and interrupt handler records the nesting ceiling, preempt and interrupt lock sections, interrupt lock guards and spin lock guards it holds, and each scoped ceiling and inheritance lock the call that took it; the fault report lists each lock with the call that took it, the call into the mutex or other primitive for a lock one takes, other than from an `async` method. Each acquisition and release updates the record. |
-| `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`. |
+| `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`, `chip-nrf52840`. |
 | `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x` and `khal-esp32c6` are selected directly. |
 
 ## Simulator and test khal

@@ -3,7 +3,7 @@
 //! run; `init` waits a bounded time for the second run.
 //!
 //! The interrupt is one software can pend: IRQ0 on the simulator,
-//! `SW0_IRQ` on the RP2350.
+//! `SW0_IRQ` on the RP2350, `SWI0_EGU0` on the nRF52840.
 #![no_std]
 #![no_main]
 #![feature(type_alias_impl_trait)]
@@ -46,6 +46,17 @@ mod irq {
         // SAFETY: a write-one-to-set register; the write sets the
         // pending state of `NUMBER` alone.
         unsafe { core::ptr::write_volatile(ispr, 1 << (NUMBER % 32)) };
+    }
+}
+
+#[cfg(feature = "khal-nrf52840")]
+mod irq {
+    use scars::khal::pac::{Interrupt, NVIC};
+
+    pub const NUMBER: u16 = Interrupt::SWI0_EGU0 as u16;
+
+    pub fn pend() {
+        NVIC::pend(Interrupt::SWI0_EGU0);
     }
 }
 

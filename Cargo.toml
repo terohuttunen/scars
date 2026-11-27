@@ -2,6 +2,7 @@
 members = [
     "khal/scars-khal-e310x",
     "khal/scars-khal-esp32c6",
+    "khal/scars-khal-nrf52840",
     "khal/scars-khal-stm32f0",
     "khal/scars-khal-stm32f1",
     "khal/scars-khal-stm32f4",
@@ -40,9 +41,12 @@ exclude = [
     "examples/rp2350/multicore_start",
     # Board-specific Cube Orange example; driven via --manifest-path.
     "examples/cube-orange/blinky",
+    # Board-specific nRF52840 DK example; driven via --manifest-path.
+    "examples/nrf52840/blinky",
 ]
 default-members = [
     "khal/scars-khal-e310x",
+    "khal/scars-khal-nrf52840",
     "khal/scars-khal-stm32f0",
     "khal/scars-khal-stm32f1",
     "khal/scars-khal-stm32f4",

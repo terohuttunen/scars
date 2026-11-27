@@ -408,6 +408,12 @@ harness = false
 required-features = ["khal-rp2350"]
 
 [[test]]
+name = "interrupt_repend_during_handler_nrf52840"
+path = "tests/interrupt_repend_during_handler.rs"
+harness = false
+required-features = ["khal-nrf52840"]
+
+[[test]]
 name = "fault_delay_in_interrupt_lock"
 harness = false
 required-features = ["multithreading"]
@@ -698,6 +704,12 @@ harness = false
 required-features = ["khal-rp2350"]
 
 [[test]]
+name = "configure_clocks_nrf52840"
+path = "tests/configure_clocks.rs"
+harness = false
+required-features = ["khal-nrf52840"]
+
+[[test]]
 name = "ceiling_over_released_interrupt_lock_stm32f4"
 path = "tests/ceiling_over_released_interrupt_lock.rs"
 harness = false
@@ -708,6 +720,12 @@ name = "ceiling_over_released_interrupt_lock_stm32h7"
 path = "tests/ceiling_over_released_interrupt_lock.rs"
 harness = false
 required-features = ["khal-stm32h7", "multithreading"]
+
+[[test]]
+name = "ceiling_over_released_interrupt_lock_nrf52840"
+path = "tests/ceiling_over_released_interrupt_lock.rs"
+harness = false
+required-features = ["khal-nrf52840", "multithreading"]
 
 [[test]]
 name = "clear_service_call"
@@ -737,6 +755,12 @@ name = "clear_service_call_stm32f0"
 path = "tests/clear_service_call.rs"
 harness = false
 required-features = ["khal-stm32f0"]
+
+[[test]]
+name = "clear_service_call_nrf52840"
+path = "tests/clear_service_call.rs"
+harness = false
+required-features = ["khal-nrf52840"]
 
 [[test]]
 name = "syscall_under_interrupt"
@@ -1054,6 +1078,7 @@ scars-khal-e310x = { version = "0.1.0", path = "../khal/scars-khal-e310x", featu
     "semihosting",
 ], optional = true }
 scars-khal-esp32c6 = { version = "0.1.0", path = "../khal/scars-khal-esp32c6", optional = true }
+scars-khal-nrf52840 = { version = "0.1.0", path = "../khal/scars-khal-nrf52840", optional = true }
 scars-khal-stm32f0 = { version = "0.1.0", path = "../khal/scars-khal-stm32f0", optional = true }
 scars-khal-stm32f1 = { version = "0.1.0", path = "../khal/scars-khal-stm32f1", optional = true }
 scars-khal-stm32f4 = { version = "0.1.0", path = "../khal/scars-khal-stm32f4", optional = true }
@@ -1175,6 +1200,12 @@ khal-rp2350 = [
     "scars-bench/rtt",
     "defmt",
 ]
+khal-nrf52840 = [
+    "dep:scars-khal-nrf52840",
+    "scars-test/rtt",
+    "scars-bench/rtt",
+    "defmt",
+]
 # Capability marker enabled by board manifests with enough RAM for
 # the multi-thread benches (currently `sched`, which needs ~9KB .bss).
 # Declared on the board (not transitively via chip-*) so xtask's
@@ -1191,3 +1222,4 @@ chip-stm32f446 = ["khal-stm32f4", "scars-khal-stm32f4/stm32f446"]
 chip-stm32h743v = ["khal-stm32h7", "scars-khal-stm32h7/stm32h743v"]
 chip-stm32h753v = ["khal-stm32h7", "scars-khal-stm32h7/stm32h753v"]
 chip-rp2350 = ["khal-rp2350", "scars-khal-rp2350/rp2350", "multi-core"]
+chip-nrf52840 = ["khal-nrf52840", "scars-khal-nrf52840/nrf52840"]

@@ -30,7 +30,9 @@ const RUNNER_PRIORITY: Priority = Priority::thread(1);
 /// A line nothing else drives, pended through the NVIC.
 #[cfg(feature = "khal-stm32f0")]
 const IRQ: Interrupt = Interrupt::EXTI0_1;
-#[cfg(not(feature = "khal-stm32f0"))]
+#[cfg(feature = "khal-nrf52840")]
+const IRQ: Interrupt = Interrupt::SWI0_EGU0;
+#[cfg(not(any(feature = "khal-stm32f0", feature = "khal-nrf52840")))]
 const IRQ: Interrupt = Interrupt::EXTI0;
 
 static LOCK: InterruptLock = InterruptLock::new();

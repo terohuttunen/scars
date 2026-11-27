@@ -159,9 +159,9 @@ channel, so `test` and `bench` skip the board.
    tests alone.
 6. A khal whose chip has SRAM for a test image gives its `build.rs` a
    layout of that image, selected under `SCARS_MEMORY=ram`: FLASH, the
-   code, at the bottom of SRAM and RAM above it. The STM32F4 khal ships
-   it as `memory-<chip>-ram.x`; the STM32H7 khal generates it. A board on
-   such a khal sets `ram = true` (see RAM images).
+   code, at the bottom of SRAM and RAM above it. The STM32F4 and nRF52840
+   khals ship it as `memory-<chip>-ram.x`; the STM32H7 khal generates it.
+   A board on such a khal sets `ram = true` (see RAM images).
 7. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every
    interrupt number it dispatches to the kernel itself: the alarm's line,
    a cross-core doorbell. Attaching a handler to one raises
@@ -255,6 +255,7 @@ The system uses trait-based HAL with the following key traits in `scars-khal/src
 Platform implementations:
 - `khal/scars-khal-e310x/`: RISC-V E310x (`e310x-qemu`)
 - `khal/scars-khal-esp32c6/`: ESP32-C6
+- `khal/scars-khal-nrf52840/`: nRF52840
 - `khal/scars-khal-stm32f0/`: STM32F0
 - `khal/scars-khal-stm32f1/`: STM32F1
 - `khal/scars-khal-stm32f4/`: STM32F4

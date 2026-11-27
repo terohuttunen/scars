@@ -1,11 +1,14 @@
 //! A `#[scars::configure_clocks]` function replaces the khal's clock
 //! bring-up, and the kernel timer runs at `TIMER_FREQ_HZ` on the clock
-//! tree it reports. Each board's hook runs the core at `board::CORE_HZ`,
-//! a frequency other than the khal's default tree. `init` counts the
-//! core's cycles across 10 ms of the kernel clock and fails unless the
-//! count is within 1% of `CORE_HZ` × 10 ms: a hook that did not run
-//! leaves the core at the default frequency, and a timer divider that
-//! ignored the reported clock stretches or shrinks the 10 ms.
+//! tree it reports. Each board's hook brings up a tree other than the
+//! khal's default and runs the core at `board::CORE_HZ`, a frequency
+//! other than the default tree's on every chip but the nRF52840, whose
+//! core runs at 64 MHz on either HFCLK source. `init` fails unless the
+//! hook ran, and counts the core's cycles across 10 ms of the kernel
+//! clock and fails unless the count is within 1% of `CORE_HZ` × 10 ms: a
+//! hook that did not run leaves the core at the default frequency, and a
+//! timer divider that ignored the reported clock stretches or shrinks the
+//! 10 ms.
 #![no_std]
 #![no_main]
 
@@ -21,7 +24,8 @@ const WINDOW: Duration = Duration::from_millis(10);
 #[cfg(any(
     feature = "khal-stm32f4",
     feature = "khal-stm32h7",
-    feature = "khal-rp2350"
+    feature = "khal-rp2350",
+    feature = "khal-nrf52840"
 ))]
 mod dwt {
     use core::ptr::{read_volatile, write_volatile};
@@ -275,6 +279,26 @@ mod board {
 
         super::HOOK_RAN.store(true, Ordering::Relaxed);
         ClockFrequencies { clk_ref: 6_000_000 }
+    }
+}
+
+/// HFCLK left on HFINT, the internal oscillator; the khal's default runs
+/// it on the 32 MHz crystal. The core runs at 64 MHz and PCLK16M at
+/// 16 MHz on either source, both from HFCLK.
+#[cfg(feature = "khal-nrf52840")]
+mod board {
+    pub use super::dwt::{MASK, cycles, start};
+    use scars::khal::ClockFrequencies;
+    use scars::sync::atomic::Ordering;
+
+    pub const CORE_HZ: u64 = 64_000_000;
+
+    #[scars::configure_clocks]
+    fn clocks() -> ClockFrequencies {
+        super::HOOK_RAN.store(true, Ordering::Relaxed);
+        ClockFrequencies {
+            pclk16m: 16_000_000,
+        }
     }
 }
 

@@ -1,0 +1,26 @@
+# Nordic nRF52840 DK (PCA10056) — nRF52840, 1 MB flash, 256 KB RAM.
+#
+# Debug: the on-board J-Link OB, over its USB port. Without
+# UICR.PSELRESET, P0.18 is a GPIO and the probe's reset line reaches no
+# reset pin, so the runner does not connect under reset.
+name = "nrf52840-dk"
+target = "thumbv7em-none-eabihf"
+package = "scars"
+features = ["chip-nrf52840"]
+kernel_features = ["bench-large"]
+test_runner = "probe-rs"
+ram = true
+examples_dirs = ["examples/nrf52840"]
+
+[linker]
+script = "khal/scars-khal-nrf52840/default.lds"
+rustflags = ["-Ctarget-cpu=cortex-m4"]
+
+[runner]
+program = "probe-rs"
+args = [
+    "run",
+    "--no-catch-hardfault",
+    "--chip", "nRF52840_xxAA",
+    "--probe", "1366:1061:001050222897",
+]
