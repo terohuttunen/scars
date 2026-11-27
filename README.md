@@ -21,6 +21,7 @@ pthreads-based simulator on Linux.
 - [Interrupt handlers](#interrupt-handlers)
 - [Events and event handlers](#events-and-event-handlers)
 - [Locks and the immediate priority ceiling protocol](#locks-and-the-immediate-priority-ceiling-protocol)
+- [Protected objects](#protected-objects)
 - [Mutexes and condition variables](#mutexes-and-condition-variables)
 - [Channels and other primitives](#channels-and-other-primitives)
 - [Async tasks and executors](#async-tasks-and-executors)
@@ -445,6 +446,110 @@ A misuse of a ceiling lock raises a runtime error:
 A ceiling above `MAX_INTERRUPT_PRIORITY` fails to compile, in
 `CeilingLock` and in a `RawCeilingLock` built in a static.
 
+## Protected objects
+
+`Protected<T, L>`, in `scars::sync`, is a mutex whose sections nest: a
+value that code reaches only inside a closure under `L`, one of the
+nesting locks `CeilingLock`, `PreemptLock` and `InterruptLock`. Each
+section ends before the section that encloses it, in reverse order of
+entry; a guard of `Mutex` or another `Guarded` drops in any order. A
+closure-scoped section needs no lock instance and links no lock list:
+`CeilingLock::with` raises the caller's active priority to the ceiling
+for the closure and restores it on return. `Protected` needs neither
+`raii-locks` nor `multithreading`.
+
+Its model is the Ada protected object. Over a `CeilingLock` it follows
+Ada's `Ceiling_Locking`, the ceiling standing for the object's priority.
+A caller above the ceiling raises `CeilingBelowPriority`, where Ada
+raises `Program_Error`.
+
+| Ada | SCARS |
+| --- | --- |
+| Protected object with its ceiling priority | `static P: Protected<T, CeilingLock<CEILING>>` |
+| Protected procedure or function | `P.with(\|key, value\| ...)` |
+| Entry and its barrier | `P.with_barrier(...)` in a thread, `P.async_with_barrier(...)` in a task |
+| Timed entry call | `P.with_barrier_until(deadline, ...)` |
+| Entry queue | A `Notify<L>` the barrier arms |
+| Protected procedure attached to an interrupt | An interrupt handler calling `P.with` under an interrupt ceiling |
+
+- `with` runs the closure with exclusive access, in any context that may
+  take `L`; every access is exclusive, a function's included. Entering
+  a `Protected` from inside its own closure raises `LockAlreadyHeld`;
+  `try_with` returns `WouldBlock` for it and when `L` is unavailable.
+- `with_key` runs under a key the caller already holds, so values under
+  the same lock type share one section. `get_mut` reaches the value
+  through `&mut self`, with no lock.
+- A barrier closure is the entry's barrier and body in one section: it
+  returns `BarrierResult::Done(r)` when the condition holds, after
+  acting on the value, or arms a `Notify<L>` and returns
+  `BarrierResult::Wait`. The waiter suspends with `L` released and runs
+  the closure again when notified, so the code that changes the value
+  calls `notify_one` or `notify_all`. One `Protected` serves any number
+  of barriers, on one `Notify` or several, and a `Notify` queues any
+  number of waiters, highest priority first.
+- `with_barrier` and `with_barrier_until` run in a thread, and need
+  `multithreading`. `async_with_barrier` runs in a task, arms with
+  `Notify::async_arm`, and needs `async` as well; its closure runs in
+  the executor's context and must not block.
+- `PinProtected<T, L>` is the pinned form: its closures receive
+  `Pin<&mut T>`, so a value that is not `Unpin` stays in place. It has
+  `with`, `try_with` and `with_key`.
+
+From `scars/tests/notify.rs`, a waiter that takes a unit once one is
+there:
+
+```rust
+const WAITER_PRIORITY: Priority = Priority::thread(5);
+const NOTIFIER_PRIORITY: Priority = Priority::thread(3);
+const CEILING: Priority = WAITER_PRIORITY;
+
+static DATA: Protected<u32, CeilingLock<CEILING>> = Protected::new(0);
+static NOTIFY: Notify<CeilingLock<CEILING>> = Notify::new();
+
+// The waiter's thread
+let taken = DATA.with_barrier(|key, d| {
+    if *d > 0 {
+        let v = *d;
+        *d -= 1;
+        BarrierResult::Done(v)
+    } else {
+        BarrierResult::Wait(NOTIFY.arm(key))
+    }
+});
+
+// The notifier's thread
+DATA.with(|_, d| {
+    *d = 5;
+    NOTIFY.notify_one();
+});
+```
+
+From `scars/tests/async_barrier_interrupt.rs`, an interrupt handler that
+deposits units and a task that waits for one:
+
+```rust
+static COUNT: Protected<u32, InterruptLock> = Protected::new(0);
+static READY: Notify<InterruptLock> = Notify::new();
+
+// The interrupt handler
+COUNT.with(|_, c| *c += units);
+for _ in 0..units {
+    READY.notify_one();
+}
+
+// The task
+COUNT
+    .async_with_barrier(|_, c| {
+        if *c > 0 {
+            *c -= 1;
+            BarrierResult::Done(())
+        } else {
+            BarrierResult::Wait(READY.async_arm())
+        }
+    })
+    .await
+```
+
 ## Mutexes and condition variables
 
 `Guarded<T, L>` holds a `T` behind the lock `L`. `lock()` returns a guard
@@ -525,9 +630,6 @@ The other primitives, each in `scars::sync`:
 
 - `Semaphore<L>`: a counting semaphore; `acquire` blocks until a
   `release`.
-- `Protected<T, L>` and `PinProtected<T, L>`: a value reached only inside
-  a closure under `L`, with barriers that wait on a `Notify` for a
-  condition on the value.
 - `Notify<L>`: a wait queue; `notify_one` wakes the highest-priority
   waiter, `notify_all` every waiter.
 - `Once` and `OnceLock<T, L>`: one-time initialization.
@@ -1056,8 +1158,9 @@ between threads and interrupt handlers.
   `scars::delay_until` until an instant.
 - **Queues and barriers.** `Notify`, the condition variables and the
   channels queue any number of waiters, highest priority first, and
-  one lock guards any number of conditions. A `Protected` barrier is a
-  closure over the protected value.
+  one lock guards any number of conditions. A
+  [`Protected`](#protected-objects) barrier is a closure over the
+  protected value.
 - **Heap and calendar.** SCARS keeps `No_Implicit_Heap_Allocations` and
   has no calendar.
 
