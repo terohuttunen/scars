@@ -67,6 +67,8 @@ use crate::Priority;
 use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::hal::CoreId;
 use crate::sync::{BarrierResult, CeilingLock, NestingLock, Notify, PreemptLock, Protected};
+#[cfg(feature = "async")]
+use core::mem::DropGuard;
 use static_cell::ConstStaticCell;
 
 pub type CeilingRendezvous<
@@ -179,6 +181,22 @@ where
         });
         self.returned.notify_one();
     }
+
+    /// Undo a deposited call whose result the caller has not picked
+    /// up: `Called -> Empty`, `Accepted -> Abandoned`, `Returned ->
+    /// Empty`.
+    #[cfg(feature = "async")]
+    fn undo_call(&'static self) {
+        self.slot.with(|_, slot| match slot {
+            // Not taken: withdrawn, the callee never sees it.
+            Slot::Called(_) => *slot = Slot::Empty,
+            // Taken: the callee's deposit discards its result.
+            Slot::Accepted => *slot = Slot::Abandoned,
+            // Returned but not picked up: dropped with the result.
+            Slot::Returned(_) => *slot = Slot::Empty,
+            Slot::Empty | Slot::Abandoned => {}
+        });
+    }
 }
 
 impl<A, R> Slot<A, R> {
@@ -282,7 +300,7 @@ where
             })
             .await;
         // Armed from here: a drop before the pickup undoes the call.
-        let call = PendingCall { rendezvous };
+        let call = DropGuard::new(rendezvous, |rendezvous| rendezvous.undo_call());
         rendezvous.called.notify_one();
 
         let result = rendezvous
@@ -292,50 +310,9 @@ where
                 None => BarrierResult::Wait(rendezvous.returned.async_arm()),
             })
             .await;
-        call.completed();
+        // The result is taken and the slot is `Empty`: nothing to undo.
+        DropGuard::dismiss(call);
         result
-    }
-}
-
-/// A deposited call whose result has not been picked up. Dropped
-/// without `completed`, it withdraws or abandons the call.
-#[cfg(feature = "async")]
-struct PendingCall<A, R, L: NestingLock + 'static>
-where
-    A: Send + 'static,
-    R: Send + 'static,
-{
-    rendezvous: &'static RawRendezvous<A, R, L>,
-}
-
-#[cfg(feature = "async")]
-impl<A, R, L: NestingLock + 'static> PendingCall<A, R, L>
-where
-    A: Send + 'static,
-    R: Send + 'static,
-{
-    /// The result is taken and the slot is `Empty`: nothing to undo.
-    fn completed(self) {
-        core::mem::forget(self);
-    }
-}
-
-#[cfg(feature = "async")]
-impl<A, R, L: NestingLock + 'static> Drop for PendingCall<A, R, L>
-where
-    A: Send + 'static,
-    R: Send + 'static,
-{
-    fn drop(&mut self) {
-        self.rendezvous.slot.with(|_, slot| match slot {
-            // Not taken: withdrawn, the callee never sees it.
-            Slot::Called(_) => *slot = Slot::Empty,
-            // Taken: the callee's deposit discards its result.
-            Slot::Accepted => *slot = Slot::Abandoned,
-            // Returned but not picked up: dropped with the result.
-            Slot::Returned(_) => *slot = Slot::Empty,
-            Slot::Empty | Slot::Abandoned => {}
-        });
     }
 }
 
@@ -405,9 +382,13 @@ where
     {
         let rendezvous = self.rendezvous;
         let arg = self.async_take().await;
-        let call = AcceptedCall { rendezvous };
+        // A drop before the reply abandons a caller that cannot be
+        // answered.
+        let call = DropGuard::new((), |()| {
+            crate::runtime_error!(RuntimeError::RendezvousAbandoned)
+        });
         let result = service(arg).await;
-        call.replied();
+        DropGuard::dismiss(call);
         rendezvous.deposit_result(result);
     }
 
@@ -422,39 +403,5 @@ where
                 None => BarrierResult::Wait(rendezvous.called.async_arm()),
             })
             .await
-    }
-}
-
-/// A taken call whose reply is outstanding. Dropped without `replied`,
-/// the callee has abandoned a caller that cannot be answered.
-#[cfg(feature = "async")]
-struct AcceptedCall<A, R, L: NestingLock + 'static>
-where
-    A: Send + 'static,
-    R: Send + 'static,
-{
-    rendezvous: &'static RawRendezvous<A, R, L>,
-}
-
-#[cfg(feature = "async")]
-impl<A, R, L: NestingLock + 'static> AcceptedCall<A, R, L>
-where
-    A: Send + 'static,
-    R: Send + 'static,
-{
-    fn replied(self) {
-        core::mem::forget(self);
-    }
-}
-
-#[cfg(feature = "async")]
-impl<A, R, L: NestingLock + 'static> Drop for AcceptedCall<A, R, L>
-where
-    A: Send + 'static,
-    R: Send + 'static,
-{
-    fn drop(&mut self) {
-        let _ = self.rendezvous;
-        crate::runtime_error!(RuntimeError::RendezvousAbandoned);
     }
 }
