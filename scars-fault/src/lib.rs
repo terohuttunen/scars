@@ -134,6 +134,8 @@ pub mod domain {
     pub const TEST_HARNESS: u8 = 8;
     /// A Rust panic, [`Panic`](crate::Panic).
     pub const PANIC: u8 = 9;
+    /// An Xtensa exception, numbered by its `EXCCAUSE`.
+    pub const XTENSA_EXCEPTION: u8 = 10;
     /// The first of the application's domains, `0x80` to `0xFF`.
     pub const APPLICATION: u8 = 0x80;
 }
