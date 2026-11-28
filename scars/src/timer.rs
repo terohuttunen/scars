@@ -463,10 +463,9 @@ struct LinksOrJoins;
 /// closures from `fns`.
 fn dispatch<Fns: TimerTuple>(raw_ptr: *mut ()) {
     // SAFETY: `raw_ptr` is the set's own address, installed by `init`;
-    // the set lives in a static cell.
-    let raw = unsafe { &*(raw_ptr as *const RawTimerSet<Fns>) };
-    // SAFETY: the set never moves.
-    let event_timer = unsafe { Pin::new_unchecked(&raw.event_timer) };
+    // the set lives in a static cell and never moves.
+    let raw: &'static RawTimerSet<Fns> = unsafe { &*(raw_ptr as *const RawTimerSet<Fns>) };
+    let event_timer = Pin::static_ref(&raw.event_timer);
     dispatch_pass(
         &raw.handler,
         event_timer,

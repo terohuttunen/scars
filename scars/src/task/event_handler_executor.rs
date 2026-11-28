@@ -117,15 +117,15 @@ impl RawEventHandlerExecutor {
     /// it when it reports none. The events sent to the tasks stay pending.
     fn executor_poll_handler(raw_ptr: *mut ()) {
         // SAFETY: `raw_ptr` is the executor's own address, installed by
-        // `init`; the executor lives in a static cell.
-        let raw = unsafe { &*(raw_ptr as *const RawEventHandlerExecutor) };
+        // `init`; the executor lives in a static cell and never moves.
+        let raw: &'static RawEventHandlerExecutor =
+            unsafe { &*(raw_ptr as *const RawEventHandlerExecutor) };
         // Taken ahead of the cycle: a wake during it sets the event again
         // and queues the handler for another run.
         raw.event_handler.consume_events(EXECUTOR_WAKEUP_EVENT);
         let poll_result = raw.raw.poll();
 
-        // SAFETY: the executor is in a static cell and never moves.
-        let timer: Pin<&'static EventTimer> = unsafe { Pin::new_unchecked(&raw.event_timer) };
+        let timer: Pin<&'static EventTimer> = Pin::static_ref(&raw.event_timer);
         match poll_result.deadline_opt {
             Some(deadline) => {
                 timer.arm(deadline, raw.event_handler.sender(), EXECUTOR_WAKEUP_EVENT)
