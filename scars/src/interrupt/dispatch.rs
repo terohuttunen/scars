@@ -1,9 +1,6 @@
 //! Hardware interrupt entry point and interrupt-threshold control.
 
-use super::{
-    MAX_INTERRUPT_NUMBER, RawInterruptHandler, get_dispatched_vector, in_interrupt,
-    interrupt_context,
-};
+use super::{MAX_INTERRUPT_NUMBER, get_dispatched_vector, in_interrupt, interrupt_context};
 use crate::fault::{KernelPanic, RuntimeError, kernel_panic, runtime_error};
 use crate::kernel::hal::{
     claim_interrupt, complete_interrupt, local_lock_depth, set_interrupt_threshold,
@@ -54,23 +51,18 @@ pub(crate) unsafe fn _kernel_interrupt_handler() {
     // SAFETY: this is the dispatch of `interrupt_number`, on the calling
     // core.
     let vector = unsafe { get_dispatched_vector(interrupt_number as u16) };
-    if vector.handler_ptr.is_null() {
+    let Some(handler_fn) = vector.handler else {
         // The exception context is not yet the kernel's interrupt
         // context, so the fault path runs directly.
         runtime_error(&RuntimeError::InterruptNotAttached {
             number: interrupt_number as u16,
         });
-    }
-    // SAFETY: the vector is attached, and `RawInterruptHandler::attach`
-    // stores an `InterruptHandler::closure_wrapper`, which has this
-    // signature.
-    let handler_fn = unsafe {
-        core::mem::transmute::<*const (), unsafe fn(*const RawInterruptHandler)>(vector.handler_ptr)
     };
     let context_ptr = vector.context_ptr as *mut _;
 
-    // SAFETY: the vector pairs the wrapper with its `'static` handler,
-    // whose context the wrapper runs in.
+    // SAFETY: `RawInterruptHandler::attach` pairs the closure wrapper of
+    // the handler's closure type with its `'static` handler, whose context
+    // the wrapper runs in.
     unsafe {
         interrupt_context(context_ptr, || {
             let local_lock_depth = local_lock_depth();

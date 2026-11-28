@@ -102,23 +102,24 @@ pub(crate) fn set_interrupt_vector(
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct InterruptVector {
-    pub(crate) handler_ptr: *const (),
+    /// The closure wrapper of the attached handler's closure type, which
+    /// the dispatch calls with `context_ptr`.
+    pub(crate) handler: Option<unsafe fn(*const RawInterruptHandler)>,
     pub(crate) context_ptr: *const RawInterruptHandler,
 }
 
-// SAFETY: `handler_ptr` is a wrapper function or null and `context_ptr`
-// a `'static` handler or null, per `RawInterruptHandler::attach`; both
-// are valid from any context.
+// SAFETY: `context_ptr` is a `'static` handler or null, per
+// `RawInterruptHandler::attach`, valid from any context.
 unsafe impl Send for InterruptVector {}
 
 impl InterruptVector {
     /// Create a new interrupt vector entry
     pub(crate) const fn new(
-        handler_ptr: *const (),
+        handler: unsafe fn(*const RawInterruptHandler),
         context_ptr: *const RawInterruptHandler,
     ) -> Self {
         Self {
-            handler_ptr,
+            handler: Some(handler),
             context_ptr,
         }
     }
@@ -126,13 +127,13 @@ impl InterruptVector {
     /// Create an empty interrupt vector entry
     pub const fn empty() -> Self {
         Self {
-            handler_ptr: core::ptr::null(),
+            handler: None,
             context_ptr: core::ptr::null(),
         }
     }
 
     /// Check if this vector entry is empty
     pub fn is_empty(&self) -> bool {
-        self.handler_ptr.is_null() || self.context_ptr.is_null()
+        self.handler.is_none() || self.context_ptr.is_null()
     }
 }

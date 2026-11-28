@@ -380,11 +380,11 @@ impl RawInterruptHandler {
     /// unchanged.
     ///
     /// # Safety
-    /// `handler_ptr` must be the wrapper for the closure type at
+    /// `handler` must be the wrapper for the closure type at
     /// `closure_ptr`, and `self` must be `'static`.
     pub unsafe fn attach<const CORE: CoreId>(
         &self,
-        handler_ptr: *const (),
+        handler: unsafe fn(*const RawInterruptHandler),
         key: InterruptLockKey<'_, CORE>,
     ) {
         use super::set_interrupt_vector;
@@ -393,7 +393,7 @@ impl RawInterruptHandler {
         set_interrupt_vector(
             self.intnum,
             key.erase(),
-            InterruptVector::new(handler_ptr, self as *const _),
+            InterruptVector::new(handler, self as *const _),
         );
 
         // SAFETY: the line's handler is this one, attached at
@@ -406,9 +406,9 @@ impl RawInterruptHandler {
         key: crate::sync::lock::interrupt_lock::CoreInterruptLockKey<'_>,
     ) -> bool {
         key.check_core(self.core);
-        !super::get_interrupt_vector(self.intnum, key)
-            .handler_ptr
-            .is_null()
+        super::get_interrupt_vector(self.intnum, key)
+            .handler
+            .is_some()
     }
 }
 

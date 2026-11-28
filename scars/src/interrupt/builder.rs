@@ -120,10 +120,8 @@ impl<const PRIO: Priority, F: InterruptHandlerFn, const CORE: CoreId, S>
         // SAFETY: `closure_wrapper` is the wrapper for `F`, and the
         // handler is `'static`.
         InterruptLock::<CORE>::with(|key| unsafe {
-            self.handler.attach(
-                InterruptHandler::<PRIO, F, CORE>::closure_wrapper as *const (),
-                key,
-            )
+            self.handler
+                .attach(InterruptHandler::<PRIO, F, CORE>::closure_wrapper, key)
         });
         InterruptHandlerHandle {
             handler: self.handler,
