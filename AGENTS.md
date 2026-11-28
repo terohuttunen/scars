@@ -99,6 +99,15 @@ RAM image, so a khal that starts another core itself cannot run from
 RAM: the RP2350's core 1 stays halted, and core 0 waits for its
 boot-ROM handshake without bound. The RP2350 boards run from flash.
 
+### Xtensa toolchain
+
+The `esp32s3` board builds with Espressif's Rust toolchain, `esp`, 1.100
+or newer (`espup install`): upstream Rust has no Xtensa backend. The
+board's `[env]` selects it (`RUSTUP_TOOLCHAIN=esp`), builds `core` for
+the target (`CARGO_UNSTABLE_BUILD_STD`), and builds tests with the
+profile's `panic = "abort"` (`CARGO_UNSTABLE_PANIC_ABORT_TESTS`), without
+which a test links a second `core`. `rust-lld` links.
+
 ### Bootloader-loaded boards
 
 `cube-orange` has no debug probe. Its runner is `cargo xtask upload`,
@@ -255,6 +264,7 @@ The system uses trait-based HAL with the following key traits in `scars-khal/src
 Platform implementations:
 - `khal/scars-khal-e310x/`: RISC-V E310x (`e310x-qemu`)
 - `khal/scars-khal-esp32c6/`: ESP32-C6
+- `khal/scars-khal-esp32s3/`: ESP32-S3, core 0
 - `khal/scars-khal-nrf52840/`: nRF52840
 - `khal/scars-khal-stm32f0/`: STM32F0
 - `khal/scars-khal-stm32f1/`: STM32F1
@@ -268,6 +278,7 @@ Architecture crates the khals build on:
 - `scars-arch-cortex-m/`: ARMv7-M and ARMv8-M
 - `scars-arch-cortex-m0/`: ARMv6-M
 - `scars-arch-riscv/`: RV32
+- `scars-arch-xtensa/`: Xtensa LX7, windowed registers
 
 ### Threads and Interrupt Handlers
 

@@ -5,6 +5,8 @@ use scars_khal::*;
 pub use scars_khal_e310x as kernel_hal;
 #[cfg(feature = "khal-esp32c6")]
 pub use scars_khal_esp32c6 as kernel_hal;
+#[cfg(feature = "khal-esp32s3")]
+pub use scars_khal_esp32s3 as kernel_hal;
 #[cfg(feature = "khal-nrf52840")]
 pub use scars_khal_nrf52840 as kernel_hal;
 #[cfg(feature = "khal-rp2350")]

@@ -1078,6 +1078,7 @@ scars-khal-e310x = { version = "0.1.0", path = "../khal/scars-khal-e310x", featu
     "semihosting",
 ], optional = true }
 scars-khal-esp32c6 = { version = "0.1.0", path = "../khal/scars-khal-esp32c6", optional = true }
+scars-khal-esp32s3 = { version = "0.1.0", path = "../khal/scars-khal-esp32s3", optional = true }
 scars-khal-nrf52840 = { version = "0.1.0", path = "../khal/scars-khal-nrf52840", optional = true }
 scars-khal-stm32f0 = { version = "0.1.0", path = "../khal/scars-khal-stm32f0", optional = true }
 scars-khal-stm32f1 = { version = "0.1.0", path = "../khal/scars-khal-stm32f1", optional = true }
@@ -1097,6 +1098,9 @@ scars-bench = { version = "0.1.0", path = "../scars-bench" }
 
 [target.'cfg(target_arch = "riscv32")'.dev-dependencies]
 semihosting = { version = "0.1.25", features = ["stdio"] }
+
+[target.'cfg(target_arch = "xtensa")'.dev-dependencies]
+semihosting = { version = "0.1.25", features = ["stdio", "openocd-semihosting"] }
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 semihosting = { version = "0.1.25" }
@@ -1158,6 +1162,7 @@ khal-e310x = [
     "defmt",
 ]
 khal-esp32c6 = ["dep:scars-khal-esp32c6", "scars-test/rtt", "scars-bench/rtt", "defmt"]
+khal-esp32s3 = ["dep:scars-khal-esp32s3", "scars-test/rtt", "scars-bench/rtt", "defmt"]
 khal-sim = ["dep:scars-khal-sim", "scars-test/std", "scars-bench/std", "defmt"]
 # Synchronous test-harness backend. No defmt (hence `display` for the
 # fault formatter), no linker script: a plain host `cargo test` target.

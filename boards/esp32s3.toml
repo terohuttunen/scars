@@ -1,0 +1,29 @@
+name = "esp32s3"
+target = "xtensa-esp32s3-none-elf"
+package = "scars"
+features = ["khal-esp32s3"]
+default-features = false
+kernel_features = ["multithreading", "async", "raii-locks"]
+test_runner = "probe-rs"
+examples_dirs = []
+
+[linker]
+script = "khal/scars-khal-esp32s3/default.lds"
+rustflags = ["-Clinker=rust-lld", "-Clinker-flavor=ld.lld"]
+
+[env]
+# The Xtensa targets ship with Espressif's Rust toolchain (`espup
+# install`), without a prebuilt `core`. Tests build with the profile's
+# `panic = "abort"`: under `build-std`, a test built for unwinding links a
+# second `core`.
+RUSTUP_TOOLCHAIN = "esp"
+CARGO_UNSTABLE_BUILD_STD = "core"
+CARGO_UNSTABLE_PANIC_ABORT_TESTS = "true"
+
+[runner]
+program = "probe-rs"
+args = [
+    "run",
+    "--chip", "esp32s3",
+    "--probe", "303a:1001:E0:72:A1:AF:7B:A0",
+]
