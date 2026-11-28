@@ -61,14 +61,14 @@ fn init() {
     CONTROLLER
         .init(CONTROLLER_STACK.init())
         .attach(move || {
-            let sender = unsafe { ThreadRef::current() }.sender();
+            let sender = ThreadRef::current().sender();
             let tx = tx.clone();
 
             let worker_ref = WORKER
                 .init(WORKER_STACK.init())
                 .monitor(BUDGET, sender, OVERRUN)
                 .attach(move || {
-                    let me = unsafe { ThreadRef::current() };
+                    let me = ThreadRef::current();
                     me.restart_execution_time_monitor();
                     let t0 = Instant::now();
                     while t0.elapsed() < BUSY {

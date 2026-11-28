@@ -51,7 +51,7 @@ fn root() -> RootF {
         let join = LocalExecutor::spawn(CHILD_POOL.alloc().unwrap().attach(child));
 
         // SAFETY: the root runs in the runner thread's poll cycle.
-        unsafe { ThreadRef::current() }.send_events(OWN);
+        ThreadRef::current().send_events(OWN);
         let mut wait = WaitEvents::builder().events(OWN).return_all().build();
         assert_eq!(wait.wait(), OWN);
 

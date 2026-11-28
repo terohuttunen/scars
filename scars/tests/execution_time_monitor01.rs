@@ -53,13 +53,13 @@ fn init() {
     CONTROLLER
         .init(CONTROLLER_STACK.init())
         .attach(move || {
-            let controller_sender = unsafe { ThreadRef::current() }.sender();
+            let controller_sender = ThreadRef::current().sender();
 
             let worker_ref = WORKER
                 .init(WORKER_STACK.init())
                 .monitor(BUDGET, controller_sender, BUDGET_EVENT)
                 .attach(move || {
-                    let me = unsafe { ThreadRef::current() };
+                    let me = ThreadRef::current();
                     me.restart_execution_time_monitor();
                     // Blocked time: must not count against the budget.
                     scars::delay(IDLE_DELAY);

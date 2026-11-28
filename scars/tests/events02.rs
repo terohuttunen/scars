@@ -55,13 +55,13 @@ fn init() {
     THREAD0
         .init(THREAD0_STACK.init())
         .attach(move || {
-            let thread0_ref = unsafe { ThreadRef::current() };
+            let thread0_ref = ThreadRef::current();
 
             let sender1 = sender.clone();
             THREAD1
                 .init(THREAD1_STACK.init())
                 .attach(move || {
-                    let thread1_ref = unsafe { ThreadRef::current() };
+                    let thread1_ref = ThreadRef::current();
 
                     let sender2 = sender1.clone();
                     THREAD2

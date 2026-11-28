@@ -34,7 +34,7 @@ fn init() {
     WAITER
         .init(WAITER_STACK.init())
         .attach(|| {
-            let waiter_ref = unsafe { ThreadRef::current() };
+            let waiter_ref = ThreadRef::current();
 
             SENDER
                 .init(SENDER_STACK.init())

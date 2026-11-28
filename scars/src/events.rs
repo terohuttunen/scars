@@ -1174,7 +1174,7 @@ mod tests {
         assert_eq!(context.wait(), 0);
 
         // Pending: returns the events and takes them out of the set.
-        unsafe { crate::thread::ThreadRef::current() }.send_events(PRESENT);
+        crate::thread::ThreadRef::current().send_events(PRESENT);
         let mut context = WaitEvents::builder()
             .events(PRESENT)
             .wait_any()
@@ -1192,7 +1192,7 @@ mod tests {
         const WAITED: Events = 1 << 26;
         const OTHER: Events = 1 << 27;
 
-        unsafe { crate::thread::ThreadRef::current() }.send_events(OTHER);
+        crate::thread::ThreadRef::current().send_events(OTHER);
 
         // return_all forces wait_any, and nothing of WAITED is pending, so
         // this wait is not satisfied.
@@ -1207,7 +1207,7 @@ mod tests {
         assert_eq!(observer.peek(), OTHER);
 
         // Once satisfied, return_all takes everything pending.
-        unsafe { crate::thread::ThreadRef::current() }.send_events(WAITED);
+        crate::thread::ThreadRef::current().send_events(WAITED);
         assert_eq!(context.wait(), WAITED | OTHER);
         assert_eq!(observer.peek(), 0);
     }
@@ -1220,7 +1220,7 @@ mod tests {
         const A: Events = 1 << 24;
         const B: Events = 1 << 25;
 
-        unsafe { crate::thread::ThreadRef::current() }.send_events(A);
+        crate::thread::ThreadRef::current().send_events(A);
 
         // NO_WAIT without WAIT_ANY: wait_all semantics that never suspend.
         let mut context = WaitEvents::with_options(A | B, EventOptions::NO_WAIT);
@@ -1229,7 +1229,7 @@ mod tests {
 
         // The rest arrives and the same context completes, which it could
         // not do had the first attempt taken A.
-        unsafe { crate::thread::ThreadRef::current() }.send_events(B);
+        crate::thread::ThreadRef::current().send_events(B);
         assert_eq!(context.wait(), A | B);
         assert_eq!(context.peek(), 0);
     }
@@ -1254,7 +1254,7 @@ mod tests {
     fn test_try_wait_takes_available_events() {
         const PRESENT: Events = 1 << 21;
 
-        unsafe { crate::thread::ThreadRef::current() }.send_events(PRESENT);
+        crate::thread::ThreadRef::current().send_events(PRESENT);
 
         let mut context = WaitEvents::with_events(PRESENT);
         match context.try_wait() {
@@ -1272,7 +1272,7 @@ mod tests {
         const A: Events = 1 << 22;
         const B: Events = 1 << 23;
 
-        unsafe { crate::thread::ThreadRef::current() }.send_events(A);
+        crate::thread::ThreadRef::current().send_events(A);
 
         let mut context = WaitEvents::with_events(A | B);
         match context.try_wait() {
@@ -1283,7 +1283,7 @@ mod tests {
         assert_eq!(context.peek(), A);
 
         // Once the other half arrives, the same context completes.
-        unsafe { crate::thread::ThreadRef::current() }.send_events(B);
+        crate::thread::ThreadRef::current().send_events(B);
         match context.try_wait() {
             Ok(received) => assert_eq!(received, A | B),
             Err(_) => assert!(false),

@@ -37,8 +37,8 @@ fn init() {
     WAITER
         .init(WAITER_STACK.init())
         .attach(move || {
-            let _ = WAITER_REF.set(unsafe { scars::ThreadRef::current() });
-            let me = unsafe { scars::ThreadRef::current() };
+            let _ = WAITER_REF.set(scars::ThreadRef::current());
+            let me = scars::ThreadRef::current();
 
             // A timed-out wait reports what arrived without taking it.
             me.send_events(EVENT_A);

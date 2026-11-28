@@ -63,7 +63,7 @@ fn init() {
     PROBER
         .init(PROBER_STACK.init())
         .attach(move || {
-            let me = unsafe { ThreadRef::current() };
+            let me = ThreadRef::current();
             let t0 = Instant::now();
             let mut previous = me.execution_time();
             let mut samples: u32 = 0;

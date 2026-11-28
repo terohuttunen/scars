@@ -61,7 +61,7 @@ fn init() {
         .attach(|| {
             // SAFETY: `current` states no contract; this is thread
             // context.
-            let _ = PINGER_REF.set(unsafe { ThreadRef::current() });
+            let _ = PINGER_REF.set(ThreadRef::current());
             wait_for(GO);
             let ponger = PONGER_REF.get().unwrap();
             for round in 0..ROUNDS {

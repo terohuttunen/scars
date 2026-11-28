@@ -156,7 +156,7 @@ impl ThreadRef {
 
     /// The calling thread. Raises `RuntimeError::NotInThread` from an
     /// interrupt handler or an event handler.
-    pub unsafe fn current() -> ThreadRef {
+    pub fn current() -> ThreadRef {
         match Scheduler::current_execution_context() {
             ExecutionContext::Thread(ctx) => ThreadRef::new_from_pin(ctx),
             ExecutionContext::Interrupt(_) => {

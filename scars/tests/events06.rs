@@ -40,7 +40,7 @@ fn init() {
     WAITER
         .init(WAITER_STACK.init())
         .attach(move || {
-            let _ = WAITER_REF.set(unsafe { ThreadRef::current() });
+            let _ = WAITER_REF.set(ThreadRef::current());
             let mut wait = WaitEvents::with_events(EVENT);
             match wait.wait_until(*DEADLINE.get().unwrap()) {
                 Ok(received) => assert_eq!(received, EVENT),

@@ -256,9 +256,7 @@ impl ThreadExecutor {
     /// from an interrupt handler and `ThreadExecutorAlreadySet` on a thread
     /// that claimed another `ThreadExecutor`; panics on a second call.
     pub fn init(&'static self) -> ThreadExecutorBuilder {
-        // SAFETY: `ThreadRef::current` states no contract. It raises
-        // `NotInThread` outside a thread.
-        let thread = unsafe { ThreadRef::current() };
+        let thread = ThreadRef::current();
         let this: *mut RawThreadExecutor = self.raw.take();
         // SAFETY: `this` is the executor just claimed from its static
         // cell, referenced nowhere else; the builder and the handle stay

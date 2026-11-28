@@ -86,7 +86,7 @@ fn init() {
             assert_eq!(rx.recv(), DONE);
 
             let worker_busy = worker_ref.execution_time();
-            let controller_time = unsafe { ThreadRef::current() }.execution_time();
+            let controller_time = ThreadRef::current().execution_time();
 
             // The busy thread was charged most of its spin (lenient lower
             // bound for host scheduling jitter).
