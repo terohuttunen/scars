@@ -6,7 +6,7 @@
 //! The interrupt is one software can raise: IRQ0 on the simulator;
 //! GPIO0 pin 0 driven high with its rising-edge interrupt enabled on the
 //! E310x; the `FROM_CPU_INTR0` source routed to a CPU line on the
-//! ESP32-C6.
+//! ESP32-C6; the `FROM_CPU_INTR0` source on the ESP32-S3.
 #![no_std]
 #![no_main]
 #![feature(type_alias_impl_trait)]
@@ -65,6 +65,31 @@ mod irq {
     pub fn setup() {
         Esp32C6::map_source(pac::Interrupt::FROM_CPU_INTR0 as u16, NUMBER);
     }
+
+    /// Assert the source; it stays asserted until acknowledged.
+    pub fn raise() {
+        from_cpu().write(|w| w.cpu_intr().set_bit());
+    }
+
+    pub fn acknowledge() {
+        from_cpu().write(|w| w.cpu_intr().clear_bit());
+    }
+}
+
+#[cfg(feature = "khal-esp32s3")]
+mod irq {
+    use scars::khal::pac;
+
+    /// `FROM_CPU_INTR0`, a source software asserts. The khal routes it to
+    /// the CPU line of its handler's priority.
+    pub const NUMBER: u16 = pac::Interrupt::FROM_CPU_INTR0 as u16;
+
+    fn from_cpu() -> &'static pac::system::CPU_INTR_FROM_CPU {
+        // SAFETY: the test alone drives `FROM_CPU_INTR0`.
+        unsafe { &*pac::SYSTEM::PTR }.cpu_intr_from_cpu(0)
+    }
+
+    pub fn setup() {}
 
     /// Assert the source; it stays asserted until acknowledged.
     pub fn raise() {

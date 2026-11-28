@@ -628,6 +628,12 @@ harness = false
 required-features = ["khal-esp32c6", "multithreading"]
 
 [[test]]
+name = "event_handler_preemption_esp32s3"
+path = "tests/event_handler_preemption.rs"
+harness = false
+required-features = ["khal-esp32s3", "multithreading"]
+
+[[test]]
 name = "ceiling_at_max_interrupt_priority"
 harness = false
 required-features = ["khal-sim", "multithreading"]
@@ -643,6 +649,12 @@ name = "ceiling_at_max_interrupt_priority_esp32c6"
 path = "tests/ceiling_at_max_interrupt_priority.rs"
 harness = false
 required-features = ["khal-esp32c6", "multithreading"]
+
+[[test]]
+name = "ceiling_at_max_interrupt_priority_esp32s3"
+path = "tests/ceiling_at_max_interrupt_priority.rs"
+harness = false
+required-features = ["khal-esp32s3", "multithreading"]
 
 [[test]]
 name = "systimer_comparator_load"

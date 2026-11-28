@@ -14,11 +14,15 @@ use scars::prelude::*;
 use scars::set_fault_hook;
 use scars::sync::CeilingLock;
 use scars::thread::{Thread, ThreadFn};
+use scars_khal::InterruptController;
 use scars_test::stack;
 
 const THREAD_PRIORITY: Priority = Priority::thread(1);
-const OUTER: Priority = Priority::interrupt(5);
-const INNER: Priority = Priority::interrupt(2);
+const OUTER: Priority =
+    Priority::interrupt(<scars::khal::HAL as InterruptController>::MAX_INTERRUPT_PRIORITY as u8);
+const INNER: Priority = Priority::interrupt(
+    <scars::khal::HAL as InterruptController>::MAX_INTERRUPT_PRIORITY as u8 - 1,
+);
 
 type RunnerF = impl ThreadFn;
 
