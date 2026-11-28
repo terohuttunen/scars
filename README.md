@@ -7,7 +7,7 @@ async tasks on executors bound to threads and interrupt-level handlers.
 Its ceiling locks follow the immediate priority ceiling protocol: they
 cannot deadlock, and lower-priority code holding a ceiling lock delays
 a thread or handler for at most the length of one critical section. It
-runs on RISC-V and Arm Cortex-M microcontrollers and in a
+runs on RISC-V, Xtensa and Arm Cortex-M microcontrollers and in a
 pthreads-based simulator on Linux.
 
 ## Contents
@@ -82,6 +82,7 @@ takes, the khal's limits and its configuration.
 | --- | --- | --- | --- | --- | --- | --- |
 | [`scars-khal-e310x`](khal/scars-khal-e310x/README.md) | SiFive E310 (QEMU `sifive_e`) | 1 | — | 0–6 | `e310x-qemu` | `riscv32imac-unknown-none-elf` |
 | [`scars-khal-esp32c6`](khal/scars-khal-esp32c6/README.md) | ESP32-C6, high-performance core | 1 | — | 0–14 | `esp32c6` | `riscv32imac-unknown-none-elf` |
+| [`scars-khal-esp32s3`](khal/scars-khal-esp32s3/README.md) | ESP32-S3 (Xtensa LX7) | 2 | single | 0–2 | `esp32s3` | `xtensa-esp32s3-none-elf` |
 | [`scars-khal-nrf52840`](khal/scars-khal-nrf52840/README.md) | nRF52840 (Cortex-M4F) | 1 | single | 0–6 | `nrf52840-dk` | `thumbv7em-none-eabihf` |
 | [`scars-khal-stm32f0`](khal/scars-khal-stm32f0/README.md) | STM32F051 (Cortex-M0) | 1 | — | 0–3 | `stm32f0discovery` | `thumbv6m-none-eabi` |
 | [`scars-khal-stm32f1`](khal/scars-khal-stm32f1/README.md) | STM32F103 (Cortex-M3) | 1 | — | 0–14 | `nucleo-f103rb` | `thumbv7m-none-eabi` |
@@ -91,14 +92,19 @@ takes, the khal's limits and its configuration.
 | [`scars-khal-sim`](khal/scars-khal-sim/README.md) | Linux x86-64 process | 1 | host | 0–7 | `sim`, `sim-no-multithreading` | `x86_64-unknown-linux-gnu` |
 | [`scars-khal-test`](khal/scars-khal-test/README.md) | Synchronous mock for unit tests | 1 | host | 0–7 | `test` | `x86_64-unknown-linux-gnu` |
 
-A thread that has used the FPU switches with the extended register frame;
-the FPU khal READMEs give the details.
+On the Cortex-M khals with an FPU, a thread that has used the FPU
+switches with an extended frame: exception entry stacks s0–s15 and
+FPSCR lazily, and the context switch saves s16–s31 into the thread's
+context. On the ESP32-S3, every trap frame saves f0–f15, FCR and FSR.
+The khal READMEs give the details.
 
 ## Getting started
 
-SCARS requires the nightly toolchain that `rust-toolchain` pins. Every
-build, test, run and flash goes through the workspace's `xtask`, which
-reads the board manifest:
+SCARS requires the nightly toolchain that `rust-toolchain` pins. The
+`esp32s3` board builds with Espressif's toolchain, `esp` 1.100 or newer
+(`espup install`), which its manifest selects: upstream Rust has no
+Xtensa backend. Every build, test, run and flash goes through the
+workspace's `xtask`, which reads the board manifest:
 
 ```text
 cargo xtask boards                                   # list the boards
@@ -157,9 +163,9 @@ fn init() {
 
 An application depends on `scars` with the feature of its chip
 (`chip-stm32f429`, `chip-rp2350`, …) or khal (`khal-sim`, `khal-e310x`,
-`khal-esp32c6`). `println!` writes through the khal's output channel:
-defmt over RTT on the probe boards, semihosting on QEMU, the host on the
-simulator.
+`khal-esp32c6`, `khal-esp32s3`). `println!` writes through the khal's
+output channel: defmt over RTT on the probe boards, semihosting on QEMU,
+the host on the simulator.
 
 ## Program structure
 
@@ -861,7 +867,8 @@ let second = SECOND_HANDLER
 
 ## Multi-core
 
-The `multi-core` feature, which the RP2350's `chip-rp2350` turns on,
+The `multi-core` feature, which the RP2350's `chip-rp2350` and the
+ESP32-S3's `khal-esp32s3` turn on,
 runs a scheduler, an idle thread and an interrupt table on each core. A
 thread, handler or lock names its core with the `CORE` const generic;
 `CoreId::new(n)` for a core the target lacks fails to compile. `init`
@@ -932,7 +939,8 @@ acquisition and release updates the record.
 
 A processor fault adds the khal's record of it, `report.hardware`: on
 Cortex-M the registers the core stacked and the fault status registers
-(CFSR, HFSR, MMFAR, BFAR), on RISC-V `mcause`, `mepc` and `mtval`. Each
+(CFSR, HFSR, MMFAR, BFAR), on RISC-V `mcause`, `mepc` and `mtval`, on
+Xtensa `EXCCAUSE`, the faulting pc, `EXCVADDR` and `PS`. Each
 switched-out thread shows the program counter it resumes at.
 
 `set_fault_hook(hook)` routes the report to the application's
@@ -978,7 +986,7 @@ reaches the budget, the budget's events are sent once for that window.
 | `priority-inheritance` | yes | `InheritanceLock` and `Mutex`, for compatibility with code written without ceiling locks; not deadlock free. Needs `multithreading`. |
 | `raii-locks` | yes | Guard-form locking: `Guarded`, `Mutex`, `CeilingMutex`, `InterruptMutex`, `Condvar`, scoped `CeilingLock` guards. Needs `multithreading`. |
 | `async` | yes | Executors, tasks and the async primitives. `ThreadExecutor` also needs `multithreading`. |
-| `multi-core` | no | A scheduler per core. Turned on by `chip-rp2350`. |
+| `multi-core` | no | A scheduler per core. Turned on by `chip-rp2350` and `khal-esp32s3`. |
 | `execution-time` | no | Per-thread CPU clocks and the interrupt clock. Needs `multithreading`. |
 | `execution-time-monitor` | no | Per-thread CPU budgets. Needs `execution-time`. |
 | `tracing` | no | The kernel's trace hooks. |
@@ -986,7 +994,7 @@ reaches the budget, the budget's events are sent once for that window.
 | `codes` | no | Faults carry their codes and no messages; a fault reports as its code. |
 | `track-locks` | no | For debugging locks: each thread and interrupt handler records the nesting ceiling, preempt and interrupt lock sections, interrupt lock guards and spin lock guards it holds, and each scoped ceiling and inheritance lock the call that took it; the fault report lists each lock with the call that took it, the call into the mutex or other primitive for a lock one takes, other than from an `async` method. Each acquisition and release updates the record. |
 | `chip-*` | no | One per supported chip: `chip-stm32f051`, `chip-stm32f103`, `chip-stm32f429`, `chip-stm32f446`, `chip-stm32h743v`, `chip-stm32h753v`, `chip-rp2350`, `chip-nrf52840`. |
-| `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x` and `khal-esp32c6` are selected directly. |
+| `khal-*` | no | The khal of a chip family; `khal-sim`, `khal-test`, `khal-e310x`, `khal-esp32c6` and `khal-esp32s3` are selected directly. |
 
 ## Simulator and test khal
 
@@ -1033,7 +1041,7 @@ cargo xtask bench --board sim
 | --- | --- |
 | `scars/` | The kernel crate and its integration tests |
 | `scars-khal/` | The khal traits |
-| `scars-arch-cortex-m/`, `scars-arch-cortex-m0/`, `scars-arch-riscv/` | Architecture support: ARMv7-M and ARMv8-M, ARMv6-M, RV32 |
+| `scars-arch-cortex-m/`, `scars-arch-cortex-m0/`, `scars-arch-riscv/`, `scars-arch-xtensa/` | Architecture support: ARMv7-M and ARMv8-M, ARMv6-M, RV32, Xtensa LX7 |
 | `khal/` | One khal crate per chip family, each with a README |
 | `scars-macros/` | `#[scars::init]`, `#[scars::idle_thread_hook]`, `#[scars::configure_clocks]` and the trace attributes |
 | `scars-fault/`, `scars-fault-macros/` | Fault reporting |
@@ -1108,9 +1116,10 @@ the ceiling runs to wake it.
   second mutex passes no later boost on, and every thread between that
   mutex's owner and the waiter delays the waiter.
 - **`SpinLock`**: the spin and the section run with interrupts masked
-  and enter `B_i` of every other context on the core. The RP2350's
-  global lock grants no order among cores, so a spin spans every section
-  the other core opens before the waiter takes the lock.
+  and enter `B_i` of every other context on the core. The RP2350's and
+  the ESP32-S3's global locks grant no order among cores, so a spin
+  spans every section the other core opens before the waiter takes the
+  lock.
 - **Cores** are analysed apart. An event sent from another core is a
   service-call activation on the receiving core.
 - **`C_i`**: `ThreadRef::wcet` (`execution-time-monitor`) reports the
