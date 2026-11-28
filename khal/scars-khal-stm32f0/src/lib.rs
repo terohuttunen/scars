@@ -306,8 +306,6 @@ impl AlarmClockController for STM32F0 {
 
 impl_core_controller!(STM32F0, on_idle = scars_arch_cortex_m0::on_idle_active());
 
-unsafe impl Sync for STM32F0 {}
-
 unsafe extern "Rust" {
     fn _kernel_wakeup_handler();
 }

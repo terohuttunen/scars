@@ -367,8 +367,6 @@ impl AlarmClockController for STM32F4 {
 
 impl_core_controller!(STM32F4);
 
-unsafe impl Sync for STM32F4 {}
-
 /// TIM2 IRQ — STM32F4's monotonic-clock alarm. Reads the chained
 /// TIM2/TIM5 64-bit counter against the 64-bit compare and either
 /// returns early (low-word fired but high word not yet at compare) or

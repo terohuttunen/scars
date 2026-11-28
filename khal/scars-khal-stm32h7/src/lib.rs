@@ -470,11 +470,11 @@ impl AlarmClockController for STM32H7 {
                 // counter's last tick waits for that tick, after every
                 // target the counter reaches.
                 let target = target.min((1 << 48) - 1);
-                let compare_high = ((target >> 32) & 0xffff) as u32;
+                let compare_high = (target >> 32) as u16;
                 let compare_low = (target & 0xffff_ffff) as u32;
 
-                tim2.ccr1().write(|w| unsafe { w.bits(compare_low) });
-                tim3.ccr1().write(|w| unsafe { w.bits(compare_high) });
+                tim2.ccr1().write(|w| w.ccr().set(compare_low));
+                tim3.ccr1().write(|w| w.ccr().set(compare_high));
                 // Drop any stale CC1IF latch from a match that fired
                 // while CC1IE was masked, so re-enabling below does not
                 // immediately dispatch a non-current wakeup.
@@ -494,8 +494,6 @@ impl AlarmClockController for STM32H7 {
 }
 
 impl_core_controller!(STM32H7);
-
-unsafe impl Sync for STM32H7 {}
 
 /// TIM2 IRQ — see scars-khal-stm32f4 for the algorithm, with TIM3 as
 /// the high word. The hard-coded addresses (TIM2 SR @ 0x40000010, TIM3

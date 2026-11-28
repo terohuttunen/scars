@@ -181,8 +181,6 @@ impl RP2350 {
     }
 }
 
-unsafe impl Sync for RP2350 {}
-
 #[entry]
 fn init() -> ! {
     // SAFETY: the default core's entry point runs once, and `init`

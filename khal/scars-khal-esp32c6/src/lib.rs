@@ -577,8 +577,6 @@ impl AlarmClockController for Esp32C6 {
     }
 }
 
-unsafe impl Sync for Esp32C6 {}
-
 /// Write key that unlocks the configuration registers of every watchdog
 /// on this chip: the RTC watchdog, the super watchdog and both timer
 /// group watchdogs.

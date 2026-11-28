@@ -82,10 +82,16 @@ pub fn configure_default_clocks() -> ClockFrequencies {
     // SAFETY: the khal's `init` runs the hook alone, ahead of the kernel;
     // nothing else reaches CLOCK.
     let clock = unsafe { &*pac::CLOCK::ptr() };
-    clock.events_hfclkstarted.write(|w| unsafe { w.bits(0) });
-    clock.tasks_hfclkstart.write(|w| unsafe { w.bits(1) });
+    clock
+        .events_hfclkstarted
+        .write(|w| w.events_hfclkstarted().clear_bit());
+    clock
+        .tasks_hfclkstart
+        .write(|w| w.tasks_hfclkstart().set_bit());
     while clock.events_hfclkstarted.read().bits() == 0 {}
-    clock.events_hfclkstarted.write(|w| unsafe { w.bits(0) });
+    clock
+        .events_hfclkstarted
+        .write(|w| w.events_hfclkstarted().clear_bit());
     ClockFrequencies {
         pclk16m: 16_000_000,
     }
@@ -162,19 +168,22 @@ impl NRF52840 {
         // stopped. The channels stay off while their endpoints change, so no
         // event reaches a task between the two writes. A SHORTS bit left set
         // would clear or stop a TIMER on its own events.
-        timer1.tasks_stop.write(|w| unsafe { w.bits(1) });
-        timer2.tasks_stop.write(|w| unsafe { w.bits(1) });
+        timer1.tasks_stop.write(|w| w.tasks_stop().set_bit());
+        timer2.tasks_stop.write(|w| w.tasks_stop().set_bit());
         ppi.chenclr
             .write(|w| unsafe { w.bits(1 << PPI_WRAP | 1 << PPI_HALF) });
         for timer in [timer1, timer2] {
-            timer.intenclr.write(|w| unsafe { w.bits(u32::MAX) });
+            timer.intenclr.write(|w| {
+                w.compare0().clear().compare1().clear();
+                w.compare2().clear().compare3().clear()
+            });
             timer.shorts.reset();
         }
 
         timer2.mode.write(|w| w.mode().counter());
         timer2.bitmode.write(|w| w.bitmode()._32bit());
-        timer2.tasks_clear.write(|w| unsafe { w.bits(1) });
-        timer2.tasks_start.write(|w| unsafe { w.bits(1) });
+        timer2.tasks_clear.write(|w| w.tasks_clear().set_bit());
+        timer2.tasks_start.write(|w| w.tasks_start().set_bit());
 
         timer1.mode.write(|w| w.mode().timer());
         timer1.bitmode.write(|w| w.bitmode()._32bit());
@@ -202,8 +211,8 @@ impl NRF52840 {
         ppi.chenset
             .write(|w| unsafe { w.bits(1 << PPI_WRAP | 1 << PPI_HALF) });
 
-        timer1.tasks_clear.write(|w| unsafe { w.bits(1) });
-        timer1.tasks_start.write(|w| unsafe { w.bits(1) });
+        timer1.tasks_clear.write(|w| w.tasks_clear().set_bit());
+        timer1.tasks_start.write(|w| w.tasks_start().set_bit());
     }
 
     /// Bring up the hardware the kernel takes.
@@ -374,9 +383,9 @@ fn read_ticks() -> u64 {
     // Interrupts masked against a preemption between the captures; the
     // section takes no local lock.
     let was_enabled = nvic::mask_interrupts();
-    timer2.tasks_capture[0].write(|w| unsafe { w.bits(1) });
+    timer2.tasks_capture[0].write(|w| w.tasks_capture().set_bit());
     let halves = timer2.cc[0].read().bits();
-    timer1.tasks_capture[1].write(|w| unsafe { w.bits(1) });
+    timer1.tasks_capture[1].write(|w| w.tasks_capture().set_bit());
     let count = timer1.cc[1].read().bits();
     nvic::restore_interrupts(was_enabled);
     ticks(halves, count)
@@ -404,7 +413,7 @@ impl AlarmClockController for NRF52840 {
         match at {
             None => {
                 timer1.intenclr.write(|w| w.compare0().clear());
-                timer1.events_compare[0].write(|w| unsafe { w.bits(0) });
+                timer1.events_compare[0].write(|w| w.events_compare().clear_bit());
                 WAKEUP_TARGET.store(u64::MAX, Ordering::Release);
             }
             Some(target) => {
@@ -419,7 +428,7 @@ impl AlarmClockController for NRF52840 {
                 timer1.cc[0].write(|w| unsafe { w.bits(target as u32) });
                 // Drop a stale COMPARE[0] from a match ahead of this
                 // target.
-                timer1.events_compare[0].write(|w| unsafe { w.bits(0) });
+                timer1.events_compare[0].write(|w| w.events_compare().clear_bit());
                 timer1.intenset.write(|w| w.compare0().set());
                 // A target the clock has reached, its current tick
                 // included, matched before the clear above or matches
@@ -452,9 +461,9 @@ unsafe extern "Rust" {
 #[unsafe(no_mangle)]
 extern "C" fn _scars_nrf52840_timer1_irq() {
     // SAFETY: TIMER1's fixed address; the interrupt runs at the kernel's
-    // level, against `set_wakeup` under the local lock.
+    // level, against `set_wakeup`, which masks interrupts.
     let timer1 = unsafe { &*pac::TIMER1::ptr() };
-    timer1.events_compare[0].write(|w| unsafe { w.bits(0) });
+    timer1.events_compare[0].write(|w| w.events_compare().clear_bit());
     // The read completes the clear before the exception return: a clear
     // still in the write buffer leaves TIMER1's interrupt line high,
     // which pends the IRQ again.

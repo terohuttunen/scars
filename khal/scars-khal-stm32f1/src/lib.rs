@@ -341,8 +341,6 @@ impl AlarmClockController for STM32F1 {
 // between thread ticks. See `scars_arch_cortex_m::on_idle_active`.
 impl_core_controller!(STM32F1, on_idle = scars_arch_cortex_m::on_idle_active());
 
-unsafe impl Sync for STM32F1 {}
-
 unsafe extern "Rust" {
     /// Kernel callback fired when the monotonic clock reaches the
     /// last `set_wakeup` target. Re-armed on each call.
