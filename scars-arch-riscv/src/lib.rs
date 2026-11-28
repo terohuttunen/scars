@@ -15,6 +15,30 @@ const MSTATUS_MPIE: usize = 1 << 7;
 /// `mret` returns to.
 const MSTATUS_MPP_SHIFT: usize = 11;
 
+/// Mask machine interrupts on the calling hart (`mstatus.MIE`); `true`
+/// when they were enabled before. The raw operation under
+/// `acquire_local_lock`, which counts the nesting.
+#[inline]
+pub fn mask_interrupts() -> bool {
+    let mstatus: usize;
+    // SAFETY: clears `mstatus.MIE` and reads the previous `mstatus`;
+    // touches no memory.
+    unsafe { asm!("csrrci {}, mstatus, 0b1000", out(reg) mstatus) };
+    mstatus & 0b1000 != 0
+}
+
+/// Unmask machine interrupts on the calling hart when `restore_state`
+/// is `true`, the value a `mask_interrupts` returned; `false` leaves
+/// them masked.
+#[inline]
+pub fn restore_interrupts(restore_state: bool) {
+    if restore_state {
+        // SAFETY: the matching `mask_interrupts` found interrupts
+        // enabled.
+        unsafe { riscv::register::mstatus::set_mie() }
+    }
+}
+
 /// Take the local lock: mask machine interrupts on the calling hart (`mstatus.MIE`) and
 /// count the nesting in `depth`; the outermost call saves in `saved`
 /// whether they were enabled. `depth` and `saved` are the calling
@@ -26,13 +50,10 @@ const MSTATUS_MPP_SHIFT: usize = 11;
 /// same hart over the same `depth` and `saved`.
 #[inline]
 pub unsafe fn acquire_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
-    let mstatus: usize;
-    // SAFETY: clears `mstatus.MIE` and reads the previous `mstatus`;
-    // touches no memory.
-    unsafe { asm!("csrrci {}, mstatus, 0b1000", out(reg) mstatus) };
+    let was_enabled = mask_interrupts();
     let nesting = depth.load(Ordering::Relaxed);
     if nesting == 0 {
-        saved.store(mstatus & 0b1000 != 0, Ordering::Relaxed);
+        saved.store(was_enabled, Ordering::Relaxed);
     }
     depth.store(nesting + 1, Ordering::Relaxed);
 }
@@ -52,9 +73,8 @@ pub unsafe fn release_local_lock(depth: &AtomicU32, saved: &AtomicBool) {
     }
     let nesting = nesting - 1;
     depth.store(nesting, Ordering::Relaxed);
-    if nesting == 0 && saved.load(Ordering::Relaxed) {
-        // SAFETY: the outermost mask found interrupts enabled.
-        unsafe { riscv::register::mstatus::set_mie() }
+    if nesting == 0 {
+        restore_interrupts(saved.load(Ordering::Relaxed));
     }
 }
 
