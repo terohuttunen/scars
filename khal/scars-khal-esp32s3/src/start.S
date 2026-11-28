@@ -169,3 +169,41 @@ _start:
 	callx4	a2
 3:
 	j		3b
+
+# Entry point of core 1, which the ROM's boot of the APP CPU jumps to
+# once core 0's `launch_core1` has stored it and released the core. It
+# runs from flash: core 0 has configured the instruction cache the cores
+# share.
+.section .text._start_core1, "ax"
+.global _start_core1
+.p2align 2
+_start_core1:
+	movi	a0, PS_EXCM | 15
+	wsr		a0, ps
+	rsync
+	movi	a0, 0
+	wsr		a0, intenable
+	movi	a0, 1
+	wsr		a0, windowstart
+	movi	a0, 0
+	wsr		a0, windowbase
+	rsync
+
+	movi	a0, 0
+	wur		a0, threadptr
+	movi	a2, _scars_vector_table
+	wsr		a2, vecbase
+	movi	a2, 1
+	wsr		a2, cpenable
+	rsync
+
+	# The kernel's initialization of core 1 runs on its ISR stack, with
+	# the kernel's interrupts masked at the local lock's level, which the
+	# boot holds until the first thread.
+	movi	a1, _core1_isr_stack_end
+	movi	a2, PS_UM | PS_WOE | LOCK_LEVEL
+	wsr		a2, ps
+	rsync
+	call4	init_core1
+1:
+	j		1b

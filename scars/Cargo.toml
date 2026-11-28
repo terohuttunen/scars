@@ -1174,7 +1174,7 @@ khal-e310x = [
     "defmt",
 ]
 khal-esp32c6 = ["dep:scars-khal-esp32c6", "scars-test/rtt", "scars-bench/rtt", "defmt"]
-khal-esp32s3 = ["dep:scars-khal-esp32s3", "scars-test/rtt", "scars-bench/rtt", "defmt"]
+khal-esp32s3 = ["dep:scars-khal-esp32s3", "scars-test/rtt", "scars-bench/rtt", "defmt", "multi-core"]
 khal-sim = ["dep:scars-khal-sim", "scars-test/std", "scars-bench/std", "defmt"]
 # Synchronous test-harness backend. No defmt (hence `display` for the
 # fault formatter), no linker script: a plain host `cargo test` target.

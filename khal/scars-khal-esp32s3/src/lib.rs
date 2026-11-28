@@ -3,7 +3,7 @@
 #![feature(asm_experimental_arch)]
 use const_env::env_item;
 use core::arch::global_asm;
-use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 pub use defmt::println;
 use defmt_rtt as _;
 use scars_arch_xtensa::{
@@ -12,6 +12,9 @@ use scars_arch_xtensa::{
 use scars_khal::*;
 
 global_asm!(include_str!("start.S"));
+
+mod global_lock;
+mod multicore;
 
 // Re-export the PAC at crate root
 pub use esp32s3 as pac;
@@ -23,9 +26,9 @@ pub struct Esp32S3 {
 }
 
 impl Esp32S3 {
-    /// Monotonic clock and alarm: counter unit 0 and comparator 0. The
-    /// CCOMPARE timers of the cores count CPU cycles, whose rate follows
-    /// the CPU clock.
+    /// Monotonic clock and alarms: counter unit 0, which both cores read,
+    /// and a comparator per core. The CCOMPARE timers of the cores count
+    /// CPU cycles, whose rate follows the CPU clock.
     #[inline(always)]
     fn systimer() -> &'static esp32s3::systimer::RegisterBlock {
         unsafe { &*esp32s3::SYSTIMER::PTR }
@@ -37,18 +40,45 @@ impl HardwareAbstractionLayer for Esp32S3 {
 }
 
 impl Esp32S3 {
-    /// Bring up the hardware the kernel takes.
+    /// Bring up the hardware the kernel takes, and start core 1.
     ///
     /// # Safety
     /// Called once, by the entry point of the default core, ahead of
     /// `start_kernel`.
     unsafe fn init() {
+        // Run counter unit 0 free-running, also while a core is stalled.
+        Self::systimer().conf().modify(|_, w| {
+            w.clk_en().set_bit();
+            w.timer_unit0_core0_stall_en().clear_bit();
+            w.timer_unit0_core1_stall_en().clear_bit();
+            w.timer_unit0_work_en().set_bit()
+        });
+        // A doorbell an earlier run left rung would dispatch a service
+        // call before the core's scheduler exists.
+        multicore::clear(0);
+        multicore::clear(1);
+        // SAFETY: core 1 is held in reset, and touches none of the
+        // registers this sets up.
+        unsafe { Self::init_core_interrupts(0) };
+        multicore::launch_core1();
+    }
+
+    /// Set up the interrupts of `core`, the calling core: disconnect
+    /// every source, enable the kernel's lines, and route the core's
+    /// alarm comparator and doorbell to its kernel line, which is level 1,
+    /// the level of interrupt priority 0. Every threshold but `None`
+    /// masks them, and their traps preempt no handler.
+    ///
+    /// # Safety
+    /// Once per core, by its entry point, while the other core leaves the
+    /// SYSTIMER's interrupt enables untouched.
+    pub(crate) unsafe fn init_core_interrupts(core: usize) {
         // Drop every mapping the ROM and the bootloader left behind before
         // interrupts go live: the ROM services its USB-Serial-JTAG console
         // from an interrupt, which the kernel's dispatch would neither
         // claim nor service.
         for source in 0..INTR_SOURCE_COUNT {
-            write_map(0, source as u16, DISABLED_LINE);
+            write_map(core, source as u16, DISABLED_LINE);
         }
         scars_arch_xtensa::clear_lines(u32::MAX);
         // SAFETY: the kernel dispatches each of these lines; no source is
@@ -64,23 +94,17 @@ impl Esp32S3 {
         };
 
         let systimer = Self::systimer();
-        // Run counter unit 0 free-running, also while core 1 is held in
-        // reset or stalled, and route comparator 0 at it in target
-        // (one-shot) mode for alarms. The comparator stays stopped until
-        // `set_wakeup` loads its first target.
-        systimer.conf().modify(|_, w| {
-            w.clk_en().set_bit();
-            w.timer_unit0_core1_stall_en().clear_bit();
-            w.timer_unit0_work_en().set_bit()
-        });
+        // The core's comparator on counter unit 0, in target (one-shot)
+        // mode. It stays stopped until `set_wakeup` loads its first
+        // target.
         systimer
-            .target_conf(ALARM_COMPARATOR)
+            .target_conf(core)
             .modify(|_, w| w.timer_unit_sel().clear_bit().period_mode().clear_bit());
-        systimer.int_ena().modify(|_, w| w.target0().set_bit());
-        // The alarm's line is the kernel's level-1 line, the level of
-        // interrupt priority 0: every threshold but `None` masks the
-        // alarm, and its trap preempts no handler.
-        write_map(0, SYSTIMER_TARGET0_SOURCE, KERNEL_LINE);
+        systimer
+            .int_ena()
+            .modify(|r, w| unsafe { w.bits(r.bits() | 1 << core) });
+        write_map(core, ALARM_SOURCES[core], KERNEL_LINE);
+        write_map(core, multicore::DOORBELL_SOURCES[core], KERNEL_LINE);
     }
 }
 
@@ -169,13 +193,28 @@ const DISABLED_LINE: u32 = 16;
 
 /// SYSTIMER counter unit driving the monotonic clock.
 const CLOCK_UNIT: usize = 0;
-/// SYSTIMER comparator used for alarms.
-const ALARM_COMPARATOR: usize = 0;
 
-/// Peripheral interrupt source number of `SYSTIMER_TARGET0_INT`, i.e.
-/// its index into the matrix's map registers (TRM table 9.3-1).
+/// Peripheral interrupt source numbers of `SYSTIMER_TARGET0_INT` and
+/// `SYSTIMER_TARGET1_INT`, i.e. their indexes into the matrix's map
+/// registers (TRM table 9.3-1).
 #[env_item]
 const SYSTIMER_TARGET0_SOURCE: u16 = 57;
+#[env_item]
+const SYSTIMER_TARGET1_SOURCE: u16 = 58;
+
+/// The alarm source of each core: core `n`'s alarm is comparator `n`.
+const ALARM_SOURCES: [u16; 2] = [SYSTIMER_TARGET0_SOURCE, SYSTIMER_TARGET1_SOURCE];
+
+/// `SYSTIMER_TARGETn_WORK_EN` in `SYSTIMER_CONF`, for comparator `n`.
+const fn target_work_en(comparator: usize) -> u32 {
+    1 << (24 - comparator)
+}
+
+/// Held by `set_wakeup` across its writes to the SYSTIMER, whose `CONF`
+/// register holds the comparators of both cores: a read-modify-write of
+/// it by one core would undo the other's. Claimed with `Acquire` and
+/// released with `Release`, which pair with each other.
+static SYSTIMER_LOCK: AtomicBool = AtomicBool::new(false);
 
 /// The SYSTIMER counter and alarm are 52-bit: `LO` holds 32 bits and
 /// `HI` only 20. At 16 MHz that wraps in about nine years.
@@ -271,19 +310,46 @@ impl CoreController for Esp32S3 {
     const MIN_STACK_SIZE: usize = <Xtensa as CoreController>::MIN_STACK_SIZE;
     const SERVICE_CALL_PRIORITY: Option<u8> = <Xtensa as CoreController>::SERVICE_CALL_PRIORITY;
 
-    const NUM_CORES: usize = 1;
+    /// The PRO CPU, core 0, and the APP CPU, core 1, each under its own
+    /// scheduler.
+    const NUM_CORES: usize = 2;
 
     #[inline(always)]
     fn current_core_id() -> u8 {
-        0
+        core_id() as u8
     }
 
+    /// Rings the doorbell of a core other than the calling one.
     #[inline(always)]
-    fn pend_service_call_on(_core: u8) {
-        <Self as CoreController>::pend_service_call()
+    fn pend_service_call_on(core: u8) {
+        if core as usize == core_id() {
+            <Self as CoreController>::pend_service_call()
+        } else {
+            multicore::ring(core as usize)
+        }
     }
 
+    unsafe fn acquire_global_lock() {
+        // SAFETY: the caller's contract.
+        unsafe { global_lock::acquire() }
+    }
+
+    unsafe fn try_acquire_global_lock() -> bool {
+        // SAFETY: the caller's contract.
+        unsafe { global_lock::try_acquire() }
+    }
+
+    unsafe fn release_global_lock() {
+        // SAFETY: the caller's contract.
+        unsafe { global_lock::release() }
+    }
+
+    /// On core 1, reports the core alive to core 0's `launch_core1`: the
+    /// kernel calls this once the core's scheduler is published.
     unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+        if core_id() == 1 {
+            multicore::signal_core1_alive();
+        }
         // SAFETY: the caller's contract.
         unsafe { Xtensa::start_first_thread(idle_context) }
     }
@@ -296,9 +362,13 @@ impl CoreController for Esp32S3 {
     /// which services it; parks the core otherwise, with interrupts
     /// masked, where the next debugger connection finds it. Only the
     /// first caller reports: a semihosting `break` the debugger leaves
-    /// unserviced parks in the debug exception vector.
+    /// unserviced parks in the debug exception vector. The debugger
+    /// services core 0's semihosting alone: core 1 hands its exit to
+    /// core 0 and parks.
     fn on_exit(exit_code: i32) -> ! {
-        use core::sync::atomic::{AtomicBool, Ordering};
+        if core_id() != 0 {
+            multicore::exit_through_core0(exit_code)
+        }
         static EXITING: AtomicBool = AtomicBool::new(false);
         if !EXITING.swap(true, Ordering::Relaxed) {
             Xtensa::on_exit(exit_code)
@@ -356,8 +426,13 @@ impl InterruptController for Esp32S3 {
     /// A scars interrupt number is a peripheral interrupt source, which
     /// the matrix routes to the CPU line of its priority.
     const MAX_INTERRUPT_NUMBER: usize = INTR_SOURCE_COUNT - 1;
-    /// The kernel alarm's source.
-    const KERNEL_INTERRUPTS: &'static [u16] = &[SYSTIMER_TARGET0_SOURCE];
+    /// The kernel alarms' sources and the doorbells'.
+    const KERNEL_INTERRUPTS: &'static [u16] = &[
+        SYSTIMER_TARGET0_SOURCE,
+        SYSTIMER_TARGET1_SOURCE,
+        multicore::DOORBELL_SOURCES[0],
+        multicore::DOORBELL_SOURCES[1],
+    ];
     type InterruptClaim = InterruptClaim;
 
     #[inline(always)]
@@ -487,7 +562,7 @@ impl InterruptController for Esp32S3 {
 }
 
 scars_khal::critical_section_impl!(Esp32S3);
-scars_khal::idle_thread_hooks!(Esp32S3; 0);
+scars_khal::idle_thread_hooks!(Esp32S3; 0, 1);
 
 impl AlarmClockController for Esp32S3 {
     const TICK_FREQ_HZ: u64 = TIMER_FREQ_HZ;
@@ -496,7 +571,7 @@ impl AlarmClockController for Esp32S3 {
 
     /// Latched read: trigger an update, wait for the capture, then read
     /// the halves. `LO` is re-read to catch a capture landing between
-    /// the two loads (TRM §11.5.1).
+    /// the two loads (TRM §11.5.1), the other core's included.
     #[inline(always)]
     fn clock_ticks() -> u64 {
         let systimer = Self::systimer();
@@ -517,36 +592,48 @@ impl AlarmClockController for Esp32S3 {
         }
     }
 
-    /// The comparator is stopped around each load of a target, so a
-    /// deadline that has passed alarms when it runs again.
+    /// Loads the calling core's comparator. The comparator is stopped
+    /// around each load of a target, so a deadline that has passed alarms
+    /// when it runs again.
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
         // Saturated at the comparator's last tick: a target past 52 bits
         // keeps its low bits alone, an earlier tick, which alarms at once.
         let target = at.unwrap_or(u64::MAX).min(SYSTIMER_MAX_TICKS);
+        let comparator = core_id();
         // Interrupts masked against the alarm trap's clear of the
         // comparator's interrupt, outside the local lock's count: the
         // section releases every local lock it takes.
         let level = scars_arch_xtensa::mask_interrupts();
+        // `SYSTIMER_LOCK`, against the other core's `set_wakeup`.
+        while SYSTIMER_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
         let systimer = Self::systimer();
         systimer
             .conf()
-            .modify(|_, w| w.target0_work_en().clear_bit());
+            .modify(|r, w| unsafe { w.bits(r.bits() & !target_work_en(comparator)) });
         // The previous target's alarm stays raised until cleared, and
         // the comparator raises no other while it is.
-        systimer.int_clr().write(|w| w.target0().clear_bit_by_one());
         systimer
-            .trgt(ALARM_COMPARATOR)
+            .int_clr()
+            .write(|w| unsafe { w.bits(1 << comparator) });
+        systimer
+            .trgt(comparator)
             .lo()
             .write(|w| unsafe { w.bits(target as u32) });
         systimer
-            .trgt(ALARM_COMPARATOR)
+            .trgt(comparator)
             .hi()
             .write(|w| unsafe { w.bits((target >> 32) as u32) });
+        systimer.comp_load(comparator).write(|w| w.load().set_bit());
         systimer
-            .comp_load(ALARM_COMPARATOR)
-            .write(|w| w.load().set_bit());
-        systimer.conf().modify(|_, w| w.target0_work_en().set_bit());
+            .conf()
+            .modify(|r, w| unsafe { w.bits(r.bits() | target_work_en(comparator)) });
+        SYSTIMER_LOCK.store(false, Ordering::Release);
         scars_arch_xtensa::restore_interrupts(level);
     }
 }
@@ -592,15 +679,26 @@ extern "C" fn kernel_trap_handler(
                 if lines & 1 << SOFTWARE_LINE != 0 {
                     scars_arch_xtensa::clear_lines(1 << SOFTWARE_LINE);
                 }
-                // The comparator's alarm is level-type: it holds the line
-                // asserted until acknowledged at the source (TRM
-                // §11.4.4), which this path does before requesting the
-                // kernel alarm.
-                let systimer = Esp32S3::systimer();
-                if lines & 1 << KERNEL_LINE != 0 && systimer.int_st().read().target0().bit_is_set()
-                {
-                    systimer.int_clr().write(|w| w.target0().clear_bit_by_one());
-                    scars_arch_xtensa::request_alarm();
+                if lines & 1 << KERNEL_LINE != 0 {
+                    let core = core_id();
+                    // The comparator's alarm is level-type: it holds the
+                    // line asserted until acknowledged at the source (TRM
+                    // §11.4.4), which this path does before requesting
+                    // the kernel alarm.
+                    let systimer = Esp32S3::systimer();
+                    if systimer.int_st().read().bits() & 1 << core != 0 {
+                        systimer.int_clr().write(|w| w.bits(1 << core));
+                        scars_arch_xtensa::request_alarm();
+                    }
+                    // The doorbell: the other core queued work for this
+                    // one, or, on core 0, handed over its exit.
+                    if multicore::rung(core) {
+                        multicore::clear(core);
+                        if core == 0 {
+                            multicore::exit_if_requested();
+                        }
+                        scars_arch_xtensa::request_service_call();
+                    }
                 }
             }
             let priority = level as usize - 1;

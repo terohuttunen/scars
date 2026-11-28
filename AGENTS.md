@@ -264,7 +264,7 @@ The system uses trait-based HAL with the following key traits in `scars-khal/src
 Platform implementations:
 - `khal/scars-khal-e310x/`: RISC-V E310x (`e310x-qemu`)
 - `khal/scars-khal-esp32c6/`: ESP32-C6
-- `khal/scars-khal-esp32s3/`: ESP32-S3, core 0
+- `khal/scars-khal-esp32s3/`: ESP32-S3, both cores
 - `khal/scars-khal-nrf52840/`: nRF52840
 - `khal/scars-khal-stm32f0/`: STM32F0
 - `khal/scars-khal-stm32f1/`: STM32F1

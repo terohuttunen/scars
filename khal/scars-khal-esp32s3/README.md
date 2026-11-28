@@ -1,17 +1,18 @@
 # scars-khal-esp32s3
 
-The SCARS kernel HAL (KHAL) for the ESP32-S3's PRO CPU, core 0, an
-Xtensa LX7, built on `scars-arch-xtensa`. The `esp32s3` board runs it
-(`khal-esp32s3` in the `scars` crate). The APP CPU, core 1, stays held
-in reset as the bootloader leaves it.
+The SCARS kernel HAL (KHAL) for the ESP32-S3's two Xtensa LX7 cores, the
+PRO CPU, core 0, and the APP CPU, core 1, each under its own scheduler,
+built on `scars-arch-xtensa`. The `esp32s3` board runs it (`khal-esp32s3`
+in the `scars` crate, which enables `multi-core`).
 
 ## Kernel resources
 
 | Resource | Use |
 | --- | --- |
-| SYSTIMER counter unit 0 | The monotonic clock, 52-bit |
-| SYSTIMER comparator 0 | The kernel alarm, in target (one-shot) mode on unit 0 |
-| CPU line 0 (`KERNEL_LINE`) | Level 1, fed by `SYSTIMER_TARGET0_INT` through the interrupt matrix. The source is listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
+| SYSTIMER counter unit 0 | The monotonic clock of both cores, 52-bit |
+| SYSTIMER comparators 0 and 1 | The kernel alarms of cores 0 and 1, in target (one-shot) mode on unit 0 |
+| `FROM_CPU_INTR2` and `FROM_CPU_INTR3` | The doorbells of cores 0 and 1, which the other core rings for a service call |
+| CPU line 0 (`KERNEL_LINE`) | Level 1, on each core fed by its alarm (`SYSTIMER_TARGET0_INT` or `SYSTIMER_TARGET1_INT`) and its doorbell through the interrupt matrix. The four sources are listed in `KERNEL_INTERRUPTS`: attaching a handler to one raises `RuntimeError::InterruptReserved` |
 | CPU lines 1, 19 and 23 (`PRIORITY_LINES`) | Levels 1, 2 and 3: the lines of interrupt priorities 0, 1 and 2 |
 | CPU line 7 | The level-1 software interrupt, which delivers a thread's request of the service call |
 | CPU line 16 | Internal; the matrix routes a disabled source there, which disconnects it |
@@ -20,7 +21,8 @@ in reset as the bootloader leaves it.
 | `THREADPTR` | The running thread's frame; zero inside a trap and before the first thread |
 | `VECBASE` | `_scars_vector_table` in `scars-arch-xtensa`, at the start of `.text` |
 | `CPENABLE` | The FPU, enabled at entry; every trap frame saves its registers |
-| ISR stack | 8 KiB at the bottom of `.bss`, for traps from a thread, the traps that nest in them, and startup |
+| ISR stacks | 8 KiB per core at the bottom of `.bss`, for traps from a thread, the traps that nest in them, and the core's startup |
+| Global lock | `OWNER`, claimed by compare-exchange (`S32C1I`) in internal SRAM, re-entrant on the holding core |
 | Watchdogs | Turned off by the first instructions of `_start`: the RTC watchdog and both timer-group watchdogs disabled, the super watchdog fed by hardware |
 | Caches | Configured by `_start` through the ROM: a 16 KiB instruction cache in the lower half of internal SRAM 0, a 32 KiB data cache at the top of internal SRAM 2, 8 ways and 32-byte lines each |
 | App descriptor | `esp_app_desc`, the descriptor the second-stage bootloader checks |
@@ -30,30 +32,52 @@ in reset as the bootloader leaves it.
 The service call is work, not an interrupt of its own: it runs as the
 outermost trap returns to a thread at INTLEVEL 0. A thread that requests
 it pends the software interrupt, which traps once the thread's INTLEVEL
-drops to 0. The CCOMPARE timers of the core are not used.
+drops to 0. A request for the other core rings that core's doorbell,
+whose trap requests the service call there. The CCOMPARE timers of the
+cores are not used.
+
+## Cores
+
+Core 0's `init` sets up its own interrupts and launches core 1: it
+stores `_start_core1` as the ROM's APP CPU boot address with
+`ets_set_appcpu_boot_addr` and releases core 1 from software stall,
+clock gating and reset. Core 1 enters `_start_core1` from the ROM, from
+flash, with the instruction cache core 0 configured; it clears the boot
+address, sets up its own interrupts and starts its kernel. Its
+`start_first_thread` reports it alive, and core 0's `init`, which waits
+for that, then starts core 0's kernel: cross-core operations target a
+published scheduler.
+
+The debugger services the semihosting of core 0 alone. An exit, abort
+or fault on core 1 hands its code to core 0 through core 0's doorbell,
+and core 1 parks; core 0's doorbell trap exits with the code.
 
 ## Clock and alarm
 
 SYSTIMER unit 0 counts at `TIMER_FREQ_HZ`, the `SYSTIMER_FREQ_HZ` the
 build sets, 16 MHz: the crystal's 40 MHz divided by 2.5. It counts on
-while core 1 is held. `clock_ticks` latches the counter, waits for the
-latch, reads the two halves and the low half again, and repeats on a
-change of the low half. The counter is 52-bit and wraps after 2^52
-ticks, about 8.9 years.
+while a core is stalled. `clock_ticks` latches the counter, waits for
+the latch, reads the two halves and the low half again, and repeats on a
+change of the low half, which a latch the other core triggers between
+the reads also makes. The counter is 52-bit and wraps after 2^52 ticks,
+about 8.9 years.
 
-`set_wakeup` holds a target past the counter's last tick, `2^52 - 1`, at
-that tick. It stops comparator 0, clears its raised alarm, loads the
-target and starts it again. The alarm is level-triggered; its trap
-clears it at the SYSTIMER and requests the kernel alarm, which runs with
-the service call.
+`set_wakeup` loads the calling core's comparator, and holds a target past
+the counter's last tick, `2^52 - 1`, at that tick. It stops the
+comparator, clears its raised alarm, loads the target and starts it
+again, under `SYSTIMER_LOCK`: `SYSTIMER_CONF` holds both cores'
+comparator enables. The alarm is level-triggered; its trap clears it at
+the SYSTIMER and requests the kernel alarm, which runs with the service
+call.
 
 ## Interrupts and priorities
 
 A SCARS interrupt number is a peripheral interrupt source, 0 to 98. The
 CPU lines' levels are fixed in the core, so each interrupt priority has
 a line of its own, and the matrix routes an enabled source to its
-priority's line. `init` disconnects every source and enables the kernel's
-lines alone, which drops the boot ROM's mappings.
+priority's line, on the core that enables it: each core has its own map
+registers. Each core's startup disconnects every source and enables the
+kernel's lines alone, which drops the boot ROM's mappings.
 
 SCARS priority `p` runs at Xtensa level `p + 1`, for `p` from 0 to
 `MAX_INTERRUPT_PRIORITY`, 2. Levels 4 and 5 sit above EXCMLEVEL, 3,
@@ -90,13 +114,13 @@ handler resumes at its own threshold.
 - **Exit.** With no debugger attached, an exit, abort or fault parks the
   core with interrupts masked, where the next debugger connection finds
   it.
-- **Cores.** Core 0 alone runs the kernel; `NUM_CORES` is 1.
 - **Thread stacks.** `MIN_STACK_SIZE` is 0: `Context::init` writes the
   initial state into the context and nothing to the stack. A trap spills
   the thread's register windows to its stack, which windowed frames grow
   by up to 48 bytes each. Stacks are 16-byte aligned.
-- **Interrupt stack.** The ISR stack is 8 KiB (`ISR_STACK_SIZE` in
-  `default.lds`), with no overflow check.
+- **Interrupt stacks.** Each core's ISR stack is 8 KiB
+  (`ISR_STACK_SIZE` and `CORE1_ISR_STACK_SIZE` in `default.lds`), with no
+  overflow check.
 - **Code size.** `.text` and its literals share one flash-mapped
   segment, and every `l32r` reaches back at most 256 KiB to its literal.
 
@@ -138,7 +162,8 @@ past the 16 KiB the instruction cache takes.
   includes `scars.x`, `memory.x` and `defmt.x`) on
   `xtensa-esp32s3-none-elf`.
 - **`[env]`.** `SYSTIMER_FREQ_HZ`, the SYSTIMER's tick rate, 16 MHz when
-  unset; `SYSTIMER_TARGET0_SOURCE`, the matrix source number of
-  comparator 0's interrupt, 57 when unset.
+  unset; `SYSTIMER_TARGET0_SOURCE` and `SYSTIMER_TARGET1_SOURCE`, the
+  matrix source numbers of comparators 0 and 1's interrupts, 57 and 58
+  when unset.
 - **Runner.** probe-rs with `--chip esp32s3`, over the chip's built-in
   USB-Serial-JTAG.
