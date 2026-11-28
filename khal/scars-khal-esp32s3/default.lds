@@ -36,12 +36,18 @@ SECTIONS
     . = ALIGN(4);
   } >drom :rodata
 
-  # The startup code, in SRAM: the bootloader leaves the instruction cache
+  # Code in SRAM, which instruction fetches reach without the cache: the
+  # vector table, which opens it at VECBASE's 1 KiB aligned base, the trap
+  # entry and exit every interrupt and window exception runs, and the
+  # startup code. The bootloader leaves the instruction cache
   # unconfigured, and a fetch through it returns no code until
-  # `rom_config_instruction_cache_mode` has run. Its literals go ahead of
-  # it. Placed ahead of `.text`, whose patterns would take its literals.
-  .iram_text : ALIGN(4) {
-    *(.literal.iram0.text .literal.iram0.text.* .iram0.literal .iram0.literal.*)
+  # `rom_config_instruction_cache_mode` has run. Every `l32r` loads a
+  # literal at a lower address, so the literals go ahead of the code.
+  # Placed ahead of `.text`, whose patterns would take these literals.
+  .iram_text : ALIGN(1024) {
+    KEEP(*(.scars_vectors))
+    *(.literal.scars_trap .scars_trap.literal .literal.iram0.text .literal.iram0.text.* .iram0.literal .iram0.literal.*)
+    *(.scars_trap)
     *(.iram0.text .iram0.text.*)
     . = ALIGN(4);
   } >iram :iram
@@ -49,12 +55,9 @@ SECTIONS
   # Second mapped segment. The instruction and data cache buses share the
   # flash MMU's entries, indexed by the 64 KiB page's offset from each
   # bus's base, so `.text` starts on the first page past the ones
-  # `.rodata` maps. The vector table opens it: VECBASE keeps a 1 KiB
-  # aligned base. Every `l32r` loads a literal at a lower address, so the
-  # literals go ahead of the code.
+  # `.rodata` maps. The literals go ahead of the code.
   .text 0x42000000 + ALIGN(_rodata_end - 0x3C000000, 0x10000) : {
     PROVIDE(_text_start = .);
-    KEEP(*(.scars_vectors))
     *(.literal .literal.*)
     *(.text .text.*)
     PROVIDE(_text_end = .);

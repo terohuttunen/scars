@@ -19,7 +19,7 @@ in the `scars` crate, which enables `multi-core`).
 | Interrupt matrix | Routes peripheral sources to CPU lines |
 | `PS.INTLEVEL` | The interrupt threshold, the local lock, and the masking `set_wakeup` holds outside its count |
 | `THREADPTR` | The running thread's frame; zero inside a trap and before the first thread |
-| `VECBASE` | `_scars_vector_table` in `scars-arch-xtensa`, at the start of `.text` |
+| `VECBASE` | `_scars_vector_table` in `scars-arch-xtensa`, at the start of `.iram_text` |
 | `CPENABLE` | The FPU, enabled at entry; every trap frame saves its registers |
 | ISR stacks | 8 KiB per core at the bottom of `.bss`, for traps from a thread, the traps that nest in them, and the core's startup |
 | Global lock | `OWNER`, claimed by compare-exchange (`S32C1I`) in internal SRAM, re-entrant on the holding core |
@@ -129,8 +129,8 @@ handler resumes at its own threshold.
 | Region | Origin | Length | Holds |
 | --- | --- | --- | --- |
 | `drom` | `0x3C000020` | `0x3FFFE0` | `.rodata`, read through the data cache |
-| `irom` | `0x42000000` | `0x400000` | the vector table, literals and `.text`, executed in place through the instruction cache |
-| `iram` | `0x40374000` | `0x4000` | `.iram_text`: `_start`, from `start.S`, and its literals |
+| `irom` | `0x42000000` | `0x400000` | `.text` and its literals, executed in place through the instruction cache |
+| `iram` | `0x40374000` | `0x4000` | `.iram_text`: the vector table, the trap entry and exit (`.scars_vectors`, `.scars_trap`), `_start`, and their literals |
 | `dram` | `0x3FC88000` | `0x65710` | `.data`, `.bss` with the ISR stacks, and the RTT buffer |
 
 The second-stage bootloader takes an image of two flash-mapped segments:
@@ -146,6 +146,9 @@ The bootloader runs from SRAM and leaves the instruction cache
 unconfigured: a fetch from `irom` returns zeros, an illegal instruction,
 until `rom_config_instruction_cache_mode` runs. `_start` runs from `iram`
 for that reason, and calls into flash once the caches are configured.
+The vectors and the trap entry and exit, which every interrupt and window
+exception runs, sit in `iram` too: their fetches take no cache miss. The
+trap entry reaches the kernel's handler in flash through `callx4`.
 `iram` is the upper half of internal SRAM 0, on the instruction bus alone,
 past the 16 KiB the instruction cache takes.
 

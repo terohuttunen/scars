@@ -230,13 +230,18 @@
 	movi	a7, \level
 	l32i	a8, a2, F_EXCCAUSE
 	mov		a9, a3
-	call4	kernel_trap_handler
+	# The handler may sit past `call4`'s reach.
+	movi	a11, kernel_trap_handler
+	callx4	a11
 	j		_scars_trap_exit
 .endm
 
 # ------------------------------------------------------------------------
 # Vector table, at VECBASE. Each vector saves a0 in its level's EXCSAVE
-# and jumps to its handler.
+# and jumps to its handler. `.scars_vectors` and `.scars_trap`, the code
+# every trap and window exception runs, are placed by the platform's
+# linker script, with `.scars_trap`'s literals ahead of it and within
+# `j`'s reach of the vectors.
 
 .section .scars_vectors, "ax"
 .global _scars_vector_table
@@ -367,7 +372,7 @@ _DoubleExceptionVector:
 # ------------------------------------------------------------------------
 # Handlers.
 
-.section .text.scars_trap, "ax"
+.section .scars_trap, "ax"
 .p2align 2
 
 # Level-1 interrupts and every exception but the window exceptions.
@@ -493,6 +498,9 @@ _scars_restore_frame:
 	l32i	a2, a2, F_A2
 	rfe
 
+.section .text.scars_thread, "ax"
+.p2align 2
+
 # `_scars_start_first_thread(frame)`: run the thread whose frame is
 # `frame`, the core's idle thread, from that frame. The caller's windows
 # are dropped: the core never returns to them.
@@ -503,7 +511,9 @@ _scars_start_first_thread:
 	wsr		a3, ps
 	rsync
 	wur		a2, threadptr
-	j		_scars_restore_frame
+	# `_scars_restore_frame` may sit past `j`'s reach.
+	movi	a0, _scars_restore_frame
+	jx		a0
 
 # Entry of every thread, from the frame `ContextInfo::init` writes: a2 is
 # the thread's main function, a3 its argument, a1 its stack top and a0
