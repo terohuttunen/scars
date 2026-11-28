@@ -15,6 +15,7 @@ members = [
     "scars-arch-riscv",
     "scars-arch-cortex-m",
     "scars-arch-cortex-m0",
+    "scars-arch-xtensa",
     "scars-test",
     "scars-bench",
     "scars-macros",
