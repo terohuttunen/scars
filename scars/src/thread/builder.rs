@@ -178,6 +178,6 @@ impl ThreadHandle {
     }
 
     pub fn get_ref(&self) -> ThreadRef {
-        unsafe { ThreadRef::from_ptr(self.raw() as *const _) }
+        ThreadRef::new(self.raw())
     }
 }

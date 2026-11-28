@@ -38,9 +38,9 @@ pub struct RawThreadExecutor {
     /// The queues. The ready, sleep and finished lists are `thread`'s
     /// alone.
     raw: RawExecutor,
-    /// The thread that polls the executor and receives its wakeups; set
-    /// by `init`.
-    thread: ThreadRef,
+    /// The thread that polls the executor and receives its wakeups;
+    /// `None` until `init` binds it.
+    thread: Option<ThreadRef>,
 }
 
 #[allow(dead_code)]
@@ -48,7 +48,7 @@ impl RawThreadExecutor {
     const fn new() -> Self {
         Self {
             raw: RawExecutor::new(&Self::EXECUTOR_VTABLE),
-            thread: ThreadRef::dangling(),
+            thread: None,
         }
     }
 
@@ -64,7 +64,7 @@ impl RawThreadExecutor {
         // SAFETY: `this` is valid for writes and nothing references the
         // executor; `raw` is built with this type's vtable.
         unsafe {
-            (&raw mut (*this).thread).write(thread);
+            (&raw mut (*this).thread).write(Some(thread));
             RawExecutor::init(&raw mut (*this).raw, this as *const ());
         }
     }
@@ -127,15 +127,24 @@ impl RawThreadExecutor {
         }
     }
 
+    /// The thread `init` bound. Raises
+    /// `KernelPanic::ExecutorThreadUnbound` ahead of `init`.
+    fn thread(&self) -> ThreadRef {
+        match self.thread {
+            Some(thread) => thread,
+            None => kernel_panic(&KernelPanic::ExecutorThreadUnbound),
+        }
+    }
+
     /// Whether `thread` is the one that drives this executor.
     fn owns(&self, thread: Pin<&'static crate::thread::RawThread>) -> bool {
-        ThreadRef::new(thread.get_ref()) == self.thread
+        self.thread == Some(ThreadRef::new(thread.get_ref()))
     }
 
     /// Queue `task` for the next poll cycle and wake `thread`. Any context.
     fn resume_task(&'static self, task: Pin<&RawTask>) {
         self.raw.resume_task(task);
-        self.thread.send_events(EXECUTOR_WAKEUP_EVENT);
+        self.thread().send_events(EXECUTOR_WAKEUP_EVENT);
     }
 
     /// Park `task` until `deadline`; see [`RawExecutor::task_sleep_until`].
@@ -148,12 +157,12 @@ impl RawThreadExecutor {
     fn resume_pending_tasks(&'static self, notify_executor: bool) {
         let task_became_ready = self.raw.resume_pending_tasks();
         if task_became_ready & notify_executor {
-            self.thread.send_events(EXECUTOR_WAKEUP_EVENT);
+            self.thread().send_events(EXECUTOR_WAKEUP_EVENT);
         }
     }
 
     pub fn priority(&self) -> Priority {
-        self.thread.base_priority()
+        self.thread().base_priority()
     }
 
     pub(crate) fn as_raw(&'static self) -> &'static RawExecutor {
@@ -191,7 +200,7 @@ impl RawThreadExecutor {
     unsafe fn vt_notify(owner: *const ()) {
         // SAFETY: the caller's guarantee.
         let this = unsafe { Self::from_owner(owner) };
-        this.thread.send_events(EXECUTOR_WAKEUP_EVENT);
+        this.thread().send_events(EXECUTOR_WAKEUP_EVENT);
     }
 
     /// # Safety
@@ -199,7 +208,7 @@ impl RawThreadExecutor {
     unsafe fn vt_priority(owner: *const ()) -> Priority {
         // SAFETY: the caller's guarantee.
         let this = unsafe { Self::from_owner(owner) };
-        this.thread.base_priority()
+        this.thread().base_priority()
     }
 
     /// # Safety

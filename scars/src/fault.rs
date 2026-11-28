@@ -123,6 +123,10 @@ pub enum KernelPanic {
     /// A `Notify` dropped with a waiter queued on its wait queue. The
     /// waiter's entry points into the queue.
     WaitQueueDropped = 14,
+
+    /// A thread executor's thread read before `init` bound it. Only
+    /// `ThreadExecutor::init` hands out the executor.
+    ExecutorThreadUnbound = 15,
 }
 
 /// A misuse of the kernel API by the application, raised in the context
