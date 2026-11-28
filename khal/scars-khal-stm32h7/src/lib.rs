@@ -435,19 +435,18 @@ impl AlarmClockController for STM32H7 {
     /// The priority `init` gives TIM2, the alarm's line.
     const ALARM_PRIORITY: u8 = 0;
 
+    /// Reads TIM3, TIM2 and TIM3 again, repeated on a TIM3 change; an
+    /// unchanged TIM3 places TIM2's count in its window. Correct for any
+    /// preemption between the reads and any length of interrupt masking.
     #[inline(always)]
     fn clock_ticks() -> u64 {
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
         loop {
             let high = tim3.cnt().read().bits();
             let low = tim2.cnt().read().bits();
             let new_high = tim3.cnt().read().bits();
             if new_high == high {
-                // SAFETY: pairs with the acquisition above.
-                unsafe { Self::release_local_lock() };
                 return ((high as u64) << 32) + low as u64;
             }
         }
@@ -455,8 +454,10 @@ impl AlarmClockController for STM32H7 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
+        // Interrupts masked against the TIM2 interrupt's clear of its status
+        // and read of TIM3 CCR1, outside the local lock's count: the section
+        // releases every local lock it takes.
+        let was_enabled = nvic::mask_interrupts();
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         let tim3 = unsafe { &*pac::TIM3::ptr() };
         match at {
@@ -488,8 +489,7 @@ impl AlarmClockController for STM32H7 {
                 }
             }
         }
-        // SAFETY: pairs with the acquisition above.
-        unsafe { Self::release_local_lock() };
+        nvic::restore_interrupts(was_enabled);
     }
 }
 

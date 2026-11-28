@@ -16,7 +16,7 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | The interrupt threshold |
-| PRIMASK | The local lock |
+| PRIMASK | The local lock, and the masking `set_wakeup` holds outside its count |
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |

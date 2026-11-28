@@ -17,7 +17,7 @@ turns on `khal-stm32h7` and selects the chip's PAC.
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0 |
 | BASEPRI | The interrupt threshold |
-| PRIMASK | The local lock |
+| PRIMASK | The local lock, and the masking `set_wakeup` holds outside its count |
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; `init` disables these handlers, and the core enables them with the trap on division by zero (CCR's `DIV_0_TRP`) when it starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; `init` stops SysTick |
@@ -34,8 +34,8 @@ TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz unless the build sets it,
 prescaled from the APB1 timer clock (200 MHz on the default clock tree). TIM2's update event is its trigger output, which the H7
 trigger map routes to TIM3's ITR1, and TIM3 counts it in external clock
 mode 1: the two form a 48-bit counter in hardware. `clock_ticks` reads
-TIM3, TIM2 and TIM3 again, under the local lock, and repeats on a TIM3
-change. The clock wraps to 0 after 2^48 ticks, about 8.9 years.
+TIM3, TIM2 and TIM3 again, and repeats on a TIM3 change. The clock wraps
+to 0 after 2^48 ticks, about 8.9 years.
 
 `set_wakeup` holds a target past the counter's last tick, `2^48 - 1`, at
 that tick, and writes the target's low word to TIM2 CCR1 and bits 32 to

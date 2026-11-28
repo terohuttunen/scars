@@ -312,8 +312,11 @@ impl AlarmClockController for E310x {
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
         let at = at.unwrap_or(u64::MAX);
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
+        // Interrupts masked against the machine timer trap's write of
+        // `mtimecmph`, outside the local lock's count: the section
+        // releases every local lock it takes, and requests no service
+        // call for a release to deliver.
+        let was_enabled = scars_arch_riscv::mask_interrupts();
         // First set high-word to maximum value to prevent triggering the timer
         // with old high-word and new low-word.
         Self::instance()
@@ -330,8 +333,7 @@ impl AlarmClockController for E310x {
             .clint
             .mtimecmph
             .write(|w| unsafe { w.bits((at >> 32) as u32) });
-        // SAFETY: pairs with the acquisition above.
-        unsafe { Self::release_local_lock() };
+        scars_arch_riscv::restore_interrupts(was_enabled);
     }
 }
 

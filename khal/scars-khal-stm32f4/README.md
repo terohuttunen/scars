@@ -16,7 +16,7 @@ STM32F429ZI (`chip-stm32f429`), the `nucleo-f446ze` board on an STM32F446ZE
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | The interrupt threshold |
-| PRIMASK | The local lock |
+| PRIMASK | The local lock, and the masking `set_wakeup` holds outside its count |
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
@@ -32,8 +32,8 @@ PAC's `Peripherals::take` run under it with interrupts masked.
 TIM2 counts at `TIMER_FREQ_HZ`, 10 MHz unless the build sets it,
 prescaled from the APB1 timer clock (90 MHz on the default clock tree). TIM2's update event is its trigger output, which TIM5 counts
 in external clock mode 1, so the two form a 64-bit counter in hardware.
-`clock_ticks` reads TIM5, TIM2 and TIM5 again, under the local lock, and
-repeats on a TIM5 change. The clock wraps after 2^64 ticks.
+`clock_ticks` reads TIM5, TIM2 and TIM5 again, and repeats on a TIM5
+change. The clock wraps after 2^64 ticks.
 
 `set_wakeup` writes the target's low word to TIM2 CCR1 and its high word
 to TIM5 CCR1. A TIM2 match raises the TIM2 interrupt, whose handler

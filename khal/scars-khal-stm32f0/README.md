@@ -14,7 +14,7 @@ in the `scars` crate).
 | TIM2 interrupt line | The kernel alarm, at SCARS priority 0. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
 | PendSV | The service call, at the lowest hardware priority |
 | SVCall | Syscalls, at the lowest hardware priority |
-| PRIMASK | The interrupt threshold and the local lock |
+| PRIMASK | The interrupt threshold, the local lock, and the masking `set_wakeup` holds outside the lock's count |
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked |
 | SysTick, NMI | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |

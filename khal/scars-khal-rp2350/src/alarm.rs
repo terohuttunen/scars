@@ -18,7 +18,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use scars_khal::{AlarmClockController, InterruptController};
+use scars_khal::AlarmClockController;
 
 use crate::{RP2350, pac, sio_cpuid};
 
@@ -88,8 +88,10 @@ impl AlarmClockController for RP2350 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
+        // Interrupts masked against this core's `handle_alarm`, which writes
+        // ALARM_<core> and the core's targets, outside the local lock's
+        // count: the section releases every local lock it takes.
+        let was_enabled = scars_arch_cortex_m::nvic::mask_interrupts();
         let timer = unsafe { &*pac::TIMER0::ptr() };
         // Pick the per-core alarm slot. Each core owns one alarm
         // (ALARM_<cpuid>) and one IRQ (TIMER0_IRQ_<cpuid>); INTE
@@ -135,8 +137,7 @@ impl AlarmClockController for RP2350 {
                 }
             }
         }
-        // SAFETY: pairs with the acquisition above.
-        unsafe { Self::release_local_lock() };
+        scars_arch_cortex_m::nvic::restore_interrupts(was_enabled);
     }
 }
 

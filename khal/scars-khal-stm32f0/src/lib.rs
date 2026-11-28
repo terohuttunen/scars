@@ -271,8 +271,11 @@ impl AlarmClockController for STM32F0 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
+        // Interrupts masked against the TIM2 interrupt's clear of CC1IF and
+        // read of `WAKEUP_TARGET`, outside the local lock's count: the
+        // section releases every local lock it takes and sets no threshold,
+        // which shares PRIMASK.
+        let was_enabled = nvic::mask_interrupts();
         let tim2 = unsafe { &*pac::TIM2::ptr() };
         match at {
             None => {
@@ -297,8 +300,7 @@ impl AlarmClockController for STM32F0 {
                 }
             }
         }
-        // SAFETY: pairs with the acquisition above.
-        unsafe { Self::release_local_lock() };
+        nvic::restore_interrupts(was_enabled);
     }
 }
 

@@ -549,8 +549,11 @@ impl AlarmClockController for Esp32C6 {
         // Saturate rather than truncate: `u64::MAX` would keep only
         // the low 52 bits and fire almost immediately.
         let target = at.unwrap_or(u64::MAX).min(SYSTIMER_MAX_TICKS);
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
+        // Interrupts masked against the alarm trap's clear of the
+        // comparator's interrupt, outside the local lock's count: the
+        // section releases every local lock it takes, and requests no
+        // service call for a release to deliver.
+        let was_enabled = scars_arch_riscv::mask_interrupts();
         let systimer = Self::systimer();
         systimer
             .conf()
@@ -570,8 +573,7 @@ impl AlarmClockController for Esp32C6 {
             .comp_load(ALARM_COMPARATOR)
             .write(|w| w.load().set_bit());
         systimer.conf().modify(|_, w| w.target0_work_en().set_bit());
-        // SAFETY: pairs with the acquisition above.
-        unsafe { Self::release_local_lock() };
+        scars_arch_riscv::restore_interrupts(was_enabled);
     }
 }
 

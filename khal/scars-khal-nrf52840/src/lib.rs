@@ -361,23 +361,24 @@ const fn ticks(halves: u32, count: u32) -> u64 {
 }
 
 /// Read the 63-bit monotonic tick: capture TIMER2's half-wrap count, then
-/// TIMER1's count, under the local lock. The local lock holds the two
-/// captures a few cycles apart, so TIMER2 trails TIMER1 by at most the
-/// one half-wrap event in flight through PPI, which `ticks` places.
-/// Correct for any length of interrupt masking.
+/// TIMER1's count, with interrupts masked outside the local lock's
+/// count. The mask holds the two captures a few cycles apart, so TIMER2
+/// trails TIMER1 by at most the one half-wrap event in flight through
+/// PPI, which `ticks` places. Correct for any length of interrupt
+/// masking.
 #[inline(always)]
 fn read_ticks() -> u64 {
     // SAFETY: the TIMERs' fixed addresses; the captures write CC[1] of
     // TIMER1 and CC[0] of TIMER2, which `read_ticks` alone reads.
     let (timer1, timer2) = unsafe { (&*pac::TIMER1::ptr(), &*pac::TIMER2::ptr()) };
-    // SAFETY: paired with the release below, on this core.
-    unsafe { NRF52840::acquire_local_lock() };
+    // Interrupts masked against a preemption between the captures; the
+    // section takes no local lock.
+    let was_enabled = nvic::mask_interrupts();
     timer2.tasks_capture[0].write(|w| unsafe { w.bits(1) });
     let halves = timer2.cc[0].read().bits();
     timer1.tasks_capture[1].write(|w| unsafe { w.bits(1) });
     let count = timer1.cc[1].read().bits();
-    // SAFETY: pairs with the acquisition above.
-    unsafe { NRF52840::release_local_lock() };
+    nvic::restore_interrupts(was_enabled);
     ticks(halves, count)
 }
 
@@ -393,9 +394,11 @@ impl AlarmClockController for NRF52840 {
 
     #[inline(always)]
     fn set_wakeup(at: Option<u64>) {
-        // SAFETY: paired with the release below, on this core.
-        unsafe { Self::acquire_local_lock() };
-        // SAFETY: TIMER1's fixed address; under the local lock, against
+        // Interrupts masked against the TIMER1 interrupt's clear of
+        // COMPARE[0] and read of `WAKEUP_TARGET`, outside the local lock's
+        // count: the section releases every local lock it takes.
+        let was_enabled = nvic::mask_interrupts();
+        // SAFETY: TIMER1's fixed address; with interrupts masked, against
         // the TIMER1 interrupt's clear of COMPARE[0].
         let timer1 = unsafe { &*pac::TIMER1::ptr() };
         match at {
@@ -426,8 +429,7 @@ impl AlarmClockController for NRF52840 {
                 }
             }
         }
-        // SAFETY: pairs with the acquisition above.
-        unsafe { Self::release_local_lock() };
+        nvic::restore_interrupts(was_enabled);
     }
 }
 

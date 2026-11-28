@@ -13,7 +13,7 @@ RV32IMAC hart, built on `scars-arch-riscv`. The `esp32c6` board runs it
 | CPU interrupt line 1 (`ALARM_CPU_INT`) | The alarm's line, at SCARS priority 0, fed by `SYSTIMER_TARGET0_INTR` through the interrupt matrix. Listed in `KERNEL_INTERRUPTS`: attaching a handler to it raises `RuntimeError::InterruptReserved` |
 | CPU interrupt controller (`PLIC_MX`) | Line enables, priorities and the threshold |
 | Interrupt matrix | Routes peripheral sources to CPU lines |
-| `mstatus.MIE` | The local lock |
+| `mstatus.MIE` | The local lock, and the masking `set_wakeup` holds outside its count |
 | `mscratch` | The running thread's context; zero inside a trap and before the first thread |
 | `mtvec` | `_trap_vector_table` in `start.S`: 32 entries, each a jump to `scars-arch-riscv`'s `_trap_vector`, at the 256-byte-aligned base the core's vectored mode takes |
 | ISR stack | 4 KiB at the bottom of `.bss`, for traps from a thread and the traps that nest in them |

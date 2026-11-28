@@ -20,7 +20,7 @@ handlers and event handlers.
 | PendSV | Each core's service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | Each core's interrupt threshold |
-| PRIMASK | Each core's local lock |
+| PRIMASK | Each core's local lock, and the masking `set_wakeup` holds outside its count |
 | `ACTLR.EXTEXCLALL` | Set on both cores: exclusive accesses consult the global exclusive monitor (see Locks) |
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |

@@ -15,7 +15,7 @@ DK (`chip-nrf52840`, which turns on `khal-nrf52840` in the `scars` crate).
 | PendSV | The service call, at the lowest hardware priority (`0xFF`) |
 | SVCall | Syscalls, at hardware priority 0, its reset value |
 | BASEPRI | The interrupt threshold |
-| PRIMASK | The local lock |
+| PRIMASK | The local lock, and the masking `clock_ticks` and `set_wakeup` hold outside its count |
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
@@ -41,7 +41,7 @@ count puts TIMER1 in the lower half of its range, an odd one in the upper
 half. Together they form a 63-bit counter, which wraps to 0 after 2^63
 ticks.
 
-`clock_ticks` captures TIMER2, then TIMER1, under the local lock. The
+`clock_ticks` captures TIMER2, then TIMER1, with interrupts masked. The
 half-wrap count is `halves`, TIMER1's count `count`, and the tick
 `halves × 2^31 + (count XOR (halves & 1) × 2^31)`. TIMER2 counts a
 half-wrap through PPI cycles after TIMER1 steps past it. A pair of

@@ -13,7 +13,7 @@ machine (`khal-e310x` in the `scars` crate).
 | `mie.MTIE` | Masks the kernel alarm while the threshold is set |
 | PLIC | Interrupt enables, priorities, threshold, claim and complete for hart 0 |
 | `mie.MEIE` | Machine external interrupts, set at `init` |
-| `mstatus.MIE` | The local lock |
+| `mstatus.MIE` | The local lock, and the masking `set_wakeup` holds outside its count |
 | `mscratch` | The running thread's context; zero inside a trap and before the first thread |
 | `mtvec` | `_trap_vector`, the trap entry of `scars-arch-riscv` |
 | ISR stack | 4 KiB at the bottom of `.bss`, for traps from a thread and the traps that nest in them |
