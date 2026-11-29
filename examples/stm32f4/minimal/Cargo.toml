@@ -2,6 +2,7 @@
 name = "minimal"
 version = "0.1.0"
 edition = "2024"
+publish = false
 
 [dependencies]
 # default-features = false so the board can pick whether `scars`'s `threads`

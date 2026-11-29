@@ -2,6 +2,7 @@
 name = "timers"
 version = "0.1.0"
 edition = "2024"
+publish = false
 
 [dependencies]
 # default-features = false: an event-handler-only build, so the image

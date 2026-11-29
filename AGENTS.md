@@ -183,6 +183,7 @@ Examples live under `examples/<board-family>/<slug>/`. The crate's
 --example <slug>` resolves the slug to that crate. To avoid stale state, also
 ensure `examples_dir` in the relevant `boards/<name>.toml` points at the right
 family directory.
+An example sets `publish = false` in its `[package]`.
 
 ## Architecture
 
@@ -429,8 +430,9 @@ version and the path (`scars-khal.workspace = true`). `scars-macros`
 and `scars-fault-macros` are pinned to the exact version (`=0.2.0`),
 since their expansions name items of the crates of the same release.
 A new crate inherits the shared fields and gets its own entry in
-`[workspace.dependencies]`. The examples and `xtask` are not released
-and keep their own versions.
+`[workspace.dependencies]`. `scars-bench`, the examples and `xtask`
+set `publish = false`; the examples and `xtask` keep their own
+versions.
 
 While the major version is 0, a release that breaks the public API of
 any crate raises the minor version; every other release raises the
