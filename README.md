@@ -1,4 +1,6 @@
-# SCARS
+<p align="center">
+  <img src="scars-logo.webp" alt="SCARS" width="660">
+</p>
 
 SCARS is a real-time operating system kernel in Rust for hard real-time
 applications. It schedules threads by fixed priority with preemption,
