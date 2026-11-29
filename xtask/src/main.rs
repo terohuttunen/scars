@@ -1,5 +1,6 @@
 mod cargo;
 mod manifest;
+mod publish;
 mod upload;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -127,6 +128,11 @@ enum Cmd {
     /// `[runner]` (`program = "cargo"`, `args = ["xtask", "upload", ...]`);
     /// cargo appends the ELF path.
     Upload(upload::Args),
+    /// Publish the workspace's crates to crates.io in dependency order.
+    ///
+    /// `--dry-run` packages every crate and builds each package,
+    /// uploading nothing.
+    Publish(publish::Args),
     /// Run `command`, and once it outlives `secs` seconds, kill it and
     /// exit with status 124. Otherwise exit with the command's status, or
     /// 1 when a signal ended it. `test` runs each test binary under it.
@@ -857,6 +863,7 @@ fn main() -> Result<()> {
         } => cmd_run(&sh, &root, &board, &example, release),
         Cmd::Flash { board, example } => cmd_flash(&sh, &root, &board, &example),
         Cmd::Upload(args) => upload::run(args),
+        Cmd::Publish(args) => publish::run(&sh, &root, args),
         Cmd::Timeout { secs, command } => cmd_timeout(secs, &command),
     }
 }

@@ -10,6 +10,12 @@ description = "SCARS RTOS kernel HAL for the ESP32-S3, both cores"
 keywords = ["rtos", "embedded", "hal", "esp32s3", "xtensa"]
 categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
 
+# docs.rs has no Xtensa toolchain, so its build of the crate fails;
+# `xtask publish` builds the crate for this target.
+[package.metadata.docs.rs]
+targets = ["xtensa-esp32s3-none-elf"]
+features = ["scars-khal/defmt"]
+
 [lib]
 bench = false
 doctest = false

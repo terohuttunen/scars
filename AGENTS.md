@@ -49,6 +49,12 @@ cargo xtask check --board sim --enable tracing
 # Run / flash an example
 cargo xtask run   --board stm32f429i-disco --example interrupt
 cargo xtask flash --board stm32f429i-disco --example interrupt
+
+# Package every published crate and build each package, uploading
+# nothing; publish them to crates.io; resume a publish at a crate
+cargo xtask publish --dry-run
+cargo xtask publish
+cargo xtask publish --from scars-khal-stm32f4
 ```
 
 Direct `cargo build/test --target=…` at the repo root is **not** supported:
@@ -447,6 +453,18 @@ patch version. A version bump edits `[workspace.package]` and every
 versioned entry of `[workspace.dependencies]`. `CHANGELOG.md` collects the
 changes under `## Unreleased` until a release replaces that heading
 with its version and date.
+
+`cargo xtask publish` uploads the published crates in dependency
+order, so `cargo publish` of each resolves the crates ahead of it from
+crates.io. Each crate builds with the target and features of its
+`[package.metadata.docs.rs]`, the host without a target, and with the
+toolchain the `[env]` of the boards on that target selects
+(`RUSTUP_TOOLCHAIN`, `CARGO_UNSTABLE_*`). A published crate that builds
+for one target, or only with a feature, names them there. `--dry-run`
+packages every crate in one `cargo package` and builds each package
+against the others' packages, uploading nothing; it names every crate
+whose package fails to build. A publish stops at the first crate that
+fails, and `--from <crate>` resumes it there.
 
 ## Documentation Style
 
