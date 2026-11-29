@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Synchronous mock kernel HAL for the SCARS RTOS unit tests"
 
 [lib]
 test = false

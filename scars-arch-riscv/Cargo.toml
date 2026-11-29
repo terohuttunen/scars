@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "RV32 support of the SCARS RTOS kernel HALs"
 
 [lib]
 test = false

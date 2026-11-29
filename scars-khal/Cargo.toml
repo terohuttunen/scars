@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Kernel hardware abstraction layer (KHAL) traits of the SCARS RTOS"
 
 [lib]
 test = false

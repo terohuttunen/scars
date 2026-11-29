@@ -6,6 +6,7 @@ edition.workspace = true
 build = "build.rs"
 license.workspace = true
 repository.workspace = true
+description = "SCARS RTOS kernel HAL for the ESP32-S3, both cores"
 
 [lib]
 bench = false

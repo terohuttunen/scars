@@ -6,6 +6,7 @@ edition.workspace = true
 build = "build.rs"
 license.workspace = true
 repository.workspace = true
+description = "SCARS RTOS kernel HAL for the RP2350, both Cortex-M33 cores"
 
 [lib]
 bench = false

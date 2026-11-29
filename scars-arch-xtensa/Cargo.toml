@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Xtensa LX7 support of the SCARS RTOS kernel HALs, with windowed registers"
 
 [lib]
 test = false

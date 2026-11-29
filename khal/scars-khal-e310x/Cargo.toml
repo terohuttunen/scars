@@ -6,6 +6,7 @@ edition.workspace = true
 build = "build.rs"
 license.workspace = true
 repository.workspace = true
+description = "SCARS RTOS kernel HAL for the SiFive E310"
 
 [lib]
 bench = false

@@ -6,6 +6,7 @@ edition.workspace = true
 build = "build.rs"
 license.workspace = true
 repository.workspace = true
+description = "SCARS RTOS kernel HAL for the STM32F429 and STM32F446"
 
 [lib]
 bench = false

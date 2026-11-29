@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "SCARS RTOS kernel HAL for the pthreads-based simulator on Linux x86-64"
 
 [lib]
 test = false
