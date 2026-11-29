@@ -438,6 +438,8 @@ A new crate inherits the shared fields and gets its own entry in
 `[workspace.dependencies]`. `scars-test`, `scars-bench`, the examples
 and `xtask` set `publish = false`; the examples and `xtask` keep their
 own versions.
+`scars` sets `links = "scars"`, so Cargo rejects a build graph with
+two versions of the kernel.
 
 While the major version is 0, a release that breaks the public API of
 any crate raises the minor version; every other release raises the

@@ -10,3 +10,4 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - All crates share one version, set in the workspace manifest.
 - The crates are licensed under `MIT OR Apache-2.0`, in SPDX syntax.
+- Cargo rejects a build graph with two versions of `scars` (`links = "scars"`).

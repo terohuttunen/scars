@@ -9,6 +9,10 @@ description = "RTOS for hard real-time applications"
 readme = "../README.md"
 keywords = ["rtos", "real-time", "embedded", "scheduler", "async"]
 categories = ["embedded", "no-std::no-alloc", "os", "concurrency", "asynchronous"]
+# Cargo resolves one version of the crate per build graph. Each version
+# exports the kernel's unmangled symbols and puts its `scars.x` on the
+# link search path.
+links = "scars"
 
 [package.metadata.docs.rs]
 targets = ["x86_64-unknown-linux-gnu"]
