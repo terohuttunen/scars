@@ -1,10 +1,10 @@
 [package]
 name = "scars-khal-sim"
-version = "0.1.0"
-edition = "2024"
-authors = ["Tero Huttunen <tero.huttunen@ultic.io>"]
-license = "MIT/Apache-2.0"
-repository = "https://github.com/terohuttunen/scars/"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lib]
 test = false
@@ -14,8 +14,8 @@ test = false
 [dependencies]
 bit_field = "0.10.3"
 libc = "0.2.191"
-scars-khal = { version = "0.1.0", path = "../../scars-khal" }
-scars-fault = { path = "../../scars-fault" }
+scars-khal.workspace = true
+scars-fault.workspace = true
 portable-atomic = { version = "1", default-features = false }
 defmt = "1.2.0"
 defmt-decoder = "1"

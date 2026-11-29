@@ -73,6 +73,40 @@ default-members = [
     "scars-fault-macros"]
 resolver = "2"
 
+# The version and package metadata of every released crate.
+[workspace.package]
+version = "0.2.0"
+authors = ["Tero Huttunen <tero.huttunen@ultic.io>"]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/terohuttunen/scars/"
+
+# Each entry's version is the workspace version. The proc-macro crates
+# are pinned to it exactly: their expansions name items of the crates
+# of the same release.
+[workspace.dependencies]
+scars-arch-cortex-m = { version = "0.2.0", path = "scars-arch-cortex-m" }
+scars-arch-cortex-m0 = { version = "0.2.0", path = "scars-arch-cortex-m0" }
+scars-arch-riscv = { version = "0.2.0", path = "scars-arch-riscv" }
+scars-arch-xtensa = { version = "0.2.0", path = "scars-arch-xtensa" }
+scars-bench = { version = "0.2.0", path = "scars-bench" }
+scars-fault = { version = "0.2.0", path = "scars-fault" }
+scars-fault-macros = { version = "=0.2.0", path = "scars-fault-macros" }
+scars-khal = { version = "0.2.0", path = "scars-khal" }
+scars-khal-e310x = { version = "0.2.0", path = "khal/scars-khal-e310x" }
+scars-khal-esp32c6 = { version = "0.2.0", path = "khal/scars-khal-esp32c6" }
+scars-khal-esp32s3 = { version = "0.2.0", path = "khal/scars-khal-esp32s3" }
+scars-khal-nrf52840 = { version = "0.2.0", path = "khal/scars-khal-nrf52840" }
+scars-khal-rp2350 = { version = "0.2.0", path = "khal/scars-khal-rp2350" }
+scars-khal-sim = { version = "0.2.0", path = "khal/scars-khal-sim" }
+scars-khal-stm32f0 = { version = "0.2.0", path = "khal/scars-khal-stm32f0" }
+scars-khal-stm32f1 = { version = "0.2.0", path = "khal/scars-khal-stm32f1" }
+scars-khal-stm32f4 = { version = "0.2.0", path = "khal/scars-khal-stm32f4" }
+scars-khal-stm32h7 = { version = "0.2.0", path = "khal/scars-khal-stm32h7" }
+scars-khal-test = { version = "0.2.0", path = "khal/scars-khal-test" }
+scars-macros = { version = "=0.2.0", path = "scars-macros" }
+scars-test = { version = "0.2.0", path = "scars-test" }
+
 [profile.dev]
 codegen-units = 1
 incremental = false

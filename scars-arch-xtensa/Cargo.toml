@@ -1,18 +1,18 @@
 [package]
 name = "scars-arch-xtensa"
-version = "0.1.0"
-edition = "2024"
-authors = ["Tero Huttunen <tero.huttunen@ultic.io>"]
-license = "MIT/Apache-2.0"
-repository = "https://github.com/terohuttunen/scars/"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lib]
 test = false
 
 [dependencies]
 defmt = "1.2.0"
-scars-khal = { version = "0.1.0", path = "../scars-khal" }
-scars-fault = { path = "../scars-fault" }
+scars-khal.workspace = true
+scars-fault.workspace = true
 semihosting = { version = "0.1.25", features = ["openocd-semihosting"], optional = true }
 
 [features]

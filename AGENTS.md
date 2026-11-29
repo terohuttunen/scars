@@ -418,6 +418,27 @@ mod tests {
 - Avoid monomorphization of generic functions. Generic code should be used for ergonomics in the
   interface, but the underlying implementation should not generate new code for each instantiation.
 
+## Versioning
+
+The workspace's crates release in lockstep under one version, set in
+`[workspace.package]` of the root `Cargo.toml`. Every crate inherits
+it (`version.workspace = true`) with the shared `authors`, `edition`,
+`license` and `repository`. A crate depends on another workspace crate
+through its entry in `[workspace.dependencies]`, which carries the
+version and the path (`scars-khal.workspace = true`). `scars-macros`
+and `scars-fault-macros` are pinned to the exact version (`=0.2.0`),
+since their expansions name items of the crates of the same release.
+A new crate inherits the shared fields and gets its own entry in
+`[workspace.dependencies]`. The examples and `xtask` are not released
+and keep their own versions.
+
+While the major version is 0, a release that breaks the public API of
+any crate raises the minor version; every other release raises the
+patch version. A version bump edits `[workspace.package]` and every
+entry of `[workspace.dependencies]`. `CHANGELOG.md` collects the
+changes under `## Unreleased` until a release replaces that heading
+with its version and date.
+
 ## Documentation Style
 
 Comments state the contract the type system cannot: execution context,
