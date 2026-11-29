@@ -159,8 +159,10 @@ channel, so `test` and `bench` skip the board.
 4. Each khal crate selects its own `portable-atomic` backend by declaring
    `portable-atomic` in its `Cargo.toml` with the features the target
    requires (e.g. `critical-section` for single-core targets without native
-   64-bit atomics). `scars` keeps a bare dep; Cargo unifies the khal's
-   choice into the kernel.
+   64-bit atomics, and `fallback` for a khal that uses an atomic wider than
+   the target's native ones). `scars` keeps a bare dep; Cargo unifies the
+   khal's choice into the kernel. The khal builds on its own, as docs.rs
+   builds it, with its declared features alone.
 5. A board with little RAM sizes the tests' thread stacks through
    `SCARS_TEST_STACK_SMALL`, `_MEDIUM` and `_LARGE` in its `[env]` (see
    `scars_test::stack`). A board whose flash does not hold the lib unit
