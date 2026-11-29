@@ -7,6 +7,12 @@ build = "build.rs"
 license.workspace = true
 repository.workspace = true
 description = "SCARS RTOS kernel HAL for the ESP32-C6 high-performance core"
+keywords = ["rtos", "embedded", "hal", "esp32c6", "riscv"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["riscv32imac-unknown-none-elf"]
+features = ["scars-khal/defmt"]
 
 [lib]
 bench = false

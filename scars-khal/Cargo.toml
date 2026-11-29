@@ -6,6 +6,11 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Kernel hardware abstraction layer (KHAL) traits of the SCARS RTOS"
+keywords = ["rtos", "embedded", "hal", "kernel"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+features = ["defmt"]
 
 [lib]
 test = false

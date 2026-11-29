@@ -7,6 +7,12 @@ build = "build.rs"
 license.workspace = true
 repository.workspace = true
 description = "SCARS RTOS kernel HAL for the STM32H743 and STM32H753"
+keywords = ["rtos", "embedded", "hal", "stm32h7", "stm32"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["thumbv7em-none-eabihf"]
+features = ["scars-khal/defmt", "stm32h743v"]
 
 [lib]
 bench = false

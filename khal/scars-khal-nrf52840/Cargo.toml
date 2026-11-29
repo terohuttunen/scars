@@ -7,6 +7,12 @@ build = "build.rs"
 license.workspace = true
 repository.workspace = true
 description = "SCARS RTOS kernel HAL for the nRF52840"
+keywords = ["rtos", "embedded", "hal", "nrf52840", "cortex-m"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["thumbv7em-none-eabihf"]
+features = ["scars-khal/defmt", "nrf52840"]
 
 [lib]
 bench = false

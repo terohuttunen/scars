@@ -6,6 +6,12 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "ARMv7-M and ARMv8-M support of the SCARS RTOS kernel HALs"
+keywords = ["rtos", "embedded", "context-switch", "cortex-m", "arm"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["thumbv7em-none-eabihf"]
+features = ["scars-khal/defmt"]
 
 [lib]
 test = false

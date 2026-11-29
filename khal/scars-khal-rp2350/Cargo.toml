@@ -7,6 +7,12 @@ build = "build.rs"
 license.workspace = true
 repository.workspace = true
 description = "SCARS RTOS kernel HAL for the RP2350, both Cortex-M33 cores"
+keywords = ["rtos", "embedded", "hal", "rp2350", "cortex-m"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["thumbv8m.main-none-eabihf"]
+features = ["scars-khal/defmt", "rp2350"]
 
 [lib]
 bench = false

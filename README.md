@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="scars-logo.webp" alt="SCARS" width="660">
+  <img src="https://raw.githubusercontent.com/terohuttunen/scars/master/scars-logo.webp" alt="SCARS" width="660">
 </p>
 
 SCARS is a real-time operating system kernel in Rust for hard real-time
@@ -82,17 +82,17 @@ takes, the khal's limits and its configuration.
 
 | Khal | Chip | Cores | FPU | Interrupt priorities | Boards | Target |
 | --- | --- | --- | --- | --- | --- | --- |
-| [`scars-khal-e310x`](khal/scars-khal-e310x/README.md) | SiFive E310 (QEMU `sifive_e`) | 1 | — | 0–6 | `e310x-qemu` | `riscv32imac-unknown-none-elf` |
-| [`scars-khal-esp32c6`](khal/scars-khal-esp32c6/README.md) | ESP32-C6, high-performance core | 1 | — | 0–14 | `esp32c6` | `riscv32imac-unknown-none-elf` |
-| [`scars-khal-esp32s3`](khal/scars-khal-esp32s3/README.md) | ESP32-S3 (Xtensa LX7) | 2 | single | 0–2 | `esp32s3` | `xtensa-esp32s3-none-elf` |
-| [`scars-khal-nrf52840`](khal/scars-khal-nrf52840/README.md) | nRF52840 (Cortex-M4F) | 1 | single | 0–6 | `nrf52840-dk` | `thumbv7em-none-eabihf` |
-| [`scars-khal-stm32f0`](khal/scars-khal-stm32f0/README.md) | STM32F051 (Cortex-M0) | 1 | — | 0–3 | `stm32f0discovery` | `thumbv6m-none-eabi` |
-| [`scars-khal-stm32f1`](khal/scars-khal-stm32f1/README.md) | STM32F103 (Cortex-M3) | 1 | — | 0–14 | `nucleo-f103rb` | `thumbv7m-none-eabi` |
-| [`scars-khal-stm32f4`](khal/scars-khal-stm32f4/README.md) | STM32F429, STM32F446 (Cortex-M4F) | 1 | single | 0–14 | `stm32f429i-disco`, `nucleo-f446ze` | `thumbv7em-none-eabihf` |
-| [`scars-khal-stm32h7`](khal/scars-khal-stm32h7/README.md) | STM32H743, STM32H753 (Cortex-M7) | 1 | double | 0–14 | `nucleo-h753zi`, `cube-orange` | `thumbv7em-none-eabihf` |
-| [`scars-khal-rp2350`](khal/scars-khal-rp2350/README.md) | RP2350 (Cortex-M33) | 2 | single | 0–14 | `pico-2`, `fruit-jam` | `thumbv8m.main-none-eabihf` |
-| [`scars-khal-sim`](khal/scars-khal-sim/README.md) | Linux x86-64 process | 1 | host | 0–7 | `sim`, `sim-no-multithreading` | `x86_64-unknown-linux-gnu` |
-| [`scars-khal-test`](khal/scars-khal-test/README.md) | Synchronous mock for unit tests | 1 | host | 0–7 | `test` | `x86_64-unknown-linux-gnu` |
+| [`scars-khal-e310x`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-e310x/README.md) | SiFive E310 (QEMU `sifive_e`) | 1 | — | 0–6 | `e310x-qemu` | `riscv32imac-unknown-none-elf` |
+| [`scars-khal-esp32c6`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-esp32c6/README.md) | ESP32-C6, high-performance core | 1 | — | 0–14 | `esp32c6` | `riscv32imac-unknown-none-elf` |
+| [`scars-khal-esp32s3`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-esp32s3/README.md) | ESP32-S3 (Xtensa LX7) | 2 | single | 0–2 | `esp32s3` | `xtensa-esp32s3-none-elf` |
+| [`scars-khal-nrf52840`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-nrf52840/README.md) | nRF52840 (Cortex-M4F) | 1 | single | 0–6 | `nrf52840-dk` | `thumbv7em-none-eabihf` |
+| [`scars-khal-stm32f0`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-stm32f0/README.md) | STM32F051 (Cortex-M0) | 1 | — | 0–3 | `stm32f0discovery` | `thumbv6m-none-eabi` |
+| [`scars-khal-stm32f1`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-stm32f1/README.md) | STM32F103 (Cortex-M3) | 1 | — | 0–14 | `nucleo-f103rb` | `thumbv7m-none-eabi` |
+| [`scars-khal-stm32f4`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-stm32f4/README.md) | STM32F429, STM32F446 (Cortex-M4F) | 1 | single | 0–14 | `stm32f429i-disco`, `nucleo-f446ze` | `thumbv7em-none-eabihf` |
+| [`scars-khal-stm32h7`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-stm32h7/README.md) | STM32H743, STM32H753 (Cortex-M7) | 1 | double | 0–14 | `nucleo-h753zi`, `cube-orange` | `thumbv7em-none-eabihf` |
+| [`scars-khal-rp2350`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-rp2350/README.md) | RP2350 (Cortex-M33) | 2 | single | 0–14 | `pico-2`, `fruit-jam` | `thumbv8m.main-none-eabihf` |
+| [`scars-khal-sim`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-sim/README.md) | Linux x86-64 process | 1 | host | 0–7 | `sim`, `sim-no-multithreading` | `x86_64-unknown-linux-gnu` |
+| [`scars-khal-test`](https://github.com/terohuttunen/scars/blob/master/khal/scars-khal-test/README.md) | Synchronous mock for unit tests | 1 | host | 0–7 | `test` | `x86_64-unknown-linux-gnu` |
 
 On the Cortex-M khals with an FPU, a thread that has used the FPU
 switches with an extended frame: exception entry stacks s0–s15 and
@@ -1215,5 +1215,5 @@ SCARS also provides mechanisms outside both profiles:
 example, and the documentation style.
 
 SCARS is licensed under either of the Apache License, Version 2.0
-([`LICENSE-APACHE`](LICENSE-APACHE)) or the MIT license
-([`LICENSE-MIT`](LICENSE-MIT)), at your option.
+([`LICENSE-APACHE`](https://github.com/terohuttunen/scars/blob/master/LICENSE-APACHE)) or the MIT license
+([`LICENSE-MIT`](https://github.com/terohuttunen/scars/blob/master/LICENSE-MIT)), at your option.

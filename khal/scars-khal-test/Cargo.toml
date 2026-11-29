@@ -6,6 +6,11 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Synchronous mock kernel HAL for the SCARS RTOS unit tests"
+keywords = ["rtos", "mock", "testing", "hal"]
+categories = ["development-tools::testing", "os"]
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [lib]
 test = false

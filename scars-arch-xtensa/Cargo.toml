@@ -6,6 +6,8 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Xtensa LX7 support of the SCARS RTOS kernel HALs, with windowed registers"
+keywords = ["rtos", "embedded", "context-switch", "xtensa", "esp32s3"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
 
 [lib]
 test = false

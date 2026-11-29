@@ -6,6 +6,12 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "RV32 support of the SCARS RTOS kernel HALs"
+keywords = ["rtos", "embedded", "context-switch", "riscv"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["riscv32imac-unknown-none-elf"]
+features = ["scars-khal/defmt"]
 
 [lib]
 test = false

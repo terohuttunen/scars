@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Derive and attribute macros of scars-fault"
+keywords = ["fault", "derive", "embedded"]
+categories = ["embedded", "development-tools::procedural-macro-helpers"]
+
+[package.metadata.docs.rs]
+features = ["defmt"]
 
 [dependencies]
 proc-macro2 = "1.0"

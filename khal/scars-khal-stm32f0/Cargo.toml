@@ -7,6 +7,12 @@ build = "build.rs"
 license.workspace = true
 repository.workspace = true
 description = "SCARS RTOS kernel HAL for the STM32F051"
+keywords = ["rtos", "embedded", "hal", "stm32f0", "stm32"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["thumbv6m-none-eabi"]
+features = ["scars-khal/defmt", "stm32f0x1"]
 
 [lib]
 bench = false

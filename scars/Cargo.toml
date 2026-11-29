@@ -5,9 +5,14 @@ authors.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["RTOS"]
 description = "RTOS for hard real-time applications"
+readme = "../README.md"
+keywords = ["rtos", "real-time", "embedded", "scheduler", "async"]
+categories = ["embedded", "no-std::no-alloc", "os", "concurrency", "asynchronous"]
 
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+features = ["khal-test", "multi-core", "execution-time-monitor", "track-locks"]
 
 [lib]
 

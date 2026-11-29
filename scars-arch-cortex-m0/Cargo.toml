@@ -6,6 +6,12 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "ARMv6-M support of the SCARS RTOS kernel HALs"
+keywords = ["rtos", "embedded", "context-switch", "cortex-m0", "armv6m"]
+categories = ["embedded", "no-std::no-alloc", "hardware-support", "os"]
+
+[package.metadata.docs.rs]
+targets = ["thumbv6m-none-eabi"]
+features = ["scars-khal/defmt"]
 
 [lib]
 test = false
