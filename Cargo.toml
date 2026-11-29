@@ -81,15 +81,17 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/terohuttunen/scars/"
 
-# Each entry's version is the workspace version. The proc-macro crates
-# are pinned to it exactly: their expansions name items of the crates
-# of the same release.
+# A published crate's entry carries the workspace version; the
+# proc-macro crates are pinned to it exactly, since their expansions
+# name items of the crates of the same release. The entry of an
+# unpublished crate carries its path alone, and `cargo publish` strips
+# a dev-dependency on it.
 [workspace.dependencies]
 scars-arch-cortex-m = { version = "0.2.0", path = "scars-arch-cortex-m" }
 scars-arch-cortex-m0 = { version = "0.2.0", path = "scars-arch-cortex-m0" }
 scars-arch-riscv = { version = "0.2.0", path = "scars-arch-riscv" }
 scars-arch-xtensa = { version = "0.2.0", path = "scars-arch-xtensa" }
-scars-bench = { version = "0.2.0", path = "scars-bench" }
+scars-bench = { path = "scars-bench" }
 scars-fault = { version = "0.2.0", path = "scars-fault" }
 scars-fault-macros = { version = "=0.2.0", path = "scars-fault-macros" }
 scars-khal = { version = "0.2.0", path = "scars-khal" }
@@ -105,7 +107,7 @@ scars-khal-stm32f4 = { version = "0.2.0", path = "khal/scars-khal-stm32f4" }
 scars-khal-stm32h7 = { version = "0.2.0", path = "khal/scars-khal-stm32h7" }
 scars-khal-test = { version = "0.2.0", path = "khal/scars-khal-test" }
 scars-macros = { version = "=0.2.0", path = "scars-macros" }
-scars-test = { version = "0.2.0", path = "scars-test" }
+scars-test = { path = "scars-test" }
 
 [profile.dev]
 codegen-units = 1

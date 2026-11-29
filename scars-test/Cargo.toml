@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Integration test harness of the SCARS RTOS, reporting over semihosting, RTT or std"
+publish = false
 
 [lib]
 test = false

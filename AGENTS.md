@@ -426,18 +426,21 @@ The workspace's crates release in lockstep under one version, set in
 it (`version.workspace = true`) with the shared `authors`, `edition`,
 `license` and `repository`. A crate depends on another workspace crate
 through its entry in `[workspace.dependencies]`, which carries the
-version and the path (`scars-khal.workspace = true`). `scars-macros`
+version and the path (`scars-khal.workspace = true`). The entry of
+an unpublished crate carries its path alone, so `cargo publish`
+strips a dev-dependency on it, and no published crate takes one as a
+regular dependency. `scars-macros`
 and `scars-fault-macros` are pinned to the exact version (`=0.2.0`),
 since their expansions name items of the crates of the same release.
 A new crate inherits the shared fields and gets its own entry in
-`[workspace.dependencies]`. `scars-bench`, the examples and `xtask`
-set `publish = false`; the examples and `xtask` keep their own
-versions.
+`[workspace.dependencies]`. `scars-test`, `scars-bench`, the examples
+and `xtask` set `publish = false`; the examples and `xtask` keep their
+own versions.
 
 While the major version is 0, a release that breaks the public API of
 any crate raises the minor version; every other release raises the
 patch version. A version bump edits `[workspace.package]` and every
-entry of `[workspace.dependencies]`. `CHANGELOG.md` collects the
+versioned entry of `[workspace.dependencies]`. `CHANGELOG.md` collects the
 changes under `## Unreleased` until a release replaces that heading
 with its version and date.
 
