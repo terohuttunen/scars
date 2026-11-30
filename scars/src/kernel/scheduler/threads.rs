@@ -19,7 +19,6 @@ use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::hal::set_current_thread_context;
 use crate::kernel::list::LinkedList;
 use crate::kernel::tracing;
-use crate::priority::{Priority, PriorityOpt};
 use crate::sync::CorePreemptLockKey;
 use crate::sync::atomic::Ordering;
 use crate::thread::{RawThread, ThreadExecutionState};
@@ -55,10 +54,12 @@ impl RawScheduler {
         unsafe { &mut self.get_unchecked_mut().current_thread }
     }
 
-    /// Link `thread` into the ready queue at its priority. A lock holder
-    /// or a preempted thread enters at the head of its priority band;
-    /// any other at the tail. Bounded by the ready threads at or above
-    /// the priority.
+    /// Link `thread` into the ready queue at its priority. A preempted
+    /// thread enters at the head of its priority band, any other at the
+    /// tail: a ceiling-lock holder enters the queue only preempted, since
+    /// it neither blocks nor yields, and resumes ahead of the threads at
+    /// its ceiling. Bounded by the ready threads at or above the
+    /// priority.
     fn insert_by_priority(
         self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
@@ -66,7 +67,7 @@ impl RawScheduler {
         preempted: bool,
     ) {
         let thread_priority = thread.priority(pkey);
-        if preempted || thread.held_ceiling(pkey).is_some() {
+        if preempted {
             self.ready_queue_mut().insert_after(thread, |queue_thread| {
                 queue_thread.priority(pkey) > thread_priority
             });
@@ -110,28 +111,8 @@ impl RawScheduler {
         self.insert_by_priority(pkey, thread, false);
     }
 
-    /// Blocked-list order: whether a queued `thread` stays ahead of one
-    /// holding `thread_priority`. A holder sorts by descending ceiling;
-    /// every holder sorts ahead of the non-holders, which keep arrival
-    /// order.
-    fn blocked_list_order(
-        pkey: CorePreemptLockKey<'_>,
-        thread: &RawThread,
-        thread_priority: PriorityOpt,
-    ) -> bool {
-        // SAFETY: threads are `'static` and never move.
-        let queue_thread_priority = unsafe { Pin::new_unchecked(thread).held_ceiling(pkey) };
-
-        if queue_thread_priority.is_some() && thread_priority.is_some() {
-            queue_thread_priority >= thread_priority
-        } else {
-            queue_thread_priority.is_some()
-        }
-    }
-
-    /// Set `thread` `Blocked` and link it into the blocked list at its
-    /// held ceiling. Raises `IdleThreadBlocked` for the idle thread.
-    /// Bounded by the blocked threads ahead of it.
+    /// Set `thread` `Blocked` and link it at the blocked list's tail.
+    /// Raises `IdleThreadBlocked` for the idle thread.
     fn insert_to_blocked_queue(
         self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
@@ -142,31 +123,19 @@ impl RawScheduler {
             crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
 
-        let thread_priority = thread.held_ceiling(pkey);
-        self.blocked_list_mut()
-            .insert_after(thread, |queue_thread| {
-                Self::blocked_list_order(pkey, queue_thread, thread_priority)
-            });
+        self.blocked_list_mut().push_back(thread);
     }
 
-    /// Move a blocked `thread` to its current held-ceiling rank, and to
-    /// its current waiting priority in the wait queue it is queued on.
-    /// A wait queue held by a preempted thread defers the reorder to
-    /// `OP_REINSERT_WAIT_QUEUE`, which applies the priority current at
-    /// its drain.
+    /// Move a blocked `thread` to its current waiting priority in the
+    /// wait queue it is queued on. A wait queue held by a preempted
+    /// thread defers the reorder to `OP_REINSERT_WAIT_QUEUE`, which
+    /// applies the priority current at its drain.
     #[cfg(feature = "priority-inheritance")]
-    pub(super) fn reinsert_to_blocked_queue(
-        mut self: Pin<&mut Self>,
+    pub(super) fn reinsert_to_wait_queue(
+        self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
         thread: Pin<&'static RawThread>,
     ) {
-        self.as_mut().blocked_list_mut().remove(thread);
-        let thread_priority = thread.held_ceiling(pkey);
-        self.blocked_list_mut()
-            .insert_after(thread, |queue_thread| {
-                Self::blocked_list_order(pkey, queue_thread, thread_priority)
-            });
-
         if let Some(handle) = thread.wait_queue(pkey) {
             let entry = thread.get_wait_entry();
             // SAFETY: `handle` was written by the arm of the wait the
@@ -187,8 +156,7 @@ impl RawScheduler {
     /// thread holds the wait queue; nothing has changed, and the caller
     /// defers the wake.
     /// Raises `IdleThreadBlocked` for the idle thread. Pends a yield
-    /// when the woken thread outranks the current thread and every
-    /// held ceiling.
+    /// when the woken thread outranks the current thread.
     pub(crate) fn try_wakeup_thread(
         mut self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
@@ -234,10 +202,7 @@ impl RawScheduler {
                 // From the timer drain inside `reschedule` the pend costs
                 // one further service call; from the deferred-work drain
                 // it is what schedules the woken thread.
-                let current_priority = self.current_thread.priority(pkey);
-                let locks_priority = self.as_ref().locks_priority_ceiling(pkey);
-                let min_priority = current_priority.max_valid(locks_priority);
-                if min_priority < thread.priority(pkey) {
+                if self.current_thread.priority(pkey) < thread.priority(pkey) {
                     Scheduler::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER)
                 }
             }
@@ -253,7 +218,7 @@ impl RawScheduler {
     /// thread has no context to run. `Err(())` when a preempted thread
     /// holds the wait queue; nothing has changed, and the caller defers
     /// the resume. Pends a yield when the thread outranks the current
-    /// thread and every held ceiling.
+    /// thread.
     pub(crate) fn try_resume_thread(
         mut self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
@@ -285,10 +250,7 @@ impl RawScheduler {
             }
         }
 
-        let current_priority = self.current_thread.priority(pkey);
-        let locks_priority = self.as_ref().locks_priority_ceiling(pkey);
-        let min_priority = current_priority.max_valid(locks_priority);
-        if min_priority < thread.priority(pkey) {
+        if self.current_thread.priority(pkey) < thread.priority(pkey) {
             Scheduler::set_pending_reschedule(RESCHEDULE_KIND_YIELD_TO_HIGHER)
         }
         Ok(())
@@ -303,7 +265,11 @@ impl RawScheduler {
         deadline: Option<Instant>,
     ) {
         tracing::thread_ready_end(self.current_thread.as_thread_ref());
-        let next = self.as_mut().pop_next_eligible(pkey);
+        let next = self
+            .as_mut()
+            .ready_queue_mut()
+            .pop_front()
+            .unwrap_or(self.idle_thread);
         let thread = self.as_mut().switch_thread(pkey, next);
         thread.set_wakeup_deadline(pkey, self.as_mut(), deadline);
         self.insert_to_blocked_queue(pkey, thread);
@@ -364,38 +330,6 @@ impl RawScheduler {
         old
     }
 
-    /// Pop the ready thread to run in place of a blocking current
-    /// thread: the ready queue's head when it outranks every held
-    /// ceiling, the idle thread when it does not. A thread at or below
-    /// a held ceiling could take the held lock, which the
-    /// immediate-ceiling protocol excludes.
-    fn pop_next_eligible(
-        mut self: Pin<&mut Self>,
-        pkey: CorePreemptLockKey<'_>,
-    ) -> Pin<&'static RawThread> {
-        let locks_ceiling = self
-            .as_ref()
-            .locks_priority_ceiling(pkey)
-            .unwrap_or_default(Priority::MIN);
-
-        self.as_mut()
-            .ready_queue_mut()
-            .pop_front_if(|ready| ready.priority(pkey) > locks_ceiling)
-            .unwrap_or(self.idle_thread)
-    }
-
-    /// The highest ceiling held by the current thread or any blocked
-    /// thread: the blocked list's head holds the highest of the blocked.
-    fn locks_priority_ceiling(self: Pin<&Self>, pkey: CorePreemptLockKey<'_>) -> PriorityOpt {
-        if let Some(blocked_thread) = self.blocked_list().head() {
-            let blocked_prio = blocked_thread.held_ceiling(pkey);
-            let current_prio = self.current_thread.held_ceiling(pkey);
-            blocked_prio.max(current_prio)
-        } else {
-            self.current_thread.held_ceiling(pkey)
-        }
-    }
-
     /// Apply `kind`: block the current thread, or switch to the ready
     /// queue's head when it qualifies. A block that commits ends the
     /// reschedule; one a wake already cancelled falls through to the
@@ -414,30 +348,21 @@ impl RawScheduler {
             }
         }
 
+        // The current thread's priority is at or above the ceiling of
+        // every lock it holds, and no other thread holds one: a blocked
+        // thread holds none, and a ready holder was preempted by a thread
+        // above its ceiling. A yield comes from a thread that holds none.
         let current_priority = self.current_thread.priority(pkey);
-        // The switch-in candidate must outrank every held ceiling: a
-        // yield from a holder must not hand the core to a peer that would
-        // take the held lock.
-        let locks_ceiling = self
-            .as_ref()
-            .locks_priority_ceiling(pkey)
-            .unwrap_or_default(Priority::MIN);
 
         let next = if (kind & RESCHEDULE_KIND_YIELD_TO_EQUAL) != 0 {
             self.as_mut()
                 .ready_queue_mut()
-                .pop_front_if(|ready| {
-                    let p = ready.priority(pkey);
-                    p >= current_priority && p > locks_ceiling
-                })
+                .pop_front_if(|ready| ready.priority(pkey) >= current_priority)
                 .unwrap_or(self.current_thread)
         } else if (kind & RESCHEDULE_KIND_YIELD_TO_HIGHER) != 0 {
             self.as_mut()
                 .ready_queue_mut()
-                .pop_front_if(|ready| {
-                    let p = ready.priority(pkey);
-                    p > current_priority && p > locks_ceiling
-                })
+                .pop_front_if(|ready| ready.priority(pkey) > current_priority)
                 .unwrap_or(self.current_thread)
         } else {
             kernel_panic(&KernelPanic::InvalidRescheduleKind { kind });

@@ -16,13 +16,16 @@
 //!   idle thread is never queued: it is `Ready` whenever it is not
 //!   running.
 //! - `ready_queue` is ordered by descending priority. Within a priority
-//!   band a lock holder or a preempted thread is ahead of the rest,
-//!   which keep arrival order.
-//! - `blocked_list` is ordered by descending held ceiling, so its head
-//!   carries the highest ceiling any blocked thread holds.
-//! - The current thread is switched out only for a ready thread above
-//!   every ceiling held by the current and the blocked threads, or for
-//!   the idle thread.
+//!   band a preempted thread is ahead of the rest, which keep arrival
+//!   order.
+//! - `blocked_list` keeps arrival order. No blocked thread holds a
+//!   ceiling lock, and no thread holding one yields: a ceiling-lock
+//!   holder is the current thread or a preempted thread in
+//!   `ready_queue`, and a thread's priority is at or above every ceiling
+//!   it holds.
+//! - The current thread is switched out for a ready thread above its
+//!   priority, for one at its priority on a yield, and on a block for
+//!   the ready queue's head or, with the queue empty, the idle thread.
 //! - The kernel timer queue is ordered by deadline and the hardware
 //!   alarm is programmed for its head.
 //!
@@ -143,17 +146,15 @@ fn min_option(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 /// queues and the thread states they imply change under one lock.
 pub struct RawScheduler {
     /// Threads in `Ready` state, by descending priority; within a band a
-    /// lock holder or a preempted thread ahead of the rest, which keep
-    /// arrival order. Written by `insert_to_ready_queue`,
-    /// `reinsert_to_ready_queue`, and the pops of `reschedule_threads`
-    /// and `pop_next_eligible`.
+    /// preempted thread ahead of the rest, which keep arrival order.
+    /// Written by `insert_to_ready_queue`, `reinsert_to_ready_queue`, and
+    /// the pops of `reschedule_threads` and `suspend_current`.
     #[cfg(feature = "multithreading")]
     ready_queue: LinkedList<RawThread, ExecStateTag>,
 
     /// Threads in `Blocked` state, waiting on a wait queue or a deadline,
-    /// by descending held ceiling; a thread holding none sorts after
-    /// every holder, in arrival order. Written by
-    /// `insert_to_blocked_queue`, `reinsert_to_blocked_queue`,
+    /// in arrival order. None holds a ceiling lock: every block checks
+    /// its thread first. Written by `insert_to_blocked_queue`,
     /// `try_wakeup_thread` and `try_resume_thread`.
     #[cfg(feature = "multithreading")]
     blocked_list: LinkedList<RawThread, ExecStateTag>,
@@ -607,8 +608,8 @@ impl Scheduler {
 
     /// Re-queue `thread` on its core after its effective priority
     /// changed: a ready thread at its new band, a blocked thread at its
-    /// new ceiling rank and its new wait-list rank. Pends a yield when
-    /// the ready queue's head outranks the current thread. Raises
+    /// new wait-list rank. Pends a yield when the ready queue's head
+    /// outranks the current thread. Raises
     /// `LockAlreadyHeld` from inside a scheduler borrow.
     #[cfg(feature = "priority-inheritance")]
     pub(crate) fn thread_priority_changed<'key>(
@@ -629,7 +630,7 @@ impl Scheduler {
                     }
                 }
                 ThreadExecutionState::Blocked => {
-                    pin_scheduler.reinsert_to_blocked_queue(pkey, thread);
+                    pin_scheduler.reinsert_to_wait_queue(pkey, thread);
                 }
                 _ => (),
             })

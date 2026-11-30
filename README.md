@@ -285,8 +285,7 @@ calls require the `multithreading` feature:
   caller's priority.
 
 The scheduler runs the highest-priority ready thread. Threads at one
-priority run in arrival order, a preempted thread or lock holder ahead of
-the rest.
+priority run in arrival order, a preempted thread ahead of the rest.
 
 `Stack::init` paints the stack with a fill pattern. Its lowest bytes are
 the canary: each switch away from the thread checks that they still hold
