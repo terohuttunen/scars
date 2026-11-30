@@ -373,7 +373,13 @@ impl<T> JoinHandle<T> {
     ///
     /// Thread context only. Raises
     /// [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread)
-    /// from an interrupt handler, and
+    /// from an interrupt handler,
+    /// [`RuntimeError::IdleThreadBlocked`](crate::fault::RuntimeError::IdleThreadBlocked)
+    /// from the idle thread and
+    /// [`RuntimeError::BlockedUnderLock`](crate::fault::RuntimeError::BlockedUnderLock)
+    /// for a thread holding the preempt lock or a ceiling lock or running
+    /// with interrupts disabled, each whether or not the task has
+    /// finished, and
     /// [`RuntimeError::JoinOwnExecutor`](crate::fault::RuntimeError::JoinOwnExecutor)
     /// for an unfinished task on a [`ThreadExecutor`] this thread drives:
     /// the task advances only in this thread's `block_on`, which the wait
@@ -406,6 +412,9 @@ impl<T> JoinHandle<T> {
                 // its poll cycle, whose next wait is for the event.
                 if waited {
                     thread.send_events(EXECUTOR_WAKEUP_EVENT);
+                } else {
+                    // No wait ran, whose entry would check.
+                    Scheduler::check_may_block();
                 }
                 return output;
             }

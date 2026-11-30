@@ -78,8 +78,9 @@ fn init() {
                     .start();
 
                 // Reached after the preemptor steps down; HOLDER is dispatched
-                // ahead of PEER because it holds the ceiling lock.
-                holder_tx.send(HOLDER_ID);
+                // ahead of PEER because it holds the ceiling lock. `send` may
+                // block, which the held ceiling forbids.
+                assert!(holder_tx.try_send(HOLDER_ID).is_ok());
             });
             loop {
                 scars::delay(Duration::from_secs(60));

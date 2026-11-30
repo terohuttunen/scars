@@ -17,15 +17,17 @@
 //! excludes the threads and the other handlers the same way. Data
 //! behind such a lock is shared between the two kinds of context
 //! without a wait on either side, which no blocking mutex offers a
-//! handler. A thread inside an interrupt-ceiling section does not
-//! block: its delays, waits and yields raise `BlockedUnderLock`.
+//! handler.
 //!
 //! A ceiling lock has no wait list. The scheduler and the interrupt
 //! threshold run a context only while its priority is above every
 //! ceiling that another context of its core holds, so no other context
 //! holds a ceiling lock it requests, and taking one never waits. No
 //! context waits for a ceiling lock while holding another: ceiling locks
-//! do not deadlock.
+//! do not deadlock. A thread holding a ceiling lock of either kind does
+//! not block: its delays, waits and yields, and every other call that
+//! may block, raise `BlockedUnderLock` on entry, so no section includes
+//! time blocked.
 //!
 //! Two forms enter a ceiling:
 //!

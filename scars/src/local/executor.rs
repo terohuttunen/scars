@@ -120,7 +120,9 @@ impl LocalExecutor {
     /// and take its output. The task lives in a pool cell, so a `Waker` clone
     /// that outlives it resolves to a cell that reports the task as gone.
     /// Panics when the context has no executor, or one that does not
-    /// support `block_on`.
+    /// support `block_on`. Raises `BlockedUnderLock` as
+    /// [`ThreadExecutorHandle::block_on`](crate::task::ThreadExecutorHandle::block_on)
+    /// does.
     pub fn block_on<F: Future>(task_handle: TaskHandle<F>) -> F::Output {
         let executor = Self::borrow();
 
@@ -136,9 +138,13 @@ impl LocalExecutor {
         };
 
         // Dropping the handle hands the empty cell to the executor; drive
-        // one poll cycle so it is unlinked and recycled.
+        // one poll cycle so it is unlinked and recycled. The executor is a
+        // thread executor, which supports `block_on`: the cycle checks the
+        // thread as its own cycles do.
         drop(task_handle);
         let _ = executor.raw().poll();
+        #[cfg(feature = "multithreading")]
+        Scheduler::check_may_block();
         output
     }
 }

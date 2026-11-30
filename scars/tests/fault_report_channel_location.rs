@@ -1,12 +1,13 @@
 //! With `track-locks`, the fault report names the call into a channel
-//! that took the lock the faulting interrupt handler holds: the channel's
-//! halves call through a trait object.
+//! that raised the fault: the channel's halves call through a trait
+//! object.
 //!
 //! A host pthread pends IRQ0. Its handler, at the channel's ceiling,
-//! receives from the empty channel, whose wait raises `NotInThread` inside
-//! the channel's nesting ceiling section. The fault hook checks that the
-//! report lists that section at the line of the `recv` call in this file;
-//! the watchdog's timeout fails the test.
+//! receives from the channel, a call that may block, which raises
+//! `NotInThread` on entry, before the channel's section opens. The fault
+//! hook checks that the fault's location is the line of the `recv` call
+//! in this file and that the handler holds no lock; the watchdog's
+//! timeout fails the test.
 #![no_std]
 #![no_main]
 #![feature(type_alias_impl_trait)]
@@ -14,7 +15,7 @@
 extern crate std;
 
 use scars::Stack;
-use scars::fault::{LockKind, PriorityInfo, RuntimeError};
+use scars::fault::RuntimeError;
 use scars::interrupt::{InterruptHandler, InterruptHandlerFn};
 use scars::khal::pac::Interrupt;
 use scars::khal::pend_interrupt;
@@ -42,7 +43,7 @@ static WATCHDOG: Thread<{ Priority::thread(1) }, WatchdogF> = Thread::new("watch
 
 fn check(condition: bool, what: &str) {
     if !condition {
-        scars::println!("held locks: {}", what);
+        scars::println!("fault report: {}", what);
         scars_test::test_fail()
     }
 }
@@ -54,21 +55,16 @@ fn init() {
         if report.error.code() != RuntimeError::NOT_IN_THREAD {
             scars_test::expect_fault(report, RuntimeError::NOT_IN_THREAD)
         }
-        let mut count = 0;
-        report.kernel.held_locks(&mut |lock| {
-            check(count == 0, "extra lock");
-            check(lock.kind == LockKind::Nesting, "kind");
-            check(lock.ceiling == Some(PriorityInfo::Interrupt(1)), "ceiling");
-            match lock.location {
-                Some(location) => {
-                    check(location.file() == file!(), "file");
-                    check(location.line() == LINE.load(Ordering::SeqCst), "line");
-                }
-                None => check(false, "location"),
+        match report.location {
+            Some(location) => {
+                check(location.file() == file!(), "file");
+                check(location.line() == LINE.load(Ordering::SeqCst), "line");
             }
-            count += 1;
-        });
-        check(count == 1, "lock count");
+            None => check(false, "location"),
+        }
+        let mut count = 0;
+        report.kernel.held_locks(&mut |_| count += 1);
+        check(count == 0, "lock count");
         scars_test::test_succeed()
     });
 

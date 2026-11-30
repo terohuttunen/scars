@@ -135,21 +135,30 @@ pub enum KernelPanic {
 #[fault(domain = scars_fault::domain::RUNTIME_ERROR)]
 #[repr(u16)]
 pub enum RuntimeError {
-    /// A blocking wait or delay from the idle thread, `init` included.
-    /// The idle thread stays ready so the core always has a thread to
-    /// run.
+    /// A wait, delay or yield, or another call that may block, from the
+    /// idle thread, `init` included, raised whether or not the call would
+    /// block. The idle thread stays ready so the core always has a thread
+    /// to run.
     IdleThreadBlocked = 1,
 
     /// An operation that runs in a thread, called from an interrupt
     /// handler or an event handler.
     NotInThread = 2,
 
-    /// A block while holding the preempt lock, or a wait, delay or yield
-    /// with interrupts disabled or an interrupt ceiling held. The preempt
-    /// lock holds off the service call that commits a block, and disabled
-    /// interrupts or an interrupt ceiling mask it; a thread switch away
-    /// from their holder restores the incoming thread's threshold and
-    /// interrupt enable, which admit the interrupts they mask.
+    /// A wait, delay or yield, or another call that may block, from a
+    /// thread that holds the preempt lock or a ceiling lock or runs with
+    /// interrupts disabled, raised on entry to the call whether or not it
+    /// would block. A condition variable's `wait_while` checks each wait
+    /// its condition calls for, past the mutex's release, and none when
+    /// the condition is false at the call. A thread executor's `block_on`
+    /// raises it also after a poll cycle that leaves its thread holding a
+    /// lock a task took. The preempt lock holds off the service call that
+    /// commits a block, and disabled interrupts or an interrupt ceiling
+    /// mask it; a thread switch away from their holder restores the
+    /// incoming thread's threshold and interrupt enable, which admit the
+    /// interrupts they mask. A blocked holder of a thread ceiling holds
+    /// off every thread at or below the ceiling until it wakes, a wake
+    /// none of them can send.
     BlockedUnderLock = 3,
 
     /// A ceiling lock taken by a context whose priority is above the

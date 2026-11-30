@@ -8,6 +8,15 @@
 //! which runs poll cycles and waits for `EXECUTOR_WAKEUP_EVENT` between
 //! them. Wakes from other contexts reach the executor as that event.
 //!
+//! A task holds no guard of a scoped ceiling lock, an interrupt lock or a
+//! spin lock across an `.await` that returns `Pending`: the thread holds
+//! the lock while the task is suspended, and waits between poll cycles
+//! holding it. `block_on` checks the thread after every poll cycle,
+//! through the wait that follows the cycle or, where none follows,
+//! itself, and raises `RuntimeError::BlockedUnderLock` when it holds the
+//! preempt lock or a ceiling lock or runs with interrupts disabled,
+//! whether or not the executor then waits.
+//!
 //! ```rust,ignore
 //! static EXECUTOR: ThreadExecutor = ThreadExecutor::new();
 //!
@@ -113,6 +122,8 @@ impl RawThreadExecutor {
             let poll_result = self.raw.poll();
 
             if task_handle.is_finished() {
+                // No wait follows the cycle, whose entry would check.
+                Scheduler::check_may_block();
                 break;
             }
 
@@ -125,6 +136,16 @@ impl RawThreadExecutor {
                 let _ = context.wait();
             }
         }
+    }
+
+    /// Run one poll cycle that no wait follows, and raise
+    /// `BlockedUnderLock` when it leaves the thread holding the preempt
+    /// lock or a ceiling lock or running with interrupts disabled: a task
+    /// kept a lock across an `.await` that returned `Pending`.
+    pub(crate) fn poll(&'static self) -> super::executor::PollResult {
+        let poll_result = self.raw.poll();
+        Scheduler::check_may_block();
+        poll_result
     }
 
     /// The thread `init` bound. Raises
@@ -320,9 +341,11 @@ impl ThreadExecutorHandle {
     /// Drive `task_handle` to completion and return its output. Blocks the
     /// owning thread between poll cycles. Raises
     /// [`RuntimeError::WrongThread`](crate::fault::RuntimeError::WrongThread)
-    /// from another thread and
+    /// from another thread,
     /// [`RuntimeError::NotInThread`](crate::fault::RuntimeError::NotInThread)
-    /// from an interrupt handler.
+    /// from an interrupt handler, and
+    /// [`RuntimeError::BlockedUnderLock`](crate::fault::RuntimeError::BlockedUnderLock)
+    /// after each poll cycle as the module documents.
     pub fn block_on<F: Future>(&self, task_handle: TaskHandle<F>) -> F::Output {
         let mut output = Poll::Pending;
         self.raw.block_on(task_handle.as_raw());
@@ -334,7 +357,7 @@ impl ThreadExecutorHandle {
         // Dropping the handle hands the emptied cell to the executor; one
         // poll cycle unlinks and recycles it.
         drop(task_handle);
-        let _ = self.raw.as_raw().poll();
+        let _ = self.raw.poll();
         output
     }
 

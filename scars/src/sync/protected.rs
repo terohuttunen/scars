@@ -121,11 +121,17 @@ impl<T, L: NestingLock> Protected<T, L> {
     /// thread suspends until notified, then the loop retries. The key,
     /// the value borrow and the marker of one run share the section's
     /// lifetime `'k`, so the marker `f` returns ends at the barrier.
+    ///
+    /// Thread only, with no preempt or ceiling lock held and interrupts
+    /// enabled, whether or not `f` returns `Wait`; raises `NotInThread`
+    /// from an interrupt handler, `IdleThreadBlocked` from the idle
+    /// thread and `BlockedUnderLock` otherwise.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_barrier<R, F>(&self, mut f: F) -> R
     where
         F: for<'k> FnMut(L::Key<'k>, &'k mut T) -> BarrierResult<R, WaitMarker<'k>>,
     {
+        Scheduler::check_may_block();
         loop {
             if let Some(r) = self.with(|key, t| Self::commit_barrier(f(L::upcast_key(key), t))) {
                 return r;
@@ -139,7 +145,8 @@ impl<T, L: NestingLock> Protected<T, L> {
 
     /// Like [`with_barrier`](Self::with_barrier) but bounded by
     /// `deadline`. Returns `Err(TimedOut)` if `deadline` elapses
-    /// before the closure returns [`BarrierResult::Done`].
+    /// before the closure returns [`BarrierResult::Done`]. Checks its
+    /// caller as `with_barrier` does.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn with_barrier_until<R, F>(
         &self,
@@ -149,6 +156,7 @@ impl<T, L: NestingLock> Protected<T, L> {
     where
         F: for<'k> FnMut(L::Key<'k>, &'k mut T) -> BarrierResult<R, WaitMarker<'k>>,
     {
+        Scheduler::check_may_block();
         loop {
             if let Some(r) = self.with(|key, t| Self::commit_barrier(f(L::upcast_key(key), t))) {
                 return Ok(r);

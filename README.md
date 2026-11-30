@@ -242,15 +242,20 @@ Code runs in one of five contexts:
 | Context | Priority | May block | Locks it may take |
 | --- | --- | --- | --- |
 | Idle thread and `init` | `Thread(0)` | no | `InterruptLock`, `PreemptLock` |
-| Thread | its own | yes, outside interrupt-ceiling sections, interrupt locks and the preempt lock | all |
+| Thread | its own | yes, outside ceiling-lock sections, interrupt locks and the preempt lock | all |
 | Interrupt handler | its own interrupt priority | no | `InterruptLock`, `CeilingLock` at or above its priority, `SpinLock` |
 | Event handler | its own interrupt priority | no | as an interrupt handler |
 | Async task | its executor's | as its executor's context; `.await` suspends the task alone | as its executor's context |
 
 A blocking call from a context that may not block raises a runtime error:
 `IdleThreadBlocked` from the idle thread, `NotInThread` from a handler,
-`BlockedUnderLock` from a thread inside an interrupt ceiling, an
-interrupt lock or the preempt lock.
+`BlockedUnderLock` from a thread holding a ceiling lock, an interrupt
+lock or the preempt lock. A thread raises `IdleThreadBlocked` and
+`BlockedUnderLock` on entry to a call that may block, whether or not
+the call would block: a `recv` inside a ceiling section, or from
+`init`, faults with an item waiting as with the channel empty. A condition variable's `wait_while` checks each
+wait its condition calls for, after it releases the mutex, and none
+when the condition is false at the call.
 
 ## Threads
 
@@ -1097,11 +1102,9 @@ of the thread range, an `InterruptLock` section as one with its ceiling
 at the top of the interrupt range, and the kernel's own sections count
 the same way. A caller above a ceiling raises `CeilingBelowPriority`; a
 ceiling above its highest caller adds its sections to `B_i` of the
-contexts in between. Blocking inside an interrupt-ceiling section, an
-interrupt lock or the preempt lock raises `BlockedUnderLock`. A thread
-blocked inside a thread-ceiling section keeps the ceiling in force: the
-time blocked counts in the section's length, and no thread at or below
-the ceiling runs to wake it.
+contexts in between. A call that may block, inside a ceiling-lock
+section, an interrupt lock or the preempt lock, raises
+`BlockedUnderLock`, so no section includes time blocked.
 
 ### Other terms
 
@@ -1149,7 +1152,7 @@ SCARS provides that model to Rust programs, with no language runtime.
 | --- | --- |
 | `Task_Dispatching_Policy (FIFO_Within_Priorities)` | Fixed-priority preemptive scheduling. Threads at one priority run in arrival order, and a preempted thread resumes ahead of them. |
 | `Locking_Policy (Ceiling_Locking)` | `CeilingLock` raises the holder to the ceiling at once, as do the types built on it: `CeilingMutex`, `CeilingCondvar`, `CeilingChannel`, and `Protected` and `LockedCell` over a `CeilingLock`. A caller above the ceiling raises `CeilingBelowPriority`. |
-| `Detect_Blocking` | A blocking call raises `BlockedUnderLock` inside an interrupt-ceiling section, an interrupt lock or the preempt lock; `NotInThread` in a handler; `IdleThreadBlocked` in the idle thread. |
+| `Detect_Blocking` | A call that may block raises `BlockedUnderLock` inside a ceiling-lock section, an interrupt lock or the preempt lock, whether or not it would block, and a condition variable's `wait_while` at each wait its condition calls for; `NotInThread` in a handler; `IdleThreadBlocked` in the idle thread, whether or not the call would block. |
 | `No_Task_Allocators`, `No_Task_Hierarchy`, `No_Implicit_Heap_Allocations` | Threads, stacks and every other kernel object are statics. The kernel has no allocator. |
 | `No_Task_Termination` | A thread's closure returns `!`. |
 | `No_Abort_Statements` | No operation aborts a thread. |
@@ -1199,9 +1202,6 @@ SCARS also provides mechanisms outside both profiles:
 - `Mutex` (`priority-inheritance`): a blocking lock with priority
   inheritance, outside the ceiling protocol and not deadlock free, for
   compatibility with code written without ceiling locks.
-- Blocking under a thread ceiling: a thread may block inside a
-  thread-ceiling section. While it is blocked, the scheduler runs only
-  threads above that ceiling, or the idle thread.
 - [`Rendezvous`](#rendezvous): a call from one thread or task to
   another, which waits for the callee's return value.
 - Event handlers, and async executors whose tasks may be aborted.

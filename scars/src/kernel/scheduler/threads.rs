@@ -454,8 +454,8 @@ impl RawScheduler {
 
     /// Block the current thread until `wakeup_time` and switch to the
     /// next eligible thread. Raises `IdleThreadBlocked` for the idle
-    /// thread and `BlockedUnderLock` for a thread holding an interrupt
-    /// ceiling.
+    /// thread and `BlockedUnderLock` for a thread holding a ceiling
+    /// lock.
     pub(super) fn delay_thread_until(
         self: Pin<&mut Self>,
         pkey: CorePreemptLockKey<'_>,
@@ -464,7 +464,7 @@ impl RawScheduler {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
-        if self.current_thread.held_ceiling(pkey).is_interrupt() {
+        if self.current_thread.held_ceiling(pkey).is_some() {
             crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
 
@@ -478,10 +478,15 @@ impl RawScheduler {
     /// disarmed the wait between the request and the drain, in which
     /// case the deadline is dropped and the timed-out flag stays as the
     /// wake left it.
-    /// Raises `IdleThreadBlocked` for the idle thread.
+    /// Raises `IdleThreadBlocked` for the idle thread and
+    /// `BlockedUnderLock` for a thread holding a ceiling lock, which the
+    /// calls that may block raise on entry ahead of the request.
     fn block_current(self: Pin<&mut Self>, pkey: CorePreemptLockKey<'_>) -> bool {
         if self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadBlocked);
+        }
+        if self.current_thread.held_ceiling(pkey).is_some() {
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
 
         if self.current_thread.wait_queue(pkey).is_none() {
@@ -503,7 +508,7 @@ impl RawScheduler {
     /// the call may not suspend, and block the current thread until
     /// `deadline` otherwise. A wait that may suspend raises
     /// `IdleThreadBlocked` for the idle thread and `BlockedUnderLock`
-    /// for a thread holding an interrupt ceiling; whether it may follows
+    /// for a thread holding a ceiling lock; whether it may follows
     /// from `nonblocking` and the wait's options alone, never from the
     /// events pending at the call.
     ///
@@ -532,7 +537,7 @@ impl RawScheduler {
         if may_suspend && self.current_thread.thread_id == self.idle_thread.thread_id {
             crate::runtime_error!(RuntimeError::IdleThreadBlocked);
         }
-        if may_suspend && self.current_thread.held_ceiling(pkey).is_interrupt() {
+        if may_suspend && self.current_thread.held_ceiling(pkey).is_some() {
             crate::runtime_error!(RuntimeError::BlockedUnderLock);
         }
 

@@ -295,16 +295,6 @@ harness = false
 required-features = ["raii-locks"]
 
 [[test]]
-name = "locking05"
-harness = false
-required-features = ["multithreading"]
-
-[[test]]
-name = "locking06"
-harness = false
-required-features = ["raii-locks"]
-
-[[test]]
 name = "make_task"
 harness = false
 required-features = ["multithreading"]
@@ -514,6 +504,46 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "fault_delay_in_thread_ceiling"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_delay_under_ceiling_guard"
+harness = false
+required-features = ["raii-locks"]
+
+[[test]]
+name = "fault_yield_in_thread_ceiling"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_recv_in_thread_ceiling"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_condvar_wait_under_ceiling"
+harness = false
+required-features = ["raii-locks"]
+
+[[test]]
+name = "nonblocking_calls_in_thread_ceiling"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_mutex_lock_under_preempt_lock"
+harness = false
+required-features = ["priority-inheritance", "raii-locks"]
+
+[[test]]
+name = "fault_join_finished_task_in_thread_ceiling"
+harness = false
+required-features = ["async", "multithreading"]
+
+[[test]]
 name = "thread_started_under_interrupt_ceiling"
 harness = false
 required-features = ["multithreading"]
@@ -543,6 +573,11 @@ required-features = ["multithreading", "priority-inheritance", "raii-locks"]
 
 [[test]]
 name = "fault_idle_delay"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "fault_idle_send"
 harness = false
 required-features = ["multithreading"]
 
@@ -805,6 +840,11 @@ harness = false
 required-features = ["async", "raii-locks"]
 
 [[test]]
+name = "fault_thread_executor_task_holds_ceiling_guard"
+harness = false
+required-features = ["async", "raii-locks"]
+
+[[test]]
 name = "fault_executor_task_holds_interrupt_guard"
 harness = false
 required-features = ["async", "raii-locks"]
@@ -903,11 +943,6 @@ required-features = ["khal-sim", "async", "multithreading"]
 name = "yield"
 harness = false
 required-features = ["multithreading"]
-
-[[test]]
-name = "yield_under_ceiling"
-harness = false
-required-features = ["raii-locks"]
 
 [[test]]
 name = "async_block_on_no_wakeup"

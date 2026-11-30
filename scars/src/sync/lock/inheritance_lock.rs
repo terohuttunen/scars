@@ -60,6 +60,8 @@ impl CoreInheritanceLock {
         else {
             runtime_error!(RuntimeError::NotInThread)
         };
+        // Read ahead of the attempts, which hold the preempt lock.
+        let unmasked = Scheduler::is_block_unmasked();
 
         loop {
             let acquired = CorePreemptLock::with(|pkey| {
@@ -73,6 +75,12 @@ impl CoreInheritanceLock {
                 // or below it, the owner included.
                 if current_thread.held_ceiling(pkey).is_some() {
                     runtime_error!(RuntimeError::InheritanceLockUnderCeiling);
+                }
+                // Ahead of the attempt: an acquisition may block, so the
+                // preempt lock and masked interrupts fault whether the lock
+                // is free or held.
+                if !unmasked {
+                    runtime_error!(RuntimeError::BlockedUnderLock);
                 }
                 match self.owner.take_ownership(current_thread) {
                     Ok(_) => {
@@ -311,7 +319,10 @@ impl Unlock for CoreInheritanceLockGuard {
 /// [`try_lock_core`](Self::try_lock_core) take that token. Each raises
 /// `IdleThreadInheritanceLock` from the idle thread, and so from `init`,
 /// and `InheritanceLockUnderCeiling` for a thread holding a ceiling lock
-/// or inside a ceiling section, whether the lock is free or held.
+/// or inside a ceiling section, whether the lock is free or held. `lock`
+/// and `lock_core` also raise `BlockedUnderLock` for a thread holding the
+/// preempt lock or running with interrupts disabled, whether the lock is
+/// free or held.
 ///
 /// The lock is `'static`: it is linked into its holder's lock list
 /// until the guard releases it, and a guard may be forgotten.

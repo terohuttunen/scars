@@ -25,10 +25,18 @@ pub const SYSCALL_ID_DELAY_UNTIL: usize = 5;
 
 /// Raise `NotInThread` from an interrupt handler and
 /// `BlockedUnderLock` with interrupts disabled or the threshold
-/// raised, which a thread's interrupt ceiling raises. Every wait, delay
-/// and yield checks its caller with this before its syscall.
+/// raised, which a thread's interrupt ceiling raises; for a call that
+/// may suspend, `IdleThreadBlocked` from the idle thread and
+/// `BlockedUnderLock` also for a thread holding the preempt lock or a
+/// thread ceiling (`Scheduler::check_may_block`).
+/// Every wait, delay and yield checks its caller with this before its
+/// syscall.
 #[cfg(feature = "multithreading")]
-fn check_wait_context() {
+fn check_wait_context(may_suspend: bool) {
+    if may_suspend {
+        Scheduler::check_may_block();
+        return;
+    }
     if in_interrupt() {
         crate::runtime_error!(RuntimeError::NotInThread);
     }
@@ -38,27 +46,30 @@ fn check_wait_context() {
 }
 
 /// Switch to a ready thread at or above the calling thread's priority.
-/// Thread only, with interrupts enabled and the threshold unmasked;
-/// raises `NotInThread` from an interrupt handler and
+/// Thread only, with interrupts enabled, the threshold unmasked and no
+/// preempt or ceiling lock held; raises `NotInThread` from an interrupt
+/// handler, `IdleThreadBlocked` from the idle thread and
 /// `BlockedUnderLock` otherwise.
 #[cfg(feature = "multithreading")]
 pub fn thread_yield() {
-    check_wait_context();
+    check_wait_context(true);
     // SAFETY: `SYSCALL_ID_YIELD` takes no argument.
     let _ = unsafe { syscall(SYSCALL_ID_YIELD, 0, 0, 0) };
 }
 
 /// Wait for the events `wait_events` names. Thread only, with
-/// interrupts enabled and the threshold unmasked; raises
-/// `NotInThread` from an interrupt handler and
-/// `BlockedUnderLock` otherwise.
+/// interrupts enabled and the threshold unmasked, and, unless the wait
+/// is `no_wait`, no preempt or ceiling lock held; raises `NotInThread`
+/// from an interrupt handler, `IdleThreadBlocked` from the idle thread
+/// unless the wait is `no_wait`, and `BlockedUnderLock` otherwise.
 ///
 /// # Safety
 /// `wait_events` points at a live `WaitEvents` that nothing else
 /// references until the call returns.
 #[cfg(feature = "multithreading")]
 pub(crate) unsafe fn thread_wait_event(wait_events: *mut crate::WaitEvents) {
-    check_wait_context();
+    // SAFETY: the caller's contract keeps `wait_events` live.
+    check_wait_context(!unsafe { &*wait_events }.no_wait());
     // SAFETY: the wait id takes the `WaitEvents` alone, which the
     // caller's contract keeps live for the call.
     unsafe { syscall(SYSCALL_ID_WAIT_EVENT as usize, wait_events as usize, 0, 0) };
@@ -71,7 +82,7 @@ pub(crate) unsafe fn thread_wait_event(wait_events: *mut crate::WaitEvents) {
 /// As [`thread_wait_event`].
 #[cfg(feature = "multithreading")]
 pub(crate) unsafe fn thread_try_wait_event(wait_events: *mut crate::WaitEvents) {
-    check_wait_context();
+    check_wait_context(false);
     // SAFETY: as in `thread_wait_event`.
     unsafe { syscall(SYSCALL_ID_TRY_WAIT_EVENT, wait_events as usize, 0, 0) };
 }
@@ -85,7 +96,8 @@ pub(crate) unsafe fn thread_wait_event_until(
     wait_events: *mut crate::WaitEvents,
     deadline: Instant,
 ) {
-    check_wait_context();
+    // SAFETY: as in `thread_wait_event`.
+    check_wait_context(!unsafe { &*wait_events }.no_wait());
     // SAFETY: the bounded wait id takes the `WaitEvents`, live as in
     // `thread_wait_event`, and the deadline's two halves.
     unsafe {
@@ -107,12 +119,12 @@ pub fn delay(duration: Duration) {
 }
 
 /// Block the calling thread until `time`. Thread only, with interrupts
-/// enabled and the threshold unmasked; raises
-/// `NotInThread` from an interrupt handler and
-/// `BlockedUnderLock` otherwise.
+/// enabled, the threshold unmasked and no preempt or ceiling lock held;
+/// raises `NotInThread` from an interrupt handler, `IdleThreadBlocked`
+/// from the idle thread and `BlockedUnderLock` otherwise.
 #[cfg(feature = "multithreading")]
 pub fn delay_until(time: Instant) {
-    check_wait_context();
+    check_wait_context(true);
     // SAFETY: the delay id takes the deadline's two halves.
     let _ = unsafe {
         syscall(

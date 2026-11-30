@@ -823,7 +823,7 @@ impl Scheduler {
 
     /// Block the current thread until `wakeup_time`. Runs in the
     /// syscall handler. Raises `BlockedUnderLock` when the calling
-    /// thread holds the preempt lock or an interrupt ceiling and
+    /// thread holds the preempt lock or a ceiling lock and
     /// `IdleThreadBlocked` from the idle thread.
     pub(crate) fn delay_thread_until(wakeup_time: Instant) {
         if Self::pin_instance()
@@ -846,6 +846,38 @@ impl Scheduler {
 
 #[cfg(feature = "multithreading")]
 impl Scheduler {
+    /// Raise `IdleThreadBlocked` from the idle thread, `init` included,
+    /// and `BlockedUnderLock` when the calling thread holds the preempt
+    /// lock or a ceiling lock, or runs with interrupts disabled or the
+    /// threshold raised. Every call that may block checks its caller with
+    /// this, ahead of any block and whether or not it then blocks, so the
+    /// fault does not depend on the state the call finds. Thread context;
+    /// raises `NotInThread` from an interrupt handler.
+    #[cfg_attr(feature = "track-locks", track_caller)]
+    pub(crate) fn check_may_block() {
+        let ExecutionContext::Thread(thread) = Scheduler::current_execution_context() else {
+            crate::runtime_error!(RuntimeError::NotInThread);
+        };
+        if Scheduler::is_idle_thread(&thread) {
+            crate::runtime_error!(RuntimeError::IdleThreadBlocked);
+        }
+        if !Scheduler::is_block_unmasked() {
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
+        }
+        // The preempt lock is free, and its ceiling, the top of the thread
+        // range, is at or above every thread ceiling the thread holds.
+        if CorePreemptLock::with(|pkey| thread.held_ceiling(pkey)).is_some() {
+            crate::runtime_error!(RuntimeError::BlockedUnderLock);
+        }
+    }
+
+    /// Whether the service call that commits a block runs on the calling
+    /// core: the preempt lock is free, interrupts are enabled and the
+    /// threshold is unmasked.
+    pub(crate) fn is_block_unmasked() -> bool {
+        is_preempt_allowed() && hal::interrupt_status() && hal::get_interrupt_threshold().is_none()
+    }
+
     /// The yield syscall's request: switch to a ready thread at or above
     /// the current priority.
     pub(crate) fn yield_current_thread_isr() {
@@ -909,9 +941,9 @@ impl Scheduler {
 
     /// Wait for events on the current thread. Runs in the syscall
     /// handler. Raises `BlockedUnderLock` when the calling thread
-    /// holds the preempt lock, or an interrupt ceiling when the wait
-    /// may suspend, and `IdleThreadBlocked` from the idle thread when
-    /// the wait may suspend.
+    /// holds the preempt lock, or a ceiling lock when the wait may
+    /// suspend, and `IdleThreadBlocked` from the idle thread when the
+    /// wait may suspend.
     pub(crate) fn wait_current_thread_event_isr(
         wait_events: *mut crate::WaitEvents,
         deadline: Option<Instant>,

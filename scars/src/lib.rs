@@ -30,7 +30,7 @@
 //! | Context | Priority | May block | Locks it may take |
 //! | --- | --- | --- | --- |
 //! | Idle thread and `init` | `Thread(0)` | no | interrupt, preempt |
-//! | Thread | its own | outside interrupt-ceiling sections, interrupt locks and the preempt lock | all |
+//! | Thread | its own | outside ceiling-lock sections, interrupt locks and the preempt lock | all |
 //! | Interrupt handler | its own interrupt priority | no | interrupt, ceiling at or above its priority, spin |
 //! | Event handler | its own interrupt priority | no | as an interrupt handler |
 //! | Task | its executor's context | through `.await` alone | its executor's context's |
@@ -38,8 +38,11 @@
 //! A blocking call outside these bounds raises a
 //! [`RuntimeError`](fault::RuntimeError): `IdleThreadBlocked` from the
 //! idle thread, `NotInThread` from a handler, `BlockedUnderLock` from a
-//! thread inside an interrupt ceiling, an interrupt lock or the preempt
-//! lock.
+//! thread holding a ceiling lock, an interrupt lock or the preempt lock.
+//! A thread raises `IdleThreadBlocked` and `BlockedUnderLock` on entry
+//! to the call, whether or not the call would block; a condition
+//! variable's `wait_while` checks each wait its condition calls for,
+//! past the mutex's release.
 //!
 //! # Modules
 //!

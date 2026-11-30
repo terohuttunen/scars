@@ -202,16 +202,20 @@ impl<L: NestingLock> Notify<L> {
     ///
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::NotInThread`] in an interrupt
-    /// handler.
+    /// handler, [`RuntimeError::IdleThreadBlocked`] from the idle thread,
+    /// and [`RuntimeError::BlockedUnderLock`] when, past the section, the
+    /// thread holds the preempt lock or a ceiling lock, or runs with
+    /// interrupts disabled: a ceiling `release` gives up is not held.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_with(&'static self, release: impl FnOnce()) {
         Pin::static_ref(self).arm_current_after(release);
+        Scheduler::check_may_block();
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
     }
 
     /// Like [`wait_with`](Self::wait_with), but bounded by `deadline`.
     /// Returns `Ok(())` on notifier wake or `Err(TimedOut)` if the
-    /// deadline elapses first.
+    /// deadline elapses first. Checks its caller as `wait_with` does.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_until_with(
         &'static self,
@@ -219,6 +223,7 @@ impl<L: NestingLock> Notify<L> {
         release: impl FnOnce(),
     ) -> Result<(), TimedOut> {
         Pin::static_ref(self).arm_current_after(release);
+        Scheduler::check_may_block();
         Scheduler::set_current_pending_block_deadline(Some(deadline));
         Scheduler::set_pending_reschedule(RESCHEDULE_KIND_BLOCK_CURRENT);
         Scheduler::take_last_wait_timed_out()
@@ -232,7 +237,8 @@ impl<L: NestingLock> Notify<L> {
     ///
     /// Must be called from a thread context. Raises
     /// [`RuntimeError::NotInThread`] in an interrupt
-    /// handler.
+    /// handler, and [`RuntimeError::BlockedUnderLock`] as
+    /// [`wait_with`](Self::wait_with) does.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait(&'static self) {
         self.wait_with(|| {});

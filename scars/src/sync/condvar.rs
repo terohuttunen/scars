@@ -43,6 +43,11 @@ impl<L: NestingLock> LockedCondvar<L> {
         guard.relock();
     }
 
+    /// Release the mutex `guard` holds, wait for a notify, and take the
+    /// mutex again. Raises `NotInThread` from an interrupt handler,
+    /// `IdleThreadBlocked` from the idle thread, and `BlockedUnderLock`
+    /// when, past the release, the thread holds the preempt lock or a
+    /// ceiling lock or runs with interrupts disabled.
     #[inline(always)]
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait<T, G: LockOps>(&'static self, mut guard: MutexGuard<T, G>) -> MutexGuard<T, G>
@@ -60,6 +65,11 @@ impl<L: NestingLock> LockedCondvar<L> {
         guard
     }
 
+    /// Wait while `condition` holds on the guarded value, testing it
+    /// again after each wake. Raises `NotInThread` from an interrupt
+    /// handler. Each wait raises `BlockedUnderLock` as
+    /// [`wait`](Self::wait) does; with `condition` false at the call, no
+    /// wait runs and none is checked.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_while<T, G: LockOps, F>(
         &'static self,
@@ -126,7 +136,8 @@ impl<L: NestingLock> LockedCondvar<L> {
 
     /// Repeatedly wait until either `condition` becomes false or
     /// `deadline` elapses. On timeout, drops the guard (releasing the
-    /// mutex) and returns `Err(TimedOut)`.
+    /// mutex) and returns `Err(TimedOut)`. Checks its caller as
+    /// [`wait_while`](Self::wait_while) does.
     #[cfg_attr(feature = "track-locks", track_caller)]
     pub fn wait_while_until<T, G: LockOps, F>(
         &'static self,

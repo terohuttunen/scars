@@ -64,7 +64,8 @@ fn init() {
                     })
                     .start();
 
-                sender0.send(2);
+                // `send` may block, which the held ceiling forbids.
+                assert!(sender0.try_send(2).is_ok());
             });
             // Medium priority thread can run now, and then low priority continues
             sender0.send(0);
