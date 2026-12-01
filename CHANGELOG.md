@@ -6,7 +6,7 @@ The crates release together under one version.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.2.0] - 2026-12-01
 
 The first release with the kernel. `scars` 0.1.0 reserves the crate
 name and holds no code.
@@ -43,6 +43,12 @@ name and holds no code.
   `set_fault_hook` installs or through the khal, and ends the run with
   a non-zero exit code. `track-locks` lists the locks held at the fault
   with the calls that took them.
+- Blocking checks: a call that may block raises `BlockedUnderLock`
+  from a thread holding a ceiling lock, an interrupt lock or the preempt
+  lock, `IdleThreadBlocked` from the idle thread and `init`, and
+  `NotInThread` from a handler, on entry to the call whether or not it
+  would block. A condition variable's `wait_while` checks each wait it
+  runs.
 - Per-thread CPU clocks and budgets (`execution-time`,
   `execution-time-monitor`), and the kernel's trace hooks (`tracing`).
 - Kernel HALs for the SiFive E310 (on QEMU), ESP32-C6, ESP32-S3,
@@ -50,6 +56,18 @@ name and holds no code.
   STM32H743 and STM32H753, a pthreads-based simulator on Linux, and a
   synchronous mock for unit tests, on architecture crates for ARMv6-M,
   ARMv7-M and ARMv8-M, RV32 and Xtensa LX7.
+- Applications build with Cargo alone: a khal installs its linker
+  script on the link search path as `scars-khal.x`, and its chip's
+  memory layout as `memory.x`, which an application replaces under
+  `SCARS_MEMORY=app`. `SCARS_TIMER_FREQ_HZ` in the build environment
+  selects the kernel timer's rate, and on the E310 and the ESP32s
+  declares the rate the chip fixes.
+- `scars::sync::atomic`, the atomic types of `portable-atomic`, with the
+  backend the khal selects: an atomic wider than the core's instructions
+  masks interrupts around each operation, and on the dual-core RP2350
+  and ESP32-S3 also takes a lock. On a chip with compare-and-swap, a
+  build that turns on `portable-atomic`'s `critical-section` feature
+  fails to compile.
 - `scars-khal`, the traits a khal implements; `scars-macros`, the
   `init`, `idle_thread_hook`, `configure_clocks` and trace attributes;
   `scars-fault` and `scars-fault-macros`, fault codes and their
@@ -57,3 +75,5 @@ name and holds no code.
 - The crates share one version and are licensed under
   `MIT OR Apache-2.0`. Cargo rejects a build graph with two versions of
   `scars` (`links = "scars"`).
+
+[0.2.0]: https://github.com/terohuttunen/scars/releases/tag/v0.2.0
