@@ -169,6 +169,45 @@ An application depends on `scars` with the feature of its chip
 output channel: defmt over RTT on the probe boards, semihosting on QEMU,
 the host on the simulator.
 
+### Application setup
+
+An application builds with Cargo alone. Its `Cargo.toml` names the chip
+feature, and its `.cargo/config.toml` names the target, the runner and
+the khal's linker script, which every khal installs as `scars-khal.x` on
+the link search path:
+
+```toml
+# Cargo.toml
+[dependencies]
+scars = { version = "0.2", features = ["chip-stm32f429"] }
+defmt = "1.2"
+
+# .cargo/config.toml
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.thumbv7em-none-eabihf]
+runner = "probe-rs run --chip STM32F429ZITx --connect-under-reset"
+rustflags = ["-Ctarget-cpu=cortex-m4", "-Clink-arg=-Tscars-khal.x"]
+```
+
+A khal's README names the target, `rustflags` and `[env]` variables of
+its boards. The khal installs its chip's memory layout as `memory.x`. A
+board with another layout, a bootloader at the start of flash or another
+variant of the chip, sets `SCARS_MEMORY = "app"` in `[env]`, and its
+build script puts its own `memory.x`, with the regions the khal's README
+names, on the link search path:
+
+```rust
+// build.rs
+fn main() {
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::copy("memory.x", out.join("memory.x")).unwrap();
+    println!("cargo:rustc-link-search={}", out.display());
+    println!("cargo:rerun-if-changed=memory.x");
+}
+```
+
 ## Program structure
 
 A program is a `#![no_std]`, `#![no_main]` crate with one function under
