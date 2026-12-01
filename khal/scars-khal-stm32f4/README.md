@@ -24,8 +24,12 @@ STM32F429ZI (`chip-stm32f429`), the `nucleo-f446ze` board on an STM32F446ZE
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
-takes the local lock. defmt-rtt, `portable-atomic`'s 64-bit atomics and the
-PAC's `Peripherals::take` run under it with interrupts masked.
+takes the local lock. defmt-rtt and the PAC's `Peripherals::take` run
+under it with interrupts masked.
+
+`portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics
+mask interrupts around each operation. A build that also turns on its
+`critical-section` feature fails to compile.
 
 ## Clock and alarm
 

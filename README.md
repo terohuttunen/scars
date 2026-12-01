@@ -686,6 +686,10 @@ The other primitives, each in `scars::sync`:
 - `Notify<L>`: a wait queue; `notify_one` wakes the highest-priority
   waiter, `notify_all` every waiter.
 - `Once` and `OnceLock<T, L>`: one-time initialization.
+- `atomic`: the atomic types of `portable-atomic`. A width the core has no
+  instructions for masks interrupts around each operation, and on a
+  dual-core chip also takes a lock; the khal's README names its
+  `portable-atomic` backend.
 
 ## Async tasks and executors
 

@@ -29,6 +29,11 @@ in the `scars` crate, which enables `multi-core`).
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 | Semihosting | Exit codes, while a debugger is attached |
 
+`portable-atomic` takes `unsafe-assume-privileged`: its 64-bit atomics,
+which the LX7 has no instructions for, take a lock of its own, one of
+67 by address, with interrupts masked, which excludes the other core. A
+build that also turns on its `critical-section` feature fails to compile.
+
 The service call is work, not an interrupt of its own: it runs as the
 outermost trap returns to a thread at INTLEVEL 0. A thread that requests
 it pends the software interrupt, which traps once the thread's INTLEVEL

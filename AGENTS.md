@@ -163,12 +163,16 @@ channel, so `test` and `bench` skip the board.
    script, clock tree). Every khal crate carries one.
 3. The board's manifest `name` must match its filename.
 4. Each khal crate selects its own `portable-atomic` backend by declaring
-   `portable-atomic` in its `Cargo.toml` with the features the target
-   requires (e.g. `critical-section` for single-core targets without native
-   64-bit atomics, and `fallback` for a khal that uses an atomic wider than
-   the target's native ones). `scars` keeps a bare dep; Cargo unifies the
-   khal's choice into the kernel. The khal builds on its own, as docs.rs
-   builds it, with its declared features alone.
+   `portable-atomic` in its `Cargo.toml`. A target without compare-and-swap
+   (ARMv6-M) takes `critical-section`, under the khal's
+   `critical_section_impl!`. A target with it takes `fallback` with
+   `unsafe-assume-single-core`, or with `unsafe-assume-privileged` on a
+   multi-core chip: the atomics wider than its instructions mask interrupts
+   around each operation, and on a multi-core chip take a lock of their
+   own. Neither combines with `critical-section`. `scars` keeps a bare dep;
+   Cargo unifies the khal's choice into the kernel and the application.
+   The khal builds on its own, as docs.rs builds it, with its declared
+   features alone.
 5. A board with little RAM sizes the tests' thread stacks through
    `SCARS_TEST_STACK_SMALL`, `_MEDIUM` and `_LARGE` in its `[env]` (see
    `scars_test::stack`). A board whose flash does not hold the lib unit

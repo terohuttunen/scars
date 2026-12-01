@@ -24,9 +24,12 @@ on an STM32F103RB (`chip-stm32f103`, which turns on `khal-stm32f1` in the
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
-takes the local lock. defmt-rtt, `portable-atomic`'s 64-bit atomics (the
-alarm target among them) and the PAC's `Peripherals::take` run under it
-with interrupts masked.
+takes the local lock. defmt-rtt and the PAC's `Peripherals::take` run
+under it with interrupts masked.
+
+`portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics,
+the alarm target among them, mask interrupts around each operation. A
+build that also turns on its `critical-section` feature fails to compile.
 
 ## Clock and alarm
 

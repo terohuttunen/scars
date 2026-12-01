@@ -28,9 +28,9 @@ scars-khal.workspace = true
 # probe-rs services the call and exits with it.
 scars-arch-riscv.workspace = true
 esp32c6 = { version = "0.25.0", features = ["critical-section"] }
-static_cell = "2.1.1"
 const_env = "0.1.5"
 critical-section = { version = "1.2.0" }
-# RV32IMAC has native 32-bit atomics; 64-bit ones still need the
-# critical-section backend.
-portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }
+# The 64-bit atomics, which the core has no instructions for, run with
+# interrupts masked: the kernel runs on one core, and threads run in
+# machine mode.
+portable-atomic = { version = "1", default-features = false, features = ["unsafe-assume-single-core", "fallback"] }

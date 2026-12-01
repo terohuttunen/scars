@@ -24,10 +24,13 @@ DK (`chip-nrf52840`, which turns on `khal-nrf52840` in the `scars` crate).
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
-takes the local lock. defmt-rtt and `portable-atomic`'s 64-bit atomics
-(the alarm target among them) run under it with interrupts masked. The
+takes the local lock. defmt-rtt runs under it with interrupts masked. The
 PAC's `Peripherals::take` masks interrupts through
 `cortex_m::interrupt::free`, outside the local lock's count.
+
+`portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics,
+the alarm target among them, mask interrupts around each operation. A
+build that also turns on its `critical-section` feature fails to compile.
 
 ## Clock and alarm
 

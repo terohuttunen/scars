@@ -19,10 +19,8 @@ test = false
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-bit_field = "0.10.3"
 libc = "0.2.191"
 scars-khal.workspace = true
 scars-fault.workspace = true
-portable-atomic = { version = "1", default-features = false }
 defmt = "1.2.0"
 defmt-decoder = "1"

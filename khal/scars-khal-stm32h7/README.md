@@ -28,6 +28,10 @@ The `critical-section` implementation (`scars_khal::critical_section_impl!`)
 takes the local lock. defmt-rtt and the PAC's `Peripherals::take` run
 under it with interrupts masked.
 
+`portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics
+mask interrupts around each operation. A build that also turns on its
+`critical-section` feature fails to compile.
+
 ## Clock and alarm
 
 TIM2 counts at `TIMER_FREQ_HZ`, 1 MHz unless the build sets it,

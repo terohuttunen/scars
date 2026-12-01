@@ -19,6 +19,10 @@ machine (`khal-e310x` in the `scars` crate).
 | ISR stack | 4 KiB at the bottom of `.bss`, for traps from a thread and the traps that nest in them |
 | Semihosting | Exit codes, and defmt output (`defmt-semihosting`); `println!` with the `semihosting` feature |
 
+`portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics
+mask interrupts around each operation. A build that also turns on its
+`critical-section` feature fails to compile.
+
 The service call is not an interrupt: a request sets a flag, and the
 service call runs as the outermost trap returns to a thread, or through
 an `ecall` from a thread, whichever comes first while the thread admits

@@ -212,14 +212,13 @@ across the cores; no SIO hardware spinlock is claimed.
   taken inside a section and dropped after it keeps interrupts masked
   until its own release. The restore token is `()`. The crates that share
   state between the cores through it: `defmt-rtt` (the logger, taken for
-  each frame, so both cores print), `portable-atomic` (the 64-bit atomics,
-  which the M33 has no exclusive instructions for), `rp235x-pac`
-  (`Peripherals::take`), and application code.
+  each frame, so both cores print), `rp235x-pac` (`Peripherals::take`),
+  and application code.
 
 A core waiting for the global lock spins with its interrupts masked for as
-long as the other core holds it: a spin-lock section, a defmt frame, or one
-64-bit atomic operation. Every holder serializes with every other, since
-the lock is one for the chip. The kernel's `execution-time` counters are
+long as the other core holds it: a spin-lock section or a defmt frame.
+Every holder serializes with every other, since the lock is one for the
+chip. The kernel's `execution-time` counters are
 per-core seqlocks, written under the local lock alone: the accounting at
 an interrupt boundary takes no global lock, and so does not wait for the
 other core.
@@ -230,6 +229,10 @@ other core.
   `scars-arch-cortex-m`: that feature registers a second, single-core
   implementation.
 - `critical-section` without a restore-state feature: the token is `()`.
+- `portable-atomic` with `unsafe-assume-privileged`: its 64-bit atomics,
+  which the M33 has no instructions for, take a lock of its own, one of 67
+  by address, with interrupts masked, which excludes the other core. A
+  build that also turns on its `critical-section` feature fails to compile.
 
 `scars/tests/cross_core_print.rs` prints from a thread on each core at the
 same time.

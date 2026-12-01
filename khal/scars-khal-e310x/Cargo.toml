@@ -26,10 +26,12 @@ riscv = { version = "0.16.1"}
 scars-khal.workspace = true
 scars-arch-riscv.workspace = true
 e310x = {version = "0.11.0"}
-static_cell = "2.1.1"
 const_env = "0.1.5"
 critical-section = { version = "1.2.0" }
-portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }
+# The 64-bit atomics, which the core has no instructions for, run with
+# interrupts masked: the kernel runs on one core, and threads run in
+# machine mode.
+portable-atomic = { version = "1", default-features = false, features = ["unsafe-assume-single-core", "fallback"] }
 semihosting = { version = "0.1.25", features = ["stdio"], optional = true }
 
 [dev-dependencies]

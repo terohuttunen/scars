@@ -22,6 +22,10 @@ RV32IMAC hart, built on `scars-arch-riscv`. The `esp32c6` board runs it
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 | Semihosting | Exit codes, while a debugger is attached |
 
+`portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics
+mask interrupts around each operation. A build that also turns on its
+`critical-section` feature fails to compile.
+
 The service call is not an interrupt: a request sets a flag, and the
 service call runs as the outermost trap returns to a thread, or through
 an `ecall` from a thread, whichever comes first while the thread admits
