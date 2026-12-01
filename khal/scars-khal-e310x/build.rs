@@ -20,6 +20,7 @@ fn main() {
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=device.x");
     println!("cargo:rerun-if-env-changed=SCARS_MEMORY");
+    println!("cargo:rerun-if-env-changed=SCARS_TIMER_FREQ_HZ");
     println!("cargo:rerun-if-changed=default.lds");
     println!("cargo:rerun-if-changed=build.rs");
 }

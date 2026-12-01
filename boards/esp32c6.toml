@@ -13,7 +13,7 @@ script = "scars-khal.x"
 [env]
 # SYSTIMER_TARGET0_INTR source index into the interrupt matrix.
 SYSTIMER_TARGET0_SOURCE = "57"
-SYSTIMER_FREQ_HZ = "16_000_000"
+SCARS_TIMER_FREQ_HZ = "16_000_000"
 
 [runner]
 program = "probe-rs"

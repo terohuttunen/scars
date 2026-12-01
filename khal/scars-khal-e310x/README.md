@@ -30,8 +30,8 @@ it. Harts other than hart 0 park in `wfi` at reset.
 
 ## Clock and alarm
 
-`mtime` counts at `TIMER_FREQ_HZ`, the `MTIME_FREQ_HZ` the build sets
-(see Configuration). `clock_ticks` reads `mtimeh`, `mtime` and `mtimeh`
+`mtime` counts at `TIMER_FREQ_HZ`, the `SCARS_TIMER_FREQ_HZ` the build
+sets (see Configuration). `clock_ticks` reads `mtimeh`, `mtime` and `mtimeh`
 again, and repeats on a change of the high word. It wraps after 2^64
 ticks.
 
@@ -105,8 +105,9 @@ own on its link search path, defining `flash` and `ram`.
   installs under that name on the link search path, and which includes
   `scars.x`, `memory.x` and `defmt.x`) on
   `riscv32imac-unknown-none-elf`.
-- **`MTIME_FREQ_HZ`.** The rate of `mtime`, read from the build
-  environment (`[env]` in the board manifest), 10 MHz when unset.
+- **`SCARS_TIMER_FREQ_HZ`.** The rate `mtime` counts at, which the chip
+  fixes, read from the build environment (`[env]` in the board manifest
+  or `.cargo/config.toml`), 10 MHz when unset.
   `e310x-qemu` sets 32 768, the rate QEMU's `sifive_e` machine and the
   chip's real-time clock run `mtime` at.
 - **Runner.** `qemu-system-riscv32 -machine sifive_e -cpu sifive-e31`

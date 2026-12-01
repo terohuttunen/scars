@@ -1,6 +1,5 @@
 #![no_std]
 #![feature(linkage)]
-use const_env::env_item;
 use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
@@ -97,9 +96,13 @@ impl E310x {
     }
 }
 
-#[env_item]
-const MTIME_FREQ_HZ: u64 = 10_000_000;
-pub const TIMER_FREQ_HZ: u64 = MTIME_FREQ_HZ;
+/// The rate `mtime` counts at, `TICK_FREQ_HZ`. `SCARS_TIMER_FREQ_HZ` in the
+/// build environment, a board manifest's `[env]` or an application's
+/// `.cargo/config.toml`, replaces the default 10 MHz.
+pub const TIMER_FREQ_HZ: u64 = match option_env!("SCARS_TIMER_FREQ_HZ") {
+    Some(hz) => clock::parse_timer_freq_hz(hz),
+    None => 10_000_000,
+};
 
 pub struct InterruptClaim {
     interrupt_number: u16,

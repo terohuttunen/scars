@@ -17,7 +17,7 @@ script = "scars-khal.x"
 [env]
 # QEMU's `sifive_e` machine clocks `mtime` at 32 768 Hz, as the chip's
 # real-time clock does.
-MTIME_FREQ_HZ = "32_768"
+SCARS_TIMER_FREQ_HZ = "32_768"
 
 [runner]
 program = "qemu-system-riscv32"

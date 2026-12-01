@@ -59,7 +59,7 @@ and core 1 parks; core 0's doorbell trap exits with the code.
 
 ## Clock and alarm
 
-SYSTIMER unit 0 counts at `TIMER_FREQ_HZ`, the `SYSTIMER_FREQ_HZ` the
+SYSTIMER unit 0 counts at `TIMER_FREQ_HZ`, the `SCARS_TIMER_FREQ_HZ` the
 build sets, 16 MHz: the crystal's 40 MHz divided by 2.5. It counts on
 while a core is stalled. `clock_ticks` latches the counter, waits for
 the latch, reads the two halves and the low half again, and repeats on a
@@ -173,9 +173,9 @@ own on its link search path, defining `dram`, `drom`, `irom` and `iram`.
   installs under that name on the link search path, and which includes
   `scars.x`, `memory.x` and `defmt.x`) on
   `xtensa-esp32s3-none-elf`.
-- **`[env]`.** `SYSTIMER_FREQ_HZ`, the SYSTIMER's tick rate, 16 MHz when
-  unset; `SYSTIMER_TARGET0_SOURCE` and `SYSTIMER_TARGET1_SOURCE`, the
-  matrix source numbers of comparators 0 and 1's interrupts, 57 and 58
-  when unset.
+- **`[env]`.** `SCARS_TIMER_FREQ_HZ`, the SYSTIMER's tick rate, which the
+  chip fixes, 16 MHz when unset; `SYSTIMER_TARGET0_SOURCE` and
+  `SYSTIMER_TARGET1_SOURCE`, the matrix source numbers of comparators 0
+  and 1's interrupts, 57 and 58 when unset.
 - **Runner.** probe-rs with `--chip esp32s3`, over the chip's built-in
   USB-Serial-JTAG.

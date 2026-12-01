@@ -33,7 +33,7 @@ it. The CLINT timer is not used.
 
 ## Clock and alarm
 
-SYSTIMER unit 0 counts at `TIMER_FREQ_HZ`, the `SYSTIMER_FREQ_HZ` the
+SYSTIMER unit 0 counts at `TIMER_FREQ_HZ`, the `SCARS_TIMER_FREQ_HZ` the
 build sets, 16 MHz: the crystal's 40 MHz divided by 2.5. `clock_ticks`
 latches the counter, waits for the latch, reads the two halves and the
 low half again, and repeats on a change of the low half. The counter is
@@ -127,8 +127,8 @@ own on its link search path, defining `ram` and `rom`.
   installs under that name on the link search path, and which includes
   `scars.x`, `memory.x` and `defmt.x`) on
   `riscv32imac-unknown-none-elf`.
-- **`[env]`.** `SYSTIMER_FREQ_HZ`, the SYSTIMER's tick rate, 16 MHz when
-  unset; `SYSTIMER_TARGET0_SOURCE`, the matrix source number of
-  comparator 0's interrupt, 57 when unset.
+- **`[env]`.** `SCARS_TIMER_FREQ_HZ`, the SYSTIMER's tick rate, which the
+  chip fixes, 16 MHz when unset; `SYSTIMER_TARGET0_SOURCE`, the matrix
+  source number of comparator 0's interrupt, 57 when unset.
 - **Runner.** probe-rs with `--chip esp32c6`, over the chip's built-in
   USB-Serial-JTAG.

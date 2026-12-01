@@ -197,11 +197,14 @@ const SYSTIMER_TARGET0_SOURCE: u16 = 57;
 /// `HI` only 20. At 16 MHz that wraps in about nine years.
 const SYSTIMER_MAX_TICKS: u64 = (1 << 52) - 1;
 
-/// Average SYSTIMER tick rate: XTAL scaled by a fractional divider to
-/// f_XTAL / 2.5, i.e. 16 MHz, one tick per 1/16 us.
-#[env_item]
-const SYSTIMER_FREQ_HZ: u64 = 16_000_000;
-pub const TIMER_FREQ_HZ: u64 = SYSTIMER_FREQ_HZ;
+/// The SYSTIMER's average tick rate, `TICK_FREQ_HZ`: XTAL scaled by a
+/// fractional divider to f_XTAL / 2.5, i.e. 16 MHz, one tick per 1/16 us.
+/// `SCARS_TIMER_FREQ_HZ` in the build environment, a board manifest's
+/// `[env]` or an application's `.cargo/config.toml`, replaces it.
+pub const TIMER_FREQ_HZ: u64 = match option_env!("SCARS_TIMER_FREQ_HZ") {
+    Some(hz) => clock::parse_timer_freq_hz(hz),
+    None => 16_000_000,
+};
 
 impl Esp32C6 {
     /// Point peripheral interrupt `source` at CPU interrupt line `line`;

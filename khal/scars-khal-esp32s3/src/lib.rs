@@ -220,11 +220,15 @@ static SYSTIMER_LOCK: AtomicBool = AtomicBool::new(false);
 /// `HI` only 20. At 16 MHz that wraps in about nine years.
 const SYSTIMER_MAX_TICKS: u64 = (1 << 52) - 1;
 
-/// Average SYSTIMER tick rate: XTAL scaled by a fractional divider to
-/// f_XTAL / 2.5, i.e. 16 MHz, one tick per 1/16 us (TRM §11.4).
-#[env_item]
-const SYSTIMER_FREQ_HZ: u64 = 16_000_000;
-pub const TIMER_FREQ_HZ: u64 = SYSTIMER_FREQ_HZ;
+/// The SYSTIMER's average tick rate, `TICK_FREQ_HZ`: XTAL scaled by a
+/// fractional divider to f_XTAL / 2.5, i.e. 16 MHz, one tick per 1/16 us
+/// (TRM §11.4). `SCARS_TIMER_FREQ_HZ` in the build environment, a board
+/// manifest's `[env]` or an application's `.cargo/config.toml`, replaces
+/// it.
+pub const TIMER_FREQ_HZ: u64 = match option_env!("SCARS_TIMER_FREQ_HZ") {
+    Some(hz) => clock::parse_timer_freq_hz(hz),
+    None => 16_000_000,
+};
 
 /// Route `source` to CPU line `line` of core `core`.
 fn write_map(core: usize, source: u16, line: u32) {
