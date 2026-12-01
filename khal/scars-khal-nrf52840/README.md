@@ -105,6 +105,9 @@ the interrupt stack in the top 64 KiB. probe-rs loads it and starts it
 from its vector table there, and the core fetches its code from RAM
 through the system bus.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `FLASH` and `RAM`.
+
 ## Debug access
 
 A chip of build code F or later (FICR.INFO.VARIANT `AAF0` and up) closes
@@ -130,8 +133,9 @@ again until flash holds an image that opens it.
 ## Configuration
 
 - **Board manifest.** `features = ["chip-nrf52840"]`,
-  `[linker] script = "khal/scars-khal-nrf52840/default.lds"` (which
-  includes `scars.x`, `link.x` and `defmt.x`), and
+  `[linker] script = "scars-khal.x"` (`default.lds`, which `build.rs`
+  installs under that name on the link search path, and which includes
+  `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m4"]` on `thumbv7em-none-eabihf`.
   `ram = true` runs the tests from RAM.
 - **Clock tree.** `init` calls `_scars_configure_clocks`, which brings up

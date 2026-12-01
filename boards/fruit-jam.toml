@@ -18,7 +18,7 @@ test_runner = "probe-rs"
 examples_dirs = ["examples/rp2350"]
 
 [linker]
-script = "khal/scars-khal-rp2350/default.lds"
+script = "scars-khal.x"
 rustflags = ["-Ctarget-cpu=cortex-m33"]
 
 [runner]

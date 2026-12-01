@@ -84,6 +84,8 @@ pub enum TestRunner {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Linker {
+    /// The linker script's name on the link search path, where the
+    /// khal's build script installs it: `scars-khal.x`.
     #[serde(default)]
     pub script: Option<String>,
     #[serde(default)]

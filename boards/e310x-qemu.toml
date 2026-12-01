@@ -12,7 +12,7 @@ test_runner = "qemu"
 examples_dirs = ["examples/e310x"]
 
 [linker]
-script = "khal/scars-khal-e310x/default.lds"
+script = "scars-khal.x"
 
 [env]
 # QEMU's `sifive_e` machine clocks `mtime` at 32 768 Hz, as the chip's

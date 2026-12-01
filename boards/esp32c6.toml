@@ -8,7 +8,7 @@ test_runner = "probe-rs"
 examples_dirs = []
 
 [linker]
-script = "khal/scars-khal-esp32c6/default.lds"
+script = "scars-khal.x"
 
 [env]
 # SYSTIMER_TARGET0_INTR source index into the interrupt matrix.

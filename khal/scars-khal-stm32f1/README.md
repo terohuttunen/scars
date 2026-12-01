@@ -89,11 +89,15 @@ line preempts a syscall's kernel work.
 `0x08000000`, 128 KiB, and RAM at `0x20000000`, 20 KiB. There is no RAM
 image layout.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `FLASH` and `RAM`.
+
 ## Configuration
 
 - **Board manifest.** `features = ["chip-stm32f103"]`,
-  `[linker] script = "khal/scars-khal-stm32f1/default.lds"` (which
-  includes `scars.x`, `link.x` and `defmt.x`), and
+  `[linker] script = "scars-khal.x"` (`default.lds`, which `build.rs`
+  installs under that name on the link search path, and which includes
+  `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m3"]` on `thumbv7m-none-eabi`.
 - **Clock tree.** `init` first calls `_scars_configure_clocks`, which
   brings up the clock tree and returns its `ClockFrequencies`. The

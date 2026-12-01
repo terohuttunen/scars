@@ -8,7 +8,7 @@ ram = true
 examples_dirs = ["examples/stm32f4"]
 
 [linker]
-script = "khal/scars-khal-stm32f4/default.lds"
+script = "scars-khal.x"
 rustflags = ["-Ctarget-cpu=cortex-m4"]
 
 [runner]

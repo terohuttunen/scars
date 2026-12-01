@@ -111,13 +111,17 @@ into SRAM; the startup code zeroes `.bss`. An image of one mapped segment
 is never started. `default.lds` also provides `_int_threshold_addr`,
 `0x20001090`, the controller's threshold register.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `ram` and `rom`.
+
 ## Configuration
 
 - **Board manifest.** `features = ["khal-esp32c6"]` with
   `default-features = false` and
   `kernel_features = ["multithreading", "async", "raii-locks"]`,
-  `[linker] script = "khal/scars-khal-esp32c6/default.lds"` (which
-  includes `scars.x`, `memory.x` and `defmt.x`) on
+  `[linker] script = "scars-khal.x"` (`default.lds`, which `build.rs`
+  installs under that name on the link search path, and which includes
+  `scars.x`, `memory.x` and `defmt.x`) on
   `riscv32imac-unknown-none-elf`.
 - **`[env]`.** `SYSTIMER_FREQ_HZ`, the SYSTIMER's tick rate, 16 MHz when
   unset; `SYSTIMER_TARGET0_SOURCE`, the matrix source number of

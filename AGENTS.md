@@ -179,7 +179,12 @@ channel, so `test` and `bench` skip the board.
    code, at the bottom of SRAM and RAM above it. The STM32F4 and nRF52840
    khals ship it as `memory-<chip>-ram.x`; the STM32H7 khal generates it.
    A board on such a khal sets `ram = true` (see RAM images).
-7. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every
+7. A khal's `build.rs` installs its linker script as `scars-khal.x` and
+   its memory layout as `memory.x` in `OUT_DIR`, on the link search path;
+   the board manifest names the script, `[linker] script = "scars-khal.x"`.
+   Under `SCARS_MEMORY=app` it installs no `memory.x`, and removes one an
+   earlier run installed: the application provides its own.
+8. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every
    interrupt number it dispatches to the kernel itself: the alarm's line,
    a cross-core doorbell. Attaching a handler to one raises
    `RuntimeError::InterruptReserved`.

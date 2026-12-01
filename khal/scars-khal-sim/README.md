@@ -78,8 +78,9 @@ controller holds the threshold as 0 for `None` and `t + 1` for
   `kernel_features = ["bench-large", "execution-time-monitor"]` on
   `x86_64-unknown-linux-gnu`, with `test_runner = "native"`.
 - **Linking.** The binary links non-PIE and statically relocated
-  (`-Crelocation-model=static`, `-no-pie`), with
-  `khal/scars-khal-sim/sim-defmt.lds`: defmt's format-string tag is the
+  (`-Crelocation-model=static`, `-no-pie`), with `[linker] script =
+  "scars-khal.x"`, `sim-defmt.lds` as `build.rs` installs it on the link
+  search path: defmt's format-string tag is the
   low 16 bits of a static's address, which the decoder matches against
   the link-time address. The script adds defmt's `.defmt` section to the
   host linker's default script, and `scars.x` provides the default trace

@@ -8,7 +8,7 @@ test_runner = "probe-rs"
 examples_dirs = []
 
 [linker]
-script = "khal/scars-khal-esp32s3/default.lds"
+script = "scars-khal.x"
 rustflags = ["-Clinker=rust-lld", "-Clinker-flavor=ld.lld"]
 
 [env]

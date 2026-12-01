@@ -92,11 +92,15 @@ the code at the bottom, data, bss and the interrupt stack in the top
 `SCARS_MEMORY=ram`. The F429 flash layout leaves SRAM3 (`0x20020000`,
 64 KiB) and the CCM RAM to the application.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `FLASH` and `RAM`.
+
 ## Configuration
 
 - **Board manifest.** `features = ["chip-stm32f429"]` or
-  `["chip-stm32f446"]`, `[linker] script = "khal/scars-khal-stm32f4/default.lds"`
-  (which includes `scars.x`, `link.x` and `defmt.x`), and
+  `["chip-stm32f446"]`, `[linker] script = "scars-khal.x"`
+  (`default.lds`, which `build.rs` installs under that name on the link
+  search path, and which includes `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m4"]` on `thumbv7em-none-eabihf`.
   `ram = true` (the F429) runs the tests from RAM.
 - **Clock tree.** `init` first calls `_scars_configure_clocks`, which

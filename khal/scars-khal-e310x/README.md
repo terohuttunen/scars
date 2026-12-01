@@ -89,13 +89,17 @@ flash, and `.data` and `.bss` in RAM, with the ISR stack at the start of
 `_int_threshold_addr`, `0x0C200000`, hart 0's machine-mode threshold
 register.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `flash` and `ram`.
+
 ## Configuration
 
 - **Board manifest.** `features = ["khal-e310x"]` with
   `default-features = false` and
   `kernel_features = ["multithreading", "async", "bench-large"]`,
-  `[linker] script = "khal/scars-khal-e310x/default.lds"` (which
-  includes `scars.x`, `memory.x` and `defmt.x`) on
+  `[linker] script = "scars-khal.x"` (`default.lds`, which `build.rs`
+  installs under that name on the link search path, and which includes
+  `scars.x`, `memory.x` and `defmt.x`) on
   `riscv32imac-unknown-none-elf`.
 - **`MTIME_FREQ_HZ`.** The rate of `mtime`, read from the build
   environment (`[env]` in the board manifest), 10 MHz when unset.

@@ -13,7 +13,7 @@ ram = true
 examples_dirs = ["examples/nrf52840"]
 
 [linker]
-script = "khal/scars-khal-nrf52840/default.lds"
+script = "scars-khal.x"
 rustflags = ["-Ctarget-cpu=cortex-m4"]
 
 [runner]

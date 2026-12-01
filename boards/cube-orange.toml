@@ -19,7 +19,7 @@ test_runner = "none"
 examples_dirs = ["examples/cube-orange", "examples/stm32h7", "examples/shared"]
 
 [linker]
-script = "khal/scars-khal-stm32h7/default.lds"
+script = "scars-khal.x"
 rustflags = ["-Ctarget-cpu=cortex-m7"]
 
 [runner]

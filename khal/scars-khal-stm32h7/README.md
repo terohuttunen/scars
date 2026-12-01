@@ -103,6 +103,9 @@ application. cortex-m-rt's `set-vtor` feature points VTOR at the image's
 vector table at reset, so an image linked behind a bootloader takes its
 own vectors.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `FLASH` and `RAM`.
+
 ## Entry from a bootloader
 
 `__pre_init` and `init` return the core and the clocks to the state the
@@ -122,8 +125,9 @@ kernel runs on, whatever a resident bootloader left:
 ## Configuration
 
 - **Board manifest.** `features = ["chip-stm32h753v"]` or
-  `["chip-stm32h743v"]`, `[linker] script = "khal/scars-khal-stm32h7/default.lds"`
-  (which includes `scars.x`, `link.x` and `defmt.x`), and
+  `["chip-stm32h743v"]`, `[linker] script = "scars-khal.x"`
+  (`default.lds`, which `build.rs` installs under that name on the link
+  search path, and which includes `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m7"]` on `thumbv7em-none-eabihf`.
   `ram = true` (`nucleo-h753zi`) runs the tests from RAM.
 - **Flash behind a bootloader.** `[env]`

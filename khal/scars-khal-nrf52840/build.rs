@@ -1,5 +1,5 @@
 use std::env;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -17,10 +17,19 @@ fn main() {
         include_bytes!("memory-nrf52840.x")
     };
 
-    File::create(out.join("memory.x"))
-        .unwrap()
-        .write_all(memory_bytes)
-        .unwrap();
+    // `SCARS_MEMORY=app` leaves `memory.x` to the application, on its
+    // own link search path. A layout an earlier run installed would
+    // shadow the application's, and is removed.
+    if env::var("SCARS_MEMORY").is_ok_and(|memory| memory == "app") {
+        let _ = fs::remove_file(out.join("memory.x"));
+    } else {
+        File::create(out.join("memory.x"))
+            .unwrap()
+            .write_all(memory_bytes)
+            .unwrap();
+    }
+    // The linker script, which a binary links as `-Tscars-khal.x`.
+    fs::write(out.join("scars-khal.x"), include_bytes!("default.lds")).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
 
     println!("cargo:rerun-if-changed=memory-nrf52840.x");

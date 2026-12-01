@@ -6,15 +6,11 @@ use xshell::{Shell, cmd};
 
 /// Translate a board manifest into the environment variables cargo respects:
 /// - the board's rustflags, the linker script's `-T` among them (see
-///   [`rustflags_env`])
+///   [`rustflags_env`]); the linker finds the script by name on the link
+///   search path, where the khal's build script installs it
 /// - `CARGO_TARGET_<TRIPLE>_RUNNER` for the qemu / probe-rs / etc. runner
 /// - any `[env]` keys verbatim
-///
-/// The linker script path is resolved against `workspace_root` so the
-/// flag works regardless of where rust-lld is ultimately invoked from
-/// (notably: example crates outside the workspace run with their own
-/// build CWD, not the workspace root).
-pub fn project_env(board: &Board, workspace_root: &Path) -> BTreeMap<String, String> {
+pub fn project_env(board: &Board) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     // Cargo's `CARGO_TARGET_<triple>_*` lookup uppercases the triple
     // and replaces every non-alphanumeric byte with `_` — not just
@@ -36,8 +32,7 @@ pub fn project_env(board: &Board, workspace_root: &Path) -> BTreeMap<String, Str
     if let Some(linker) = &board.linker {
         let mut flags: Vec<String> = Vec::new();
         if let Some(script) = &linker.script {
-            let script_path = workspace_root.join(script);
-            flags.push(format!("-Clink-arg=-T{}", script_path.display()));
+            flags.push(format!("-Clink-arg=-T{script}"));
         }
         flags.extend(linker.rustflags.iter().cloned());
         if !flags.is_empty() {
@@ -159,7 +154,7 @@ pub fn run_cargo(
     extra: &[String],
     features: &[String],
 ) -> Result<()> {
-    let env = project_env(board, workspace_root);
+    let env = project_env(board);
     let args = cargo_args(board, sub, target, release, extra, features);
 
     let _dir = sh.push_dir(workspace_root);
@@ -187,7 +182,7 @@ pub fn unfit_test_targets(
     targets: &[Vec<String>],
     features: &[String],
 ) -> Result<Vec<Vec<String>>> {
-    let env = project_env(board, workspace_root);
+    let env = project_env(board);
     let mut extra: Vec<String> = vec!["--no-run".into(), "--message-format=json".into()];
     extra.extend(targets.concat());
     let args = cargo_args(

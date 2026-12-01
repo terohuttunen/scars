@@ -129,11 +129,15 @@ Both sizes are linker symbols, overridden with `--defsym` in the board's
 rustflags. The link fails when the two stacks overlap `.bss`, `.data` or
 `.uninit`.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `FLASH` and `RAM`.
+
 ## Configuration
 
 - **Board manifest.** `features = ["chip-rp2350"]`,
-  `[linker] script = "khal/scars-khal-rp2350/default.lds"` (which
-  includes `scars.x`, `link.x` and `defmt.x`), and
+  `[linker] script = "scars-khal.x"` (`default.lds`, which `build.rs`
+  installs under that name on the link search path, and which includes
+  `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m33"]` on
   `thumbv8m.main-none-eabihf`. A board with more flash or RAM sets
   `SCARS_RP2350_FLASH_LENGTH` or `SCARS_RP2350_RAM_LENGTH` in `[env]`;

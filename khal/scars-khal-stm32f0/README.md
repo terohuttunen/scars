@@ -87,13 +87,17 @@ A thread switch saves and restores PRIMASK in the thread's context.
 `0x08000000`, 64 KiB, and RAM at `0x20000000`, 8 KiB. There is no RAM
 image layout.
 
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
+own on its link search path, defining `FLASH` and `RAM`.
+
 ## Configuration
 
 - **Board manifest.** `features = ["chip-stm32f051"]` with
   `default-features = false` and
   `kernel_features = ["multithreading", "async"]`,
-  `[linker] script = "khal/scars-khal-stm32f0/default.lds"` (which
-  includes `scars.x`, `link.x` and `defmt.x`), and
+  `[linker] script = "scars-khal.x"` (`default.lds`, which `build.rs`
+  installs under that name on the link search path, and which includes
+  `scars.x`, `link.x` and `defmt.x`), and
   `rustflags = ["-Ctarget-cpu=cortex-m0"]` on `thumbv6m-none-eabi`.
 - **Clock tree.** `init` first calls `_scars_configure_clocks`, which
   brings up the clock tree and returns its `ClockFrequencies`. The

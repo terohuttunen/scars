@@ -15,7 +15,7 @@ test_runner = "probe-rs"
 examples_dirs = ["examples/stm32f0", "examples/shared"]
 
 [linker]
-script = "khal/scars-khal-stm32f0/default.lds"
+script = "scars-khal.x"
 rustflags = ["-Ctarget-cpu=cortex-m0"]
 
 [runner]
