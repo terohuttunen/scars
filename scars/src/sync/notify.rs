@@ -63,7 +63,7 @@
 use crate::Priority;
 use crate::fault::{KernelPanic, kernel_panic};
 use crate::kernel::scheduler::{ExecutionContext, RESCHEDULE_KIND_BLOCK_CURRENT, Scheduler};
-use crate::kernel::wait_queue::{WaitQueue, WaitQueueEntry, WaitQueueHandle, WaitQueueVTable};
+use crate::kernel::wait_queue::{LockedWaitQueue, WaitQueue, WaitQueueEntry, WaitQueueHandle};
 use crate::runtime_error;
 use crate::sync::lock::preempt_lock::CorePreemptLockKey;
 use crate::sync::protected::WaitMarker;
@@ -89,7 +89,7 @@ pub struct Notify<L: NestingLock> {
     wait_queue: PinProtected<WaitQueue, L>,
 
     /// Queued entries are intrusive: a waiting thread's `wait_queue`
-    /// handle points at this `wait_queue`, and the entry's own back
+    /// handle points at this `Notify`, and the entry's own back
     /// pointer points into it. The arming call returns while the waiter is still
     /// queued whenever a held lock defers the block, so no borrow spans
     /// the queued period and the `Notify` must not move for as long as
@@ -119,13 +119,10 @@ impl<L: NestingLock> Notify<L> {
             CorePreemptLock::with(|pkey| {
                 let entry = thread.get_wait_entry();
                 list.push_priority(thread.waiting_priority(pkey), entry);
-                let handle = unsafe {
-                    WaitQueueHandle::from_raw(
-                        &self.get_ref().wait_queue as *const PinProtected<WaitQueue, L>
-                            as *const (),
-                        Self::VTABLE as *const _,
-                    )
-                };
+                // SAFETY: `self` is pinned, and outlives the queued
+                // entry: a drop of the `Notify` with an entry queued is
+                // the kernel panic `WaitQueueDropped`.
+                let handle = unsafe { WaitQueueHandle::new(self) };
                 thread.arm_wait(pkey, handle);
             });
         });
@@ -303,18 +300,14 @@ impl<L: NestingLock> Notify<L> {
             }
         });
     }
+}
 
-    const VTABLE: &'static WaitQueueVTable = &WaitQueueVTable {
-        try_remove: Self::vt_try_remove,
-        try_reinsert: Self::vt_try_reinsert,
-    };
-
-    unsafe fn vt_try_remove(
-        queue: *const (),
+impl<L: NestingLock> LockedWaitQueue for Notify<L> {
+    fn try_remove(
+        self: Pin<&Self>,
         _pkey: CorePreemptLockKey<'_>,
-        entry: *const WaitQueueEntry,
+        entry: Pin<&WaitQueueEntry>,
     ) -> Result<bool, ()> {
-        let entry = unsafe { Pin::new_unchecked(&*entry) };
         // Fast path: an unlinked entry was already popped by a
         // notifier; nothing to remove. The read is stable: the entry
         // is re-linked only by its own thread arming a new wait,
@@ -325,12 +318,8 @@ impl<L: NestingLock> Notify<L> {
         if !entry.wait_queue_link.in_list() {
             return Ok(false);
         }
-        // SAFETY: vtable is invoked only while the owning `Notify` is
-        // alive; the queue pointer is therefore valid. The pin lift is
-        // sound because arming requires a pinned `Notify`.
-        let wait_queue =
-            unsafe { Pin::new_unchecked(&*(queue as *const PinProtected<WaitQueue, L>)) };
-        wait_queue
+        self.project_ref()
+            .wait_queue
             .kernel_try_with(|_, mut list: Pin<&mut WaitQueue>| {
                 // Re-check under `L`: a notifier may have popped the
                 // entry between the fast-path read and this
@@ -345,20 +334,17 @@ impl<L: NestingLock> Notify<L> {
             .map_err(|_| ())
     }
 
-    unsafe fn vt_try_reinsert(
-        queue: *const (),
+    fn try_reinsert(
+        self: Pin<&Self>,
         priority: Priority,
-        entry: *const WaitQueueEntry,
+        entry: Pin<&WaitQueueEntry>,
     ) -> Result<(), ()> {
-        let entry = unsafe { Pin::new_unchecked(&*entry) };
-        // Fast path: as in `vt_try_remove`.
+        // Fast path: as in `try_remove`.
         if !entry.wait_queue_link.in_list() {
             return Ok(());
         }
-        // SAFETY: as in `vt_try_remove`.
-        let wait_queue =
-            unsafe { Pin::new_unchecked(&*(queue as *const PinProtected<WaitQueue, L>)) };
-        wait_queue
+        self.project_ref()
+            .wait_queue
             .kernel_try_with(|_, list: Pin<&mut WaitQueue>| {
                 // Re-check under `L`: a concurrent pop may have
                 // unlinked the entry; reinserting it would corrupt

@@ -4,6 +4,7 @@ use crate::priority::AtomicPriority;
 use crate::sync::CorePreemptLockKey;
 use crate::sync::atomic::Ordering;
 use core::pin::Pin;
+use core::ptr::NonNull;
 
 pub struct WaitQueueTag {}
 
@@ -75,52 +76,73 @@ fn waiter_trampoline<H: WaitQueueEntryHandler>(arg: *const ()) {
     H::on_resume(this);
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct WaitQueueHandle {
-    queue: *const (),
-    vtable: &'static WaitQueueVTable,
+/// A [`WaitQueue`] behind the lock of its owner. The wake paths of a
+/// blocked thread reach the queue it waits on through a
+/// [`WaitQueueHandle`], without naming the lock's type, and take the
+/// lock under the kernel admission rule of
+/// [`NestingLock::kernel_try_with`](crate::sync::NestingLock::kernel_try_with).
+pub(crate) trait LockedWaitQueue {
+    /// Remove `entry` from the queue. `Ok(true)` if this call unlinked
+    /// the entry, `Ok(false)` if it was no longer queued (a notifier
+    /// already popped it), `Err(())` if the queue's lock could not be
+    /// taken from this context.
+    fn try_remove(
+        self: Pin<&Self>,
+        pkey: CorePreemptLockKey<'_>,
+        entry: Pin<&WaitQueueEntry>,
+    ) -> Result<bool, ()>;
+
+    /// Move `entry` to `priority` in the queue. `Ok(())` also when the
+    /// entry is no longer queued, `Err(())` if the queue's lock could
+    /// not be taken from this context.
+    fn try_reinsert(
+        self: Pin<&Self>,
+        priority: Priority,
+        entry: Pin<&WaitQueueEntry>,
+    ) -> Result<(), ()>;
 }
 
-#[allow(dead_code)]
+/// The wait queue a thread is armed on, which the thread's wake paths
+/// reach through [`LockedWaitQueue`].
+#[derive(Clone, Copy)]
+pub(crate) struct WaitQueueHandle(NonNull<dyn LockedWaitQueue>);
+
 impl WaitQueueHandle {
-    /// Remove `entry` from the wait queue. `Ok(true)` if this
-    /// call unlinked the entry, `Ok(false)` if it was no longer
-    /// queued (a notifier already popped it), `Err(())` if the
-    /// queue's lock could not be taken from this context.
+    /// A handle to `queue`.
+    ///
+    /// # Safety
+    /// `queue` stays alive at its pinned address for as long as the
+    /// handle is used.
+    pub unsafe fn new(queue: Pin<&(dyn LockedWaitQueue + 'static)>) -> Self {
+        WaitQueueHandle(NonNull::from(queue.get_ref()))
+    }
+
+    /// [`LockedWaitQueue::try_remove`] on the queue.
+    ///
+    /// # Safety
+    /// The queue is alive: the contract of [`new`](Self::new) holds.
     pub unsafe fn try_remove(
         &self,
         pkey: CorePreemptLockKey<'_>,
         entry: Pin<&WaitQueueEntry>,
     ) -> Result<bool, ()> {
-        unsafe { (self.vtable.try_remove)(self.queue, pkey, entry.get_ref()) }
+        // SAFETY: `new` took the queue pinned, and the caller keeps it
+        // alive.
+        unsafe { Pin::new_unchecked(self.0.as_ref()) }.try_remove(pkey, entry)
     }
 
+    /// [`LockedWaitQueue::try_reinsert`] on the queue.
+    ///
+    /// # Safety
+    /// As for [`try_remove`](Self::try_remove).
     pub unsafe fn try_reinsert(
         &self,
         priority: Priority,
         entry: Pin<&WaitQueueEntry>,
     ) -> Result<(), ()> {
-        unsafe { (self.vtable.try_reinsert)(self.queue, priority, entry.get_ref()) }
+        // SAFETY: as in `try_remove`.
+        unsafe { Pin::new_unchecked(self.0.as_ref()) }.try_reinsert(priority, entry)
     }
-
-    pub fn to_raw(&self) -> (*const (), *const WaitQueueVTable) {
-        (self.queue, self.vtable)
-    }
-
-    pub unsafe fn from_raw(queue: *const (), vtable: *const WaitQueueVTable) -> Self {
-        Self {
-            queue,
-            vtable: unsafe { &*(vtable as *const WaitQueueVTable) },
-        }
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) struct WaitQueueVTable {
-    pub(crate) try_remove:
-        unsafe fn(*const (), CorePreemptLockKey<'_>, *const WaitQueueEntry) -> Result<bool, ()>,
-    pub(crate) try_reinsert:
-        unsafe fn(*const (), Priority, *const WaitQueueEntry) -> Result<(), ()>,
 }
 
 /// Priority-ordered wait queue of [`WaitQueueEntry`] without an owning

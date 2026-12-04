@@ -181,7 +181,7 @@ pub trait ScopedLock: LockOps {
 
 // A lock that can be acquired and released in a nested fashion. The lock is released
 // in reverse order of acquisition.
-pub trait NestingLock: sealed::Sealed {
+pub trait NestingLock: sealed::Sealed + 'static {
     type Key<'guard>: Copy;
 
     #[cfg_attr(feature = "track-locks", track_caller)]
