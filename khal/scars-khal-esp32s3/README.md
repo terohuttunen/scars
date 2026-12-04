@@ -126,6 +126,9 @@ handler resumes at its own threshold.
 - **Interrupt stacks.** Each core's ISR stack is 8 KiB
   (`ISR_STACK_SIZE` and `CORE1_ISR_STACK_SIZE` in `default.lds`), with no
   overflow check.
+- **Idle stack.** Each core's idle thread has its own stack of 1 KiB;
+  core 0's runs `#[scars::init]`. `SCARS_IDLE_STACK_SIZE` sets the size
+  in bytes.
 - **Code size.** `.text` and its literals share one flash-mapped
   segment, and every `l32r` reaches back at most 256 KiB to its literal.
 

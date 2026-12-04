@@ -106,7 +106,8 @@ parks core 1 with interrupts disabled.
   1 KiB by default (see Memory), which the khal does not check for
   overflow.
 - **Idle stack.** Each core's idle thread has its own stack of 1 KiB;
-  core 0's runs `#[scars::init]`.
+  core 0's runs `#[scars::init]`. `SCARS_IDLE_STACK_SIZE` sets the size
+  in bytes.
 - **Global lock.** A core waiting for the global lock spins with its
   interrupts masked; see Locks.
 

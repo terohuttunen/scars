@@ -81,7 +81,7 @@ line preempts a syscall's kernel work.
 - **Interrupt stack.** Handlers run on the main stack, from the top of
   RAM down, which the khal does not bound.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
-  own stack of 1 KiB.
+  own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 - **Flash.** The image of the `scars` lib unit tests does not fit the
   128 KiB of flash; the board sets `lib_tests = false`, and the unit tests
   run on the `test` board.

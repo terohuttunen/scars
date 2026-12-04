@@ -15,6 +15,8 @@ impl CoreController for Simulator {
     /// `Context::init` writes nothing to the stack, and faults for a
     /// stack below the host's thread stack minimum.
     const MIN_STACK_SIZE: usize = 0;
+    /// The least stack `pthread_attr_setstack` takes for a thread.
+    const DEFAULT_IDLE_THREAD_STACK_SIZE: usize = libc::PTHREAD_STACK_MIN;
     type Context = VirtualContext;
     type HardwareError = SimulatorErrorKind;
     /// The service call's signal leaves the interrupt signal unmasked:

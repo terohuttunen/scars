@@ -6,6 +6,15 @@ The crates release together under one version.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `SCARS_IDLE_STACK_SIZE` in the build environment sets the stack size
+  of each core's idle thread, in bytes. Unset, the size is the khal's
+  `CoreController::DEFAULT_IDLE_THREAD_STACK_SIZE`, 1024 bytes unless
+  the khal sets it.
+
 ## [0.2.0] - 2026-12-01
 
 The first release with the kernel. `scars` 0.1.0 reserves the crate
@@ -76,4 +85,5 @@ name and holds no code.
   `MIT OR Apache-2.0`. Cargo rejects a build graph with two versions of
   `scars` (`links = "scars"`).
 
+[Unreleased]: https://github.com/terohuttunen/scars/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/terohuttunen/scars/releases/tag/v0.2.0

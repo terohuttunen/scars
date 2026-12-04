@@ -99,7 +99,7 @@ the thread's own.
 - **Interrupt stack.** The ISR stack is 4 KiB (`ISR_STACK_SIZE` in
   `default.lds`), with no overflow check.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
-  own stack of 1 KiB.
+  own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 
 ## Memory
 

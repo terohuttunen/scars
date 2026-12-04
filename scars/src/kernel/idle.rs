@@ -1,5 +1,5 @@
 use crate::Stack;
-use crate::kernel::hal::CoreId;
+use crate::kernel::hal::{CoreId, DEFAULT_IDLE_THREAD_STACK_SIZE};
 use crate::priority::Priority;
 #[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
 use crate::task::ThreadExecutor;
@@ -11,11 +11,18 @@ const IDLE_THREAD_PRIO: Priority = Priority::Thread(0);
 #[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
 const TEST_THREAD_PRIO: Priority = Priority::Thread(1);
 
-#[cfg(not(any(feature = "khal-sim", feature = "khal-test")))]
-const IDLE_THREAD_STACK_SIZE: usize = 1024;
-
-#[cfg(any(feature = "khal-sim", feature = "khal-test"))]
-const IDLE_THREAD_STACK_SIZE: usize = 1024 * 16;
+/// The size in bytes of each core's idle thread stack, which `init` and
+/// the idle hook run on: `SCARS_IDLE_STACK_SIZE` in the build environment,
+/// or the khal's `DEFAULT_IDLE_THREAD_STACK_SIZE`. A value that is not a
+/// decimal number, or a size that does not hold `Stack`'s canary and the
+/// khal's `MIN_STACK_SIZE`, fails to compile.
+const IDLE_THREAD_STACK_SIZE: usize = match option_env!("SCARS_IDLE_STACK_SIZE") {
+    Some(size) => match usize::from_str_radix(size, 10) {
+        Ok(size) => size,
+        Err(_) => panic!("SCARS_IDLE_STACK_SIZE is not a number of bytes"),
+    },
+    None => DEFAULT_IDLE_THREAD_STACK_SIZE,
+};
 
 mod internal {
     #[allow(dead_code)]
@@ -79,7 +86,7 @@ fn idle(core: CoreId) -> ! {
         // and drives the kernel through its entry points instead.
         #[cfg(all(test, feature = "multithreading", not(feature = "khal-test")))]
         {
-            static THREAD_STACK: crate::Stack<IDLE_THREAD_STACK_SIZE> = Stack::new();
+            static THREAD_STACK: crate::Stack<{ scars_test::stack::SMALL }> = Stack::new();
             static TEST_THREAD: crate::Thread<TEST_THREAD_PRIO, fn() -> !> = Thread::new("test");
 
             TEST_THREAD.init(THREAD_STACK.init()).attach(test).start();

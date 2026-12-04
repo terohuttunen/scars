@@ -66,7 +66,10 @@ controller holds the threshold as 0 for `None` and `t + 1` for
   aligned. The test stack tiers are 16 KiB each.
 - **Idle.** The idle thread's default hook calls `sched_yield`.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
-  own stack of 16 KiB.
+  own stack of the host's `PTHREAD_STACK_MIN` bytes, 16 KiB on x86-64
+  Linux; `SCARS_IDLE_STACK_SIZE` sets its size in bytes. A size below
+  `PTHREAD_STACK_MIN` compiles, and the idle thread's `Context::init`
+  faults with `ThreadStackInitFailed` at startup.
 - **Exit.** `on_exit` ends the process with `exit`, `on_abort` with
   `abort`; a fault prints its report and exits with its code's
   `FaultCode::exit_code`, whose low byte, the fault's domain, is the

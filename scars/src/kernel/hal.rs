@@ -44,6 +44,8 @@ pub(crate) const ALARM_PRIORITY: u8 = <kernel_hal::HAL as AlarmClockController>:
 
 pub(crate) type StackAlignment = <kernel_hal::HAL as CoreController>::StackAlignment;
 pub(crate) const MIN_STACK_SIZE: usize = <kernel_hal::HAL as CoreController>::MIN_STACK_SIZE;
+pub(crate) const DEFAULT_IDLE_THREAD_STACK_SIZE: usize =
+    <kernel_hal::HAL as CoreController>::DEFAULT_IDLE_THREAD_STACK_SIZE;
 
 #[allow(dead_code)]
 pub const NUM_CORES: usize = <kernel_hal::HAL as CoreController>::NUM_CORES;

@@ -594,6 +594,11 @@ pub trait CoreController: Sync {
     /// thread runs. Every stack passed to `init` holds at least this
     /// many bytes below `stack_ptr`.
     const MIN_STACK_SIZE: usize;
+    /// Bytes of each core's idle thread stack, which runs the
+    /// application's `init` and the idle hook, when the build environment
+    /// sets no `SCARS_IDLE_STACK_SIZE`. Holds the stack's canary and
+    /// [`MIN_STACK_SIZE`](Self::MIN_STACK_SIZE).
+    const DEFAULT_IDLE_THREAD_STACK_SIZE: usize = 1024;
     type Context: ContextInfo;
     type HardwareError: Fault;
 

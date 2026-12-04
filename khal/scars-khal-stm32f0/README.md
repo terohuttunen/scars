@@ -73,7 +73,7 @@ A thread switch saves and restores PRIMASK in the thread's context.
 - **Interrupt stack.** Handlers run on the main stack, from the top of
   RAM down, which the khal does not bound.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
-  own stack of 1 KiB.
+  own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 - **RAM and flash.** The board builds the kernel without
   `priority-inheritance` and `raii-locks`, sizes the test stack tiers at
   512, 768 and 1024 bytes through `SCARS_TEST_STACK_SMALL`, `_MEDIUM` and

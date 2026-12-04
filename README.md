@@ -353,6 +353,14 @@ The hook may use `InterruptLock` and `PreemptLock`. A `CeilingLock`
 raises `IdleThreadCeilingLock`, an `InheritanceLock`
 `IdleThreadInheritanceLock`, and a blocking call `IdleThreadBlocked`.
 
+Each idle thread has its own stack, which `init` and the hook run on:
+1 KiB on a bare-metal target and 16 KiB on the simulator.
+`SCARS_IDLE_STACK_SIZE` in the build environment sets its size in bytes,
+from a board manifest's or `.cargo/config.toml`'s `[env]`. A size that
+does not hold the stack's canary and the khal's `MIN_STACK_SIZE` fails
+to compile. On the simulator, a size below the host's thread stack
+minimum, `PTHREAD_STACK_MIN`, faults at startup.
+
 ## Interrupt handlers
 
 An interrupt handler is an `InterruptHandler<PRIO, F, CORE>` static. `PRIO`
