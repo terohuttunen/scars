@@ -80,6 +80,9 @@ impl RawEventHandler {
         self.pending.has_pending_events()
     }
 
+    /// Add `events` to the handler's pending events and queue the
+    /// handler for dispatch.
+    #[inline(never)]
     pub fn send_events(&'static self, events: Events) {
         self.pending.add_pending_events(events);
         Scheduler::queue_pending_events(Pin::static_ref(self));

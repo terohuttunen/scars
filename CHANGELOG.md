@@ -15,6 +15,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `CoreController::DEFAULT_IDLE_THREAD_STACK_SIZE`, 1024 bytes unless
   the khal sets it.
 
+### Removed
+
+- `events::sender::EventSenderVTable` and the hidden
+  `EventReceiver::SENDER_VTABLE`: an `EventSender` reaches its receiver
+  as a `&'static dyn EventReceiver`. `EventReceiver` drops its `Sized`
+  supertrait, and its `sender` requires `Self: Sized`.
+
 ## [0.2.0] - 2026-12-01
 
 The first release with the kernel. `scars` 0.1.0 reserves the crate
