@@ -14,6 +14,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   of each core's idle thread, in bytes. Unset, the size is the khal's
   `CoreController::DEFAULT_IDLE_THREAD_STACK_SIZE`, 1024 bytes unless
   the khal sets it.
+- `CoreController::STACK_GUARD_SIZE`, `None` unless the khal sets it:
+  how the khal checks the low end of each thread stack. Under `None` the
+  kernel keeps its canary; `Some(0)` is a stack limit, and `Some(n)` a
+  guard of `n` bytes the khal makes inaccessible while the stack's
+  thread runs, which `Stack` reserves below the stack proper. A stack
+  the khal checks has no canary.
 
 ### Removed
 

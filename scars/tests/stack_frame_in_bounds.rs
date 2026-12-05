@@ -1,8 +1,8 @@
 //! Attaching a thread to the smallest stack `Stack::new` accepts writes
-//! nothing outside the stack's usable part: the canary stays intact, and
-//! so does a guard array directly below the stack in one `repr(C)`
-//! static. A khal that refuses the stack faults in `attach`, which ends
-//! the test.
+//! nothing outside the stack's usable part: the canary, where the khal
+//! keeps one, stays intact, and so does a guard array directly below the
+//! stack in one `repr(C)` static. A khal that refuses the stack faults in
+//! `attach`, which ends the test.
 #![no_std]
 #![no_main]
 #![feature(type_alias_impl_trait)]
@@ -14,9 +14,21 @@ use scars::sync::atomic::{AtomicU32, Ordering};
 use scars::thread::{Thread, ThreadFn};
 use scars_khal::CoreController;
 
-/// The canary `Stack::init` splits off the front of the allocation.
-const CANARY_SIZE: usize = 16;
-const MIN_SIZE: usize = CANARY_SIZE + <scars::khal::HAL as CoreController>::MIN_STACK_SIZE;
+type Hal = scars::khal::HAL;
+
+/// The khal's stack alignment, the unit of the usable stack's size.
+const ALIGN: usize = core::mem::align_of::<<Hal as CoreController>::StackAlignment>();
+
+/// The span `Stack::init` splits off the front of the allocation: the
+/// khal's guard, or on a stack the khal does not check a canary of 16
+/// bytes or one alignment unit where that is larger.
+const RESERVED_SIZE: usize = match <Hal as CoreController>::STACK_GUARD_SIZE {
+    Some(size) => size,
+    None if ALIGN > 16 => ALIGN,
+    None => 16,
+};
+const MIN_SIZE: usize =
+    RESERVED_SIZE + <Hal as CoreController>::MIN_STACK_SIZE.next_multiple_of(ALIGN);
 
 const GUARD: u32 = 0xA5A5_A5A5;
 const GUARD_WORDS: usize = 8;

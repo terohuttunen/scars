@@ -554,7 +554,8 @@ pub trait ContextInfo {
     /// * `main_fn` - The main function of the thread.
     /// * `argument` - The argument of the thread.
     /// * `stack_ptr` - The stack pointer of the thread.
-    /// * `stack_size` - The size of the stack of the thread.
+    /// * `stack_size` - Bytes of the stack below `stack_ptr`, down to the
+    ///   low end of its allocation.
     /// * `context` - The context of the thread.
     unsafe fn init(
         name: &'static str,
@@ -594,6 +595,26 @@ pub trait CoreController: Sync {
     /// thread runs. Every stack passed to `init` holds at least this
     /// many bytes below `stack_ptr`.
     const MIN_STACK_SIZE: usize;
+    /// How the khal checks the low end of each thread stack on the
+    /// stack's core while the stack's thread runs there, and the bytes
+    /// the kernel reserves there for the check. `stack_ptr - stack_size`
+    /// is the low end of the stack [`ContextInfo::init`] receives.
+    ///
+    /// - `None`: the khal checks nothing. The kernel keeps a canary at the
+    ///   low end and checks it when the thread is switched out.
+    /// - `Some(0)`: a stack limit. The khal faults the thread's stack
+    ///   pointer moving below `stack_ptr - stack_size`, before a write
+    ///   below that address.
+    /// - `Some(n)`: a guard. The khal faults any access from the thread to
+    ///   the lowest `n` bytes of the stack, from `stack_ptr - stack_size`
+    ///   up. `n` is a multiple of the alignment of
+    ///   [`StackAlignment`](Self::StackAlignment); the guard starts
+    ///   aligned to `StackAlignment` and lies below the stack's
+    ///   [`MIN_STACK_SIZE`](Self::MIN_STACK_SIZE) bytes, and the kernel
+    ///   reads or writes none of its bytes.
+    ///
+    /// The kernel keeps no canary on a stack the khal checks.
+    const STACK_GUARD_SIZE: Option<usize> = None;
     /// Bytes of each core's idle thread stack, which runs the
     /// application's `init` and the idle hook, when the build environment
     /// sets no `SCARS_IDLE_STACK_SIZE`. Holds the stack's canary and

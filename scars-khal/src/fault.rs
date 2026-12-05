@@ -142,7 +142,8 @@ pub struct ThreadSnapshot {
     /// The size of the thread's stack, in bytes.
     pub stack_size: usize,
     /// Whether the canary below the stack holds its pattern; `false` after
-    /// the stack overflowed it.
+    /// the stack overflowed it. `true` on a stack the khal checks, which
+    /// has no canary: see `CoreController::STACK_GUARD_SIZE`.
     pub stack_intact: bool,
     /// The most bytes of the stack the thread has used.
     pub stack_peak: usize,
