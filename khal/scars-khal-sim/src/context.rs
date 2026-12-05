@@ -66,8 +66,19 @@ pub struct VirtualContext {
     pub(crate) alarm_held: Cell<bool>,
 }
 
-/// Size of a thread's signal stack.
-const SIGNAL_STACK_SIZE: usize = 256 * 1024;
+/// Size of a thread's signal stack, on which its signal handlers run:
+/// `SCARS_ISR_STACK_SIZE` in the build environment rounded up to a
+/// multiple of 16 bytes, or 256 KiB. A value that is not a positive
+/// decimal number fails to compile; a size below the host's
+/// `MINSIGSTKSZ` faults with `ThreadStackInitFailed` at the thread's
+/// first resume.
+const SIGNAL_STACK_SIZE: usize = match option_env!("SCARS_ISR_STACK_SIZE") {
+    Some(size) => match usize::from_str_radix(size, 10) {
+        Ok(size) if size > 0 => size.next_multiple_of(16),
+        _ => panic!("SCARS_ISR_STACK_SIZE is not a positive number of bytes"),
+    },
+    None => 256 * 1024,
+};
 
 impl VirtualContext {
     unsafe fn is_resumed(&self) -> bool {

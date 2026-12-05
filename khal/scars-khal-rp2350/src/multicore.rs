@@ -21,7 +21,7 @@ use crate::{RP2350, pac};
 
 unsafe extern "C" {
     /// Linker-provided top of core 1's MSP region. The region's size
-    /// is `_core1_isr_stack_size` (linker `PROVIDE`, default 1024 B)
+    /// is `_core1_isr_stack_size` (`SCARS_ISR_STACK_SIZE`, 1024 B unset)
     /// and it sits at the very top of RAM, immediately above core 0's
     /// cortex-m-rt boot/ISR stack. See `default.lds` for the layout.
     /// We pass `&_core1_stack_top as u32` as the SP word in the

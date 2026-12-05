@@ -14,7 +14,9 @@ PHDRS
   bss PT_LOAD;
 }
 
-ISR_STACK_SIZE = 1024 * 4;
+# ISR_STACK_SIZE: `SCARS_ISR_STACK_SIZE` in the build environment,
+# 4 KiB unset.
+INCLUDE scars-isr-stack.x
 
 # Absolute address of the interrupt priority threshold register the
 # trap handler saves and restores across context switches. On this chip

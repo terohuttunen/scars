@@ -20,8 +20,9 @@ PHDRS
 
 # The ISR stack of each core, which its traps from threads run on, and
 # on core 0 the stack of startup and the kernel's initialization.
-ISR_STACK_SIZE = 1024 * 8;
-CORE1_ISR_STACK_SIZE = 1024 * 8;
+# ISR_STACK_SIZE and CORE1_ISR_STACK_SIZE: `SCARS_ISR_STACK_SIZE` in
+# the build environment, 8 KiB unset.
+INCLUDE scars-isr-stack.x
 
 SECTIONS
 {

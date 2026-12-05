@@ -96,8 +96,9 @@ the thread's own.
   initial state into the context and nothing to the stack. Stacks are
   16-byte aligned.
 - **FPU.** RV32IMAC has none.
-- **Interrupt stack.** The ISR stack is 4 KiB (`ISR_STACK_SIZE` in
-  `default.lds`), with no overflow check.
+- **Interrupt stack.** The ISR stack is 4 KiB, with no overflow check.
+  `SCARS_ISR_STACK_SIZE` sets its size in bytes, rounded up to a
+  multiple of 16.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 

@@ -395,6 +395,14 @@ exti0.enable();
 - A handler that returns holding a scoped ceiling lock, an interrupt
   lock or a spin lock raises `LockHeldAtHandlerReturn`.
 
+Interrupt and event handlers run on their core's interrupt stack.
+`SCARS_ISR_STACK_SIZE` in the build environment sets its size in bytes,
+rounded up to a multiple of 16, from a board manifest's or
+`.cargo/config.toml`'s `[env]`; unset, the size is the khal's (see its
+README). A value that is not a positive decimal number fails the build,
+and a stack the RAM does not hold fails to link. On the simulator it
+sets the size of each thread's signal stack.
+
 ## Events and event handlers
 
 An event is a notification to a single recipient: a thread or an event

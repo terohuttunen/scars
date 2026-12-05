@@ -14,7 +14,7 @@ the kernel as a Linux x86-64 process. The `sim` board runs it
 | Clock | `CLOCK_MONOTONIC` |
 | Alarm | A timer pthread, waiting on a condition variable with the target as its deadline, which queues `SIGALRM` to the running thread |
 | Local lock | Blocks `SIGALRM` and `SIGUSR2` on the calling thread; `SIGUSR1` stays deliverable |
-| Signal stacks | 256 KiB per thread, allocated at its `Context::init`, on which its signal handlers run |
+| Signal stacks | 256 KiB per thread unless `SCARS_ISR_STACK_SIZE` sets the size, allocated at its `Context::init`, on which its signal handlers run |
 | Output | defmt, decoded in the process from its own ELF and written to stdout |
 
 `KERNEL_INTERRUPTS` is empty: neither the alarm nor the service call is
@@ -64,6 +64,10 @@ controller holds the threshold as 0 for `None` and `t + 1` for
   nothing to the stack. A stack below the host's thread stack minimum
   (`PTHREAD_STACK_MIN`) faults at `Context::init`. Stacks are 16-byte
   aligned. The test stack tiers are 16 KiB each.
+- **Signal stacks.** `SCARS_ISR_STACK_SIZE` sets the size of each
+  thread's signal stack in bytes, rounded up to a multiple of 16. A size
+  below the host's `MINSIGSTKSZ` compiles, and the thread faults with
+  `ThreadStackInitFailed` at its first resume.
 - **Idle.** The idle thread's default hook calls `sched_yield`.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of the host's `PTHREAD_STACK_MIN` bytes, 16 KiB on x86-64

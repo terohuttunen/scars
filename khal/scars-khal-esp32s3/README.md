@@ -123,9 +123,9 @@ handler resumes at its own threshold.
   initial state into the context and nothing to the stack. A trap spills
   the thread's register windows to its stack, which windowed frames grow
   by up to 48 bytes each. Stacks are 16-byte aligned.
-- **Interrupt stacks.** Each core's ISR stack is 8 KiB
-  (`ISR_STACK_SIZE` and `CORE1_ISR_STACK_SIZE` in `default.lds`), with no
-  overflow check.
+- **Interrupt stacks.** Each core's ISR stack is 8 KiB, with no overflow
+  check. `SCARS_ISR_STACK_SIZE` sets each core's size in bytes, rounded
+  up to a multiple of 16.
 - **Idle stack.** Each core's idle thread has its own stack of 1 KiB;
   core 0's runs `#[scars::init]`. `SCARS_IDLE_STACK_SIZE` sets the size
   in bytes.

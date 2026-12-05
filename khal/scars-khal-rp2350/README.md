@@ -126,9 +126,10 @@ two main stacks at the top of RAM:
 | Core 0's main stack, ending at the top of RAM | `_core0_isr_stack_size`, 1024 bytes by default |
 | Core 1's main stack, below core 0's | `_core1_isr_stack_size`, 1024 bytes by default |
 
-Both sizes are linker symbols, overridden with `--defsym` in the board's
-rustflags. The link fails when the two stacks overlap `.bss`, `.data` or
-`.uninit`.
+`SCARS_ISR_STACK_SIZE` in the build environment sets both sizes in
+bytes, rounded up to a multiple of 16. Both are linker symbols, and a
+`--defsym` in the board's rustflags overrides either. The link fails
+when the two stacks overlap `.bss`, `.data` or `.uninit`.
 
 `SCARS_MEMORY=app` installs no `memory.x`: the application puts its
 own on its link search path, defining `FLASH` and `RAM`.

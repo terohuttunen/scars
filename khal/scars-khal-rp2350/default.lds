@@ -12,9 +12,11 @@ INCLUDE defmt.x
 
 /* ── ISR stack layout ────────────────────────────────────────────────
  *
- * Top of RAM holds two MSP regions, one per core, both with sizes
- * configurable through linker symbols (defaults 1 KiB each, override
- * via `--defsym` rustflags or a higher-priority linker script).
+ * Top of RAM holds two MSP regions, one per core, sized by
+ * `_core0_isr_stack_size` and `_core1_isr_stack_size`. The
+ * `PROVIDE`s of `scars-isr-stack.x` set both to `SCARS_ISR_STACK_SIZE`
+ * in the build environment, 1 KiB unset; a `--defsym` in the
+ * rustflags overrides either.
  *
  * Core 0 sits at the very top of RAM so cortex-m-rt's
  * `_stack_start = _ram_end` default points straight at it — no need
@@ -39,8 +41,7 @@ INCLUDE defmt.x
  *
  * The assert below catches the case where the configured sizes don't
  * leave room for .bss/.data/.uninit. */
-PROVIDE(_core0_isr_stack_size = 1024);
-PROVIDE(_core1_isr_stack_size = 1024);
+INCLUDE scars-isr-stack.x
 _stack_end          = (ORIGIN(RAM) + LENGTH(RAM)) - _core0_isr_stack_size;
 _core1_stack_top    = _stack_end;
 _core1_stack_bottom = _core1_stack_top - _core1_isr_stack_size;
@@ -48,8 +49,8 @@ _core1_stack_bottom = _core1_stack_top - _core1_isr_stack_size;
 ASSERT(_core1_stack_bottom >= __euninit, "
 ERROR(scars-khal-rp2350): _core0_isr_stack_size + _core1_isr_stack_size
 exceed available RAM after .bss/.data/.uninit. Shrink one of the ISR
-stack sizes (e.g. `--defsym=_core1_isr_stack_size=512`) or move data
-out of RAM.");
+stack sizes (`SCARS_ISR_STACK_SIZE`, or e.g.
+`--defsym=_core1_isr_stack_size=512`) or move data out of RAM.");
 
 /* RP2350 boot ROM scans the first 4 KiB of flash for an Image Definition
  * block (BLOCK_MARKER_START word). Place `.start_block` immediately after

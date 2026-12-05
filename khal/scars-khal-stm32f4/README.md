@@ -77,7 +77,10 @@ line preempts a syscall's kernel work.
   frame: the exception entry stacks s0–s15 and FPSCR lazily, and the
   context switch saves s16–s31 into the thread's context.
 - **Interrupt stack.** Handlers run on the main stack, from the top of
-  RAM down, which the khal does not bound.
+  RAM down. `SCARS_ISR_STACK_SIZE` bounds it to that many bytes, rounded
+  up to a multiple of 16, and the link fails when it overlaps `.bss`,
+  `.data` or `.uninit`; unset, it takes the RAM above `.uninit`. The
+  khal does not check it for overflow.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 

@@ -79,7 +79,10 @@ line preempts a syscall's kernel work.
   core awake: while the core waits in `wfi`, probe-rs's RTT polling does
   not observe the kernel's output until the next halt.
 - **Interrupt stack.** Handlers run on the main stack, from the top of
-  RAM down, which the khal does not bound.
+  RAM down. `SCARS_ISR_STACK_SIZE` bounds it to that many bytes, rounded
+  up to a multiple of 16, and the link fails when it overlaps `.bss`,
+  `.data` or `.uninit`; unset, it takes the RAM above `.uninit`. The
+  khal does not check it for overflow.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 - **Flash.** The image of the `scars` lib unit tests does not fit the

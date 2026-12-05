@@ -14,6 +14,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   of each core's idle thread, in bytes. Unset, the size is the khal's
   `CoreController::DEFAULT_IDLE_THREAD_STACK_SIZE`, 1024 bytes unless
   the khal sets it.
+- `SCARS_ISR_STACK_SIZE` in the build environment sets the size of each
+  core's interrupt stack in bytes, rounded up to a multiple of 16, and on
+  the simulator the size of each thread's signal stack. Unset, the size
+  is the khal's: 4 KiB on the E310 and ESP32-C6, 8 KiB per core on the
+  ESP32-S3, 1 KiB per core on the RP2350, 256 KiB on the simulator, and
+  the RAM above `.uninit` on the other Cortex-M khals. A value that is
+  not a positive decimal number fails the build, and a stack the RAM
+  does not hold fails to link.
 - `CoreController::STACK_GUARD_SIZE`, `None` unless the khal sets it:
   how the khal checks the low end of each thread stack. Under `None` the
   kernel keeps its canary; `Some(0)` is a stack limit, and `Some(n)` a
