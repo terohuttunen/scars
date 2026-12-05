@@ -181,6 +181,13 @@ impl STM32F4 {
         rcc.apb1enr()
             .modify(|_, w| w.tim2en().set_bit().tim5en().set_bit());
 
+        // Clock DMA1, an AHB master, in run mode; `RCC_AHB1LPENR.DMA1LPEN`,
+        // set at reset, keeps it clocked in Sleep. While the core sleeps
+        // with no AHB master clocked, debug port reads through the bus
+        // matrix above 0x2000_4000 return the bus's previous data word
+        // (ES0206 2.2.3 workaround).
+        rcc.ahb1enr().modify(|_, w| w.dma1en().set_bit());
+
         // Make TIM2 IRQ deliverable. (Priority set below.)
         nvic::enable(pac::Interrupt::TIM2 as u16);
 

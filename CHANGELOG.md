@@ -28,6 +28,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   as a `&'static dyn EventReceiver`. `EventReceiver` drops its `Sized`
   supertrait, and its `sender` requires `Self: Sized`.
 
+### Fixed
+
+- The STM32F4 khal clocks DMA1 in run and Sleep mode. While the idle
+  thread slept in `wfi` with no AHB master clocked, the debug port's
+  reads above `0x2000_4000` returned the bus's previous data word
+  (ES0206 2.2.3): probe-rs read a RAM image's RTT control block as
+  corrupted.
+
 ## [0.2.0] - 2026-12-01
 
 The first release with the kernel. `scars` 0.1.0 reserves the crate

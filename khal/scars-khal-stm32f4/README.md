@@ -21,6 +21,7 @@ STM32F429ZI (`chip-stm32f429`), the `nucleo-f446ze` board on an STM32F446ZE
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | RCC, PWR, FLASH | Clock tree, voltage scaling, flash wait states and the ART accelerator, set at `init` (see Configuration) |
+| DMA1 clock | Enabled at `init` and, through `RCC_AHB1LPENR`'s reset value, kept on in Sleep: an AHB master clocked while the idle thread sleeps in `wfi`, under which the debug port's reads through the bus matrix return memory (ES0206 2.2.3 workaround). The khal does not use the controller |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
 The `critical-section` implementation (`scars_khal::critical_section_impl!`)
