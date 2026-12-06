@@ -879,6 +879,16 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "context_switch_keeps_mpu_rnr"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "stack_guard_overflow"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "ceiling_section_holds_off_handler"
 harness = false
 required-features = ["multithreading"]
