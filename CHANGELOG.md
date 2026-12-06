@@ -29,6 +29,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   guard of `n` bytes the khal makes inaccessible while the stack's
   thread runs, which `Stack` reserves below the stack proper. A stack
   the khal checks has no canary.
+- Stack checks in the khals: the `PSPLIM` stack limit on the RP2350.
 
 ### Changed
 

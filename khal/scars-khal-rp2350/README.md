@@ -25,6 +25,7 @@ handlers and event handlers.
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
+| PSPLIM | Each core's stack limit: the low end of the running thread's stack, set ahead of its PSP at each context switch and when the core starts its first thread |
 | Image definition block | `.start_block`, the boot ROM's executable image definition |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
@@ -98,7 +99,11 @@ parks core 1 with interrupts disabled.
   flash.
 - **Thread stacks.** `MIN_STACK_SIZE` is 32 bytes, the basic exception
   frame `Context::init` writes below a new thread's stack pointer. Stacks
-  are 8-byte aligned.
+  are 8-byte aligned. A thread's stack pointer moving below the low end
+  of its `Stack` raises UsageFault, with `STKOF` in CFSR, ahead of a
+  write below it (`STACK_GUARD_SIZE` is `Some(0)`); `Stack` reserves no
+  bytes for the check. An access below the stack through another
+  register than SP goes unchecked.
 - **FPU.** A thread that has used the FPU switches with an extended
   frame: the exception entry stacks s0–s15 and FPSCR lazily, and the
   context switch saves s16–s31 into the thread's context.

@@ -10,6 +10,19 @@ use scars_khal::*;
 /// exception frame the thread's first exception return pops.
 pub const MIN_STACK_SIZE: usize = core::mem::size_of::<cortex_m_rt::ExceptionFrame>();
 
+/// How a khal on this crate checks the low end of a thread stack, its
+/// `CoreController::STACK_GUARD_SIZE`. ARMv8-M Mainline: a stack limit,
+/// `Some(0)`, in `PSPLIM`. Otherwise no check.
+#[cfg(target_feature = "v8m.main")]
+pub const STACK_GUARD_SIZE: Option<usize> = Some(0);
+#[cfg(not(target_feature = "v8m.main"))]
+pub const STACK_GUARD_SIZE: Option<usize> = None;
+
+/// The stack alignment of a khal on this crate, its
+/// `CoreController::StackAlignment`: 8 bytes, the alignment of the AAPCS
+/// and of exception entry.
+pub type StackAlignment = A8;
+
 #[repr(C)]
 #[derive(Debug)]
 pub struct Context {
@@ -70,6 +83,11 @@ pub struct Context {
     s30: f32,
     #[cfg(target_feature = "fpregs")]
     s31: f32,
+
+    // The check of the thread's stack, armed by `_switch_context` and
+    // `start_first_thread`: the stack's low end for `PSPLIM`.
+    #[cfg(target_feature = "v8m.main")]
+    stack_guard: u32,
 }
 
 impl ContextInfo for Context {
@@ -91,10 +109,18 @@ impl ContextInfo for Context {
         main_fn: *const (),
         argument: Option<*const u8>,
         stack_ptr: *const u8,
-        _stack_size: usize,
+        stack_size: usize,
         context: *mut Self,
     ) {
+        // The low end of the stack: the `PSPLIM` value.
+        let low = stack_ptr as usize - stack_size;
+        #[cfg(not(target_feature = "v8m.main"))]
+        let _ = low;
         unsafe {
+            #[cfg(target_feature = "v8m.main")]
+            {
+                (*context).stack_guard = low as u32;
+            }
             (*context).r4 = 0;
             (*context).r5 = 0;
             (*context).r6 = 0;
@@ -382,6 +408,15 @@ macro_rules! fault_vector {
 /// # Safety
 /// As `CoreController::start_first_thread`.
 pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
+    // The stack check of the idle thread, armed ahead of the switch to its
+    // stack. `PSPLIM` takes the limit while PSP is unused: the asm writes
+    // PSP above it.
+    #[cfg(target_feature = "v8m.main")]
+    // SAFETY: the caller's contract: `idle_context` is initialized, and
+    // the core runs no thread on PSP.
+    unsafe {
+        asm!("msr psplim, {}", in(reg) (*idle_context).stack_guard, options(nomem, nostack));
+    }
     unsafe {
         asm!(
             // Stash idle_context in r6 so the basepri load below can
@@ -651,8 +686,9 @@ macro_rules! impl_core_controller {
         }
 
         impl ::scars_khal::CoreController for $struct_name {
-            type StackAlignment = ::scars_khal::A8;
+            type StackAlignment = $crate::StackAlignment;
             const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
+            const STACK_GUARD_SIZE: Option<usize> = $crate::STACK_GUARD_SIZE;
             type Context = $crate::Context;
             type HardwareError = $crate::CortexMFault;
             /// PendSV runs at the lowest hardware priority, the level of
@@ -770,6 +806,13 @@ pub unsafe extern "C" fn _switch_context(_old: *mut Context, _new: *const Contex
         "mrs    r2, basepri",
         "str    r2, [r0, #10 * 4]",
         // Restore new context
+        // Arm the incoming thread's stack check ahead of its PSP:
+        // `PSPLIM` holds its limit before PSP takes a value above it. r2
+        // is caller-saved, restored by the exception return.
+        #[cfg(target_feature = "v8m.main")]
+        "ldr    r2, [r1, #{guard}]",
+        #[cfg(target_feature = "v8m.main")]
+        "msr    psplim, r2",
         // Restore psp from context 'sp'
         "ldr    r2, [r1, #9 * 4]",
         "msr    psp, r2",
@@ -790,6 +833,8 @@ pub unsafe extern "C" fn _switch_context(_old: *mut Context, _new: *const Contex
         "isb",
         "0:",
         "bx     lr",
+        #[cfg(target_feature = "v8m.main")]
+        guard = const core::mem::offset_of!(Context, stack_guard),
     );
 }
 
