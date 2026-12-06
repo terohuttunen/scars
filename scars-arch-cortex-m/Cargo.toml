@@ -30,3 +30,6 @@ semihosting = { version = "0.1.25", optional = true }
 [features]
 default = ["semihosting"]
 semihosting = ["dep:semihosting"]
+# Guard each thread stack with an ARMv7-M MPU region. ARMv8-M Mainline
+# checks its stacks with PSPLIM and ignores the feature.
+mpu-stack-guard = []

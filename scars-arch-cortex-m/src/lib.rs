@@ -12,16 +12,98 @@ pub const MIN_STACK_SIZE: usize = core::mem::size_of::<cortex_m_rt::ExceptionFra
 
 /// How a khal on this crate checks the low end of a thread stack, its
 /// `CoreController::STACK_GUARD_SIZE`. ARMv8-M Mainline: a stack limit,
-/// `Some(0)`, in `PSPLIM`. Otherwise no check.
+/// `Some(0)`, in `PSPLIM`. ARMv7-M with `mpu-stack-guard`: a guard of
+/// [`MPU_GUARD_SIZE`] bytes, one MPU region. Otherwise no check.
 #[cfg(target_feature = "v8m.main")]
 pub const STACK_GUARD_SIZE: Option<usize> = Some(0);
-#[cfg(not(target_feature = "v8m.main"))]
+#[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+pub const STACK_GUARD_SIZE: Option<usize> = Some(MPU_GUARD_SIZE);
+#[cfg(not(any(target_feature = "v8m.main", feature = "mpu-stack-guard")))]
 pub const STACK_GUARD_SIZE: Option<usize> = None;
 
 /// The stack alignment of a khal on this crate, its
 /// `CoreController::StackAlignment`: 8 bytes, the alignment of the AAPCS
-/// and of exception entry.
+/// and of exception entry, or with an MPU guard the guard's size, the
+/// alignment of its region.
+#[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+pub type StackAlignment = A32;
+#[cfg(not(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard")))]
 pub type StackAlignment = A8;
+
+/// Bytes of the MPU stack guard: the smallest region of an ARMv7-M MPU.
+pub const MPU_GUARD_SIZE: usize = 32;
+
+/// The stack guard in the MPU. The guard is the calling core's highest
+/// region, which takes priority over every region below it where they
+/// overlap. The region denies every access, privileged included, and
+/// execution. The MPU runs with `PRIVDEFENA`, the default memory map for
+/// privileged accesses outside its regions, and with `HFNMIENA` clear,
+/// which runs HardFault and NMI on the default map. `enable` disables
+/// every other region: the regions below the guard's are the
+/// application's from the first thread on. `_switch_context` leaves
+/// `MPU_RNR` as it found it, so a region selected ahead of a switch
+/// stays selected; contexts that program the MPU serialize their
+/// accesses to RNR and the region registers among themselves.
+#[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+mod mpu_guard {
+    use super::MPU_GUARD_SIZE;
+    use cortex_m::peripheral::MPU;
+
+    const RBAR_VALID: u32 = 1 << 4;
+    /// RASR of the guard: XN, AP 0b000 for no access, the SIZE field of a
+    /// `MPU_GUARD_SIZE` region, `2^(SIZE + 1)` bytes, and ENABLE.
+    const RASR_GUARD: u32 = (1 << 28) | ((MPU_GUARD_SIZE.trailing_zeros() - 1) << 1) | 1;
+    const CTRL_ENABLE: u32 = 1 << 0;
+    const CTRL_PRIVDEFENA: u32 = 1 << 2;
+
+    /// The number of regions of the calling core's MPU, 0 without one.
+    fn regions() -> u32 {
+        // SAFETY: `MPU::PTR` is the MPU's fixed address, and a read of
+        // its TYPE register has no side effect.
+        (unsafe { (*MPU::PTR)._type.read() } >> 8) & 0xFF
+    }
+
+    /// The RBAR word that places the guard region at `base`, aligned to
+    /// `MPU_GUARD_SIZE`. Its VALID bit selects the region by the word's
+    /// REGION field, which a write of the word to RBAR copies into RNR.
+    /// Panics on a core without an MPU region.
+    pub fn rbar(base: usize) -> u32 {
+        let region = regions()
+            .checked_sub(1)
+            .expect("MPU stack guard on a core without an MPU");
+        base as u32 | RBAR_VALID | region
+    }
+
+    /// Disable the calling core's MPU and every region a bootloader or
+    /// the reset left enabled, place the guard region at `rbar`, a value
+    /// of `rbar`, and enable the MPU. O(n) in the MPU's regions.
+    ///
+    /// # Safety
+    /// The calling core runs no thread, and `rbar` places the guard of the
+    /// thread it starts.
+    pub unsafe fn enable(rbar: u32) {
+        // SAFETY: `MPU::PTR` is the MPU's fixed address. The core runs on
+        // the default memory map while the MPU is disabled, and no thread
+        // runs whose stack a region change moves away from. Each RNR write
+        // selects the region the following RASR write disables; the RBAR
+        // write selects the guard region, which the RASR write configures.
+        unsafe {
+            let mpu = &*MPU::PTR;
+            mpu.ctrl.write(0);
+            cortex_m::asm::dsb();
+            cortex_m::asm::isb();
+            for region in 0..regions() {
+                mpu.rnr.write(region);
+                mpu.rasr.write(0);
+            }
+            mpu.rbar.write(rbar);
+            mpu.rasr.write(RASR_GUARD);
+            mpu.ctrl.write(CTRL_ENABLE | CTRL_PRIVDEFENA);
+        }
+        cortex_m::asm::dsb();
+        cortex_m::asm::isb();
+    }
+}
 
 #[repr(C)]
 #[derive(Debug)]
@@ -85,8 +167,9 @@ pub struct Context {
     s31: f32,
 
     // The check of the thread's stack, armed by `_switch_context` and
-    // `start_first_thread`: the stack's low end for `PSPLIM`.
-    #[cfg(target_feature = "v8m.main")]
+    // `start_first_thread`: the stack's low end for `PSPLIM` on ARMv8-M
+    // Mainline, the RBAR word of its guard region under `mpu-stack-guard`.
+    #[cfg(any(target_feature = "v8m.main", feature = "mpu-stack-guard"))]
     stack_guard: u32,
 }
 
@@ -112,14 +195,19 @@ impl ContextInfo for Context {
         stack_size: usize,
         context: *mut Self,
     ) {
-        // The low end of the stack: the `PSPLIM` value.
+        // The low end of the stack: the `PSPLIM` value, or the base of the
+        // guard region, aligned to `MPU_GUARD_SIZE` by `StackAlignment`.
         let low = stack_ptr as usize - stack_size;
-        #[cfg(not(target_feature = "v8m.main"))]
+        #[cfg(not(any(target_feature = "v8m.main", feature = "mpu-stack-guard")))]
         let _ = low;
         unsafe {
             #[cfg(target_feature = "v8m.main")]
             {
                 (*context).stack_guard = low as u32;
+            }
+            #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+            {
+                (*context).stack_guard = mpu_guard::rbar(low);
             }
             (*context).r4 = 0;
             (*context).r5 = 0;
@@ -416,6 +504,12 @@ pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
     // the core runs no thread on PSP.
     unsafe {
         asm!("msr psplim, {}", in(reg) (*idle_context).stack_guard, options(nomem, nostack));
+    }
+    #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+    // SAFETY: the caller's contract: `idle_context` is initialized, and
+    // the core runs no thread.
+    unsafe {
+        mpu_guard::enable((*idle_context).stack_guard);
     }
     unsafe {
         asm!(
@@ -807,12 +901,27 @@ pub unsafe extern "C" fn _switch_context(_old: *mut Context, _new: *const Contex
         "str    r2, [r0, #10 * 4]",
         // Restore new context
         // Arm the incoming thread's stack check ahead of its PSP:
-        // `PSPLIM` holds its limit before PSP takes a value above it. r2
-        // is caller-saved, restored by the exception return.
+        // `PSPLIM` holds its limit before PSP takes a value above it,
+        // and the guard region moves to its stack. The RBAR word's VALID
+        // bit selects the guard region in RNR, and RNR takes back the
+        // value it held ahead of the write. r2, r3 and r12 are
+        // caller-saved, restored by the exception return.
         #[cfg(target_feature = "v8m.main")]
         "ldr    r2, [r1, #{guard}]",
         #[cfg(target_feature = "v8m.main")]
         "msr    psplim, r2",
+        #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+        "ldr    r2, [r1, #{guard}]",
+        #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+        "movw   r3, #0xed98", // MPU_RNR, MPU_RBAR 4 bytes up
+        #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+        "movt   r3, #0xe000",
+        #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+        "ldr    r12, [r3]",
+        #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+        "str    r2, [r3, #4]",
+        #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
+        "str    r12, [r3]",
         // Restore psp from context 'sp'
         "ldr    r2, [r1, #9 * 4]",
         "msr    psp, r2",
@@ -833,7 +942,7 @@ pub unsafe extern "C" fn _switch_context(_old: *mut Context, _new: *const Contex
         "isb",
         "0:",
         "bx     lr",
-        #[cfg(target_feature = "v8m.main")]
+        #[cfg(any(target_feature = "v8m.main", feature = "mpu-stack-guard"))]
         guard = const core::mem::offset_of!(Context, stack_guard),
     );
 }

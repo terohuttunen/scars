@@ -29,7 +29,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   guard of `n` bytes the khal makes inaccessible while the stack's
   thread runs, which `Stack` reserves below the stack proper. A stack
   the khal checks has no canary.
-- Stack checks in the khals: the `PSPLIM` stack limit on the RP2350.
+- Stack checks in the khals: a 32-byte MPU guard on the STM32F4,
+  STM32H7 and nRF52840 (`mpu-stack-guard` of `scars-arch-cortex-m`), and
+  the `PSPLIM` stack limit on the RP2350. A guarded khal aligns its
+  stacks to 32 bytes.
 
 ### Changed
 
