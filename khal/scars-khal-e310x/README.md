@@ -17,6 +17,8 @@ machine (`khal-e310x` in the `scars` crate).
 | `mscratch` | The running thread's context; zero inside a trap and before the first thread |
 | `mtvec` | `_trap_vector`, the trap entry of `scars-arch-riscv` |
 | ISR stack | 4 KiB at the bottom of `.bss`, for traps from a thread and the traps that nest in them |
+| PMP entries 0 and 1 | The stack guard: entry 0 a NAPOT region without permissions over the 32 bytes at the low end of the running thread's stack, moved at each return to a thread; entry 1 every permission over the address space. Programmed when the core starts its first thread |
+| `mstatus.MPRV` | Set when the core starts its first thread: an `mret` into a thread leaves `MPP` at user mode, which checks the thread's loads and stores against the PMP entries. A trap from a thread sets `MPP` to machine mode, which the entries do not check; a handler a nested trap returns to runs with `MPP` at user mode, on the ISR stack |
 | Semihosting | Exit codes, and defmt output (`defmt-semihosting`); `println!` with the `semihosting` feature |
 
 `portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics
@@ -75,7 +77,11 @@ thread's own.
   30.5 µs, and a `Duration` rounds up to whole ticks.
 - **Thread stacks.** `MIN_STACK_SIZE` is 0: `Context::init` writes the
   initial state into the context and nothing to the stack. Stacks are
-  16-byte aligned.
+  32-byte aligned, the alignment of the guard's NAPOT region. The lowest
+  32 bytes of each `Stack` are its guard (`STACK_GUARD_SIZE` is
+  `Some(32)`): a load or store to it raises a load or store access
+  fault, `mcause` 5 or 7, with the address in `mtval`. A frame larger
+  than the guard can write below it without an access to it.
 - **FPU.** RV32IMAC has none.
 - **Interrupt stack.** The ISR stack is 4 KiB, with no overflow check.
   `SCARS_ISR_STACK_SIZE` sets its size in bytes, rounded up to a

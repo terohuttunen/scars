@@ -5,7 +5,88 @@ use scars_fault::Fault;
 use scars_khal::FaultReport;
 use scars_khal::*;
 
-global_asm!(include_str!("trap.S"));
+global_asm!(
+    include_str!("trap.S"),
+    stack_guard = const STACK_GUARD_SIZE.is_some() as usize,
+    stack_guard_offset = const STACK_GUARD_OFFSET,
+);
+
+/// Bytes of the PMP stack guard: a NAPOT region of 32 bytes.
+pub const PMP_GUARD_SIZE: usize = 32;
+
+/// How a khal on this crate checks the low end of a thread stack, its
+/// `CoreController::STACK_GUARD_SIZE`: with `pmp-stack-guard`, a guard of
+/// [`PMP_GUARD_SIZE`] bytes in PMP entry 0; otherwise no check.
+#[cfg(feature = "pmp-stack-guard")]
+pub const STACK_GUARD_SIZE: Option<usize> = Some(PMP_GUARD_SIZE);
+#[cfg(not(feature = "pmp-stack-guard"))]
+pub const STACK_GUARD_SIZE: Option<usize> = None;
+
+/// The stack alignment of a khal on this crate, its
+/// `CoreController::StackAlignment`: 16 bytes, the psABI's, or with a PMP
+/// guard the guard's size, the alignment of its NAPOT region.
+#[cfg(feature = "pmp-stack-guard")]
+pub type StackAlignment = A32;
+#[cfg(not(feature = "pmp-stack-guard"))]
+pub type StackAlignment = A16;
+
+/// The offset of `RISCVTrapFrame::stack_guard`, which `trap.S` writes into
+/// `pmpaddr0`; 0 without the field, where `trap.S` writes nothing.
+#[cfg(feature = "pmp-stack-guard")]
+const STACK_GUARD_OFFSET: usize = core::mem::offset_of!(RISCVTrapFrame, stack_guard);
+#[cfg(not(feature = "pmp-stack-guard"))]
+const STACK_GUARD_OFFSET: usize = 0;
+
+/// The stack guard in the PMP. Threads run in machine mode with
+/// `mstatus.MPRV` set: the `mret` into a thread leaves `mstatus.MPP` at
+/// user mode, so the thread's loads and stores are checked as user-mode
+/// accesses against the unlocked PMP entries. A trap from a thread sets
+/// `MPP` to machine mode, which the entries do not check; a handler that
+/// a nested trap's `mret` returns to runs with `MPP` at user mode, checked
+/// against them on the ISR stack. Entry 0 is the guard, a
+/// NAPOT region without permissions over the running thread's guard, which
+/// `trap.S` moves at each switch; entry 1 grants every permission over the
+/// whole address space. The lowest matching entry decides an access.
+#[cfg(feature = "pmp-stack-guard")]
+mod pmp_guard {
+    use super::PMP_GUARD_SIZE;
+    use core::arch::asm;
+
+    /// `pmpcfg0` byte 0: A = NAPOT, no permissions.
+    const CFG_GUARD: usize = 0b11 << 3;
+    /// `pmpcfg0` byte 1: A = NAPOT, R, W and X.
+    const CFG_ALL: usize = (0b11 << 3) | 0b111;
+    /// `mstatus.MPRV`.
+    const MSTATUS_MPRV: usize = 1 << 17;
+
+    /// The `pmpaddr` value of the NAPOT guard region at `base`, aligned to
+    /// `PMP_GUARD_SIZE`: the address bits above bit 1, and the trailing
+    /// ones that encode the region's size.
+    pub const fn napot(base: usize) -> usize {
+        (base >> 2) | ((PMP_GUARD_SIZE >> 3) - 1)
+    }
+
+    /// Place the guard at `guard`, a value of `napot`, open the rest of
+    /// the address space through entry 1, and set `mstatus.MPRV`.
+    ///
+    /// # Safety
+    /// The hart runs no thread, and `guard` places the guard of the thread
+    /// it starts. PMP entries 0 and 1 are unlocked and hold no region the
+    /// running image relies on.
+    pub unsafe fn enable(guard: usize) {
+        // SAFETY: the caller's contract frees entries 0 and 1, and the
+        // writes leave entries 2 and 3 of `pmpcfg0` as they are. `MPRV`
+        // takes effect for machine-mode accesses once `MPP` holds user
+        // mode, and entry 1 then admits every access but the guard's.
+        unsafe {
+            asm!("csrw pmpaddr0, {}", in(reg) guard, options(nomem, nostack));
+            asm!("csrw pmpaddr1, {}", in(reg) usize::MAX, options(nomem, nostack));
+            asm!("csrc pmpcfg0, {}", in(reg) 0xFFFF, options(nomem, nostack));
+            asm!("csrs pmpcfg0, {}", in(reg) CFG_GUARD | (CFG_ALL << 8), options(nomem, nostack));
+            asm!("csrs mstatus, {}", in(reg) MSTATUS_MPRV, options(nomem, nostack));
+        }
+    }
+}
 
 /// `mstatus.MPIE`: the interrupt enable that `mret` restores into
 /// `mstatus.MIE`.
@@ -100,6 +181,10 @@ pub struct RISCVTrapFrame {
     pub pc: usize,      // Offset 29
     pub mstatus: usize, // Offset 30
     pub interrupt_threshold: usize,
+    /// The `pmpaddr0` value of the thread's guard region, which `trap.S`
+    /// writes on the switch to the thread.
+    #[cfg(feature = "pmp-stack-guard")]
+    stack_guard: usize,
     // f0-7     ft0-7    FP temporaries
     // f8-9     fs0-1    FP saved registers
     // f10-11   fa0-1    FP arguments/return values
@@ -125,9 +210,14 @@ impl ContextInfo for RISCVTrapFrame {
         main_fn: *const (),
         argument: Option<*const u8>,
         stack_ptr: *const u8,
-        _stack_size: usize,
+        stack_size: usize,
         context: *mut Self,
     ) {
+        // The guard's base, the low end of the stack, aligned to
+        // `PMP_GUARD_SIZE` by `StackAlignment`.
+        let low = stack_ptr as usize - stack_size;
+        #[cfg(not(feature = "pmp-stack-guard"))]
+        let _ = low;
         // The `mret` into the thread enables interrupts and stays in
         // machine mode.
         let mstatus: usize =
@@ -140,6 +230,10 @@ impl ContextInfo for RISCVTrapFrame {
             (*context).pc = main_fn as usize;
             (*context).mstatus = mstatus;
             (*context).interrupt_threshold = 0;
+            #[cfg(feature = "pmp-stack-guard")]
+            {
+                (*context).stack_guard = pmp_guard::napot(low);
+            }
         }
     }
 }
@@ -484,7 +578,8 @@ pub fn report_fault<H: CoreController<HardwareError = RISCFault>>(report: &Fault
 static CURRENT_THREAD_CONTEXT: AtomicPtr<RISCVTrapFrame> = AtomicPtr::new(core::ptr::null_mut());
 
 impl CoreController for RISCV32 {
-    type StackAlignment = A16;
+    type StackAlignment = StackAlignment;
+    const STACK_GUARD_SIZE: Option<usize> = STACK_GUARD_SIZE;
     /// `Context::init` writes the initial state into the context and
     /// nothing to the stack.
     const MIN_STACK_SIZE: usize = 0;
@@ -508,6 +603,13 @@ impl CoreController for RISCV32 {
     }
 
     unsafe fn start_first_thread(idle_context: *mut Self::Context) -> ! {
+        #[cfg(feature = "pmp-stack-guard")]
+        // SAFETY: the caller's contract: `idle_context` is initialized,
+        // and the hart runs no thread. A khal enables `pmp-stack-guard`
+        // on a hart whose entries 0 and 1 are unlocked and unused.
+        unsafe {
+            pmp_guard::enable((*idle_context).stack_guard);
+        }
         unsafe { _start_first_thread(idle_context as *mut _) }
     }
 

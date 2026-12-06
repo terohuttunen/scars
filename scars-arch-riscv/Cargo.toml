@@ -29,3 +29,7 @@ semihosting = { version = "0.1.25", optional = true }
 [features]
 default = ["semihosting"]
 semihosting = ["dep:semihosting"]
+# Guard each thread stack with PMP entries 0 and 1 and `mstatus.MPRV`.
+# The hart implements user mode and `MPRV`, and leaves both entries
+# unlocked and unused.
+pmp-stack-guard = []

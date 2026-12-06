@@ -16,6 +16,12 @@ _start_first_thread:
 
 	csrw	mscratch, t6
 
+	# Move the PMP guard to the thread's stack.
+.if {stack_guard}
+	lw		t0, {stack_guard_offset}(t6)
+	csrw	pmpaddr0, t0
+.endif
+
 	# set mepc to context pc
 	lw		t0, (29 * 4)(t6)
 	csrw	mepc, t0
@@ -224,6 +230,14 @@ return_to_thread:
 	# Returning to thread from the outermost interrupt, set mscratch
 	# to current context.
 	csrw	mscratch, t6
+
+	# Move the PMP guard to the incoming thread's stack. The `mret`
+	# into the thread leaves `MPP` at user mode under `mstatus.MPRV`,
+	# which checks its loads and stores against the guard.
+.if {stack_guard}
+	lw		t0, {stack_guard_offset}(t6)
+	csrw	pmpaddr0, t0
+.endif
 
 	# set mepc to context pc
 	lw		t0, (29 * 4)(t6)
