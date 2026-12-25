@@ -919,6 +919,11 @@ harness = false
 required-features = ["khal-e310x", "multithreading"]
 
 [[test]]
+name = "thread_fp_frame_below_guard"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "ceiling_section_holds_off_handler"
 harness = false
 required-features = ["multithreading"]
