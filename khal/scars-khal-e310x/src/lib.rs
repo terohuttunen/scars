@@ -343,7 +343,7 @@ impl AlarmClockController for E310x {
 impl CoreController for E310x {
     type Context = <RISCV32 as CoreController>::Context;
     type HardwareError = <RISCV32 as CoreController>::HardwareError;
-    type StackAlignment = <RISCV32 as CoreController>::StackAlignment;
+    type StackMemory<const SIZE: usize> = <RISCV32 as CoreController>::StackMemory<SIZE>;
     const MIN_STACK_SIZE: usize = <RISCV32 as CoreController>::MIN_STACK_SIZE;
     /// A guard in PMP entry 1.
     const STACK_GUARD_SIZE: Option<usize> = <RISCV32 as CoreController>::STACK_GUARD_SIZE;

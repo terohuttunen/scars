@@ -42,7 +42,8 @@ pub const MAX_INTERRUPT_PRIORITY: usize =
 pub(crate) const TICK_FREQ_HZ: u64 = <kernel_hal::HAL as AlarmClockController>::TICK_FREQ_HZ;
 pub(crate) const ALARM_PRIORITY: u8 = <kernel_hal::HAL as AlarmClockController>::ALARM_PRIORITY;
 
-pub(crate) type StackAlignment = <kernel_hal::HAL as CoreController>::StackAlignment;
+pub(crate) type StackMemory<const SIZE: usize> =
+    <kernel_hal::HAL as CoreController>::StackMemory<SIZE>;
 pub(crate) const MIN_STACK_SIZE: usize = <kernel_hal::HAL as CoreController>::MIN_STACK_SIZE;
 pub(crate) const STACK_GUARD_SIZE: Option<usize> =
     <kernel_hal::HAL as CoreController>::STACK_GUARD_SIZE;

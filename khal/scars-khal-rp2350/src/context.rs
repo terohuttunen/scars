@@ -29,7 +29,7 @@ pub(crate) static CURRENT_THREAD_CONTEXT: [AtomicPtr<CortexMContext>; 2] = [
 ];
 
 impl CoreController for RP2350 {
-    type StackAlignment = scars_arch_cortex_m::StackAlignment;
+    type StackMemory<const SIZE: usize> = scars_arch_cortex_m::StackMemory<SIZE>;
     const MIN_STACK_SIZE: usize = scars_arch_cortex_m::MIN_STACK_SIZE;
     /// A stack limit in each core's `PSPLIM`.
     const STACK_GUARD_SIZE: Option<usize> = scars_arch_cortex_m::STACK_GUARD_SIZE;

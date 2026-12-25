@@ -167,6 +167,11 @@
 //!     }
 //! }
 //!
+//! // Define your thread stack memory, aligned to the stack pointer's
+//! // alignment
+//! #[repr(C, align(8))]
+//! struct StackMemory<const SIZE: usize>([u8; SIZE]);
+//!
 //! // Define your thread context type
 //! struct ThreadContext {
 //!     stack_top: *const u8,
@@ -259,7 +264,7 @@
 //!
 //! // Implement CoreController
 //! impl CoreController for MyHardware {
-//!     type StackAlignment = A8;
+//!     type StackMemory<const SIZE: usize> = StackMemory<SIZE>;
 //!     const MIN_STACK_SIZE: usize = 0;
 //!     type Context = ThreadContext;
 //!     type HardwareError = HardwareError;
@@ -343,7 +348,6 @@
 pub mod callbacks;
 pub mod clock;
 pub mod fault;
-pub use aligned::*;
 pub use callbacks::KernelCallbacks;
 pub use fault::{FaultContext, FaultReport, KernelState};
 pub use scars_fault::{Fault, FaultCode, FaultInfo};
@@ -590,7 +594,11 @@ pub trait ContextInfo {
 pub const DEFAULT_CORE: u8 = 0;
 
 pub trait CoreController: Sync {
-    type StackAlignment: Alignment;
+    /// The memory of a thread stack of `SIZE` bytes: at least `SIZE`
+    /// bytes, at one alignment for every `SIZE`, the alignment of each
+    /// thread stack's low end. The kernel uses its bytes as the stack and
+    /// constructs no value of it.
+    type StackMemory<const SIZE: usize>;
     /// Bytes [`ContextInfo::init`] writes below `stack_ptr` before the
     /// thread runs. Every stack passed to `init` holds at least this
     /// many bytes below `stack_ptr`.
@@ -608,8 +616,8 @@ pub trait CoreController: Sync {
     /// - `Some(n)`: a guard. The khal faults any access from the thread to
     ///   the lowest `n` bytes of the stack, from `stack_ptr - stack_size`
     ///   up. `n` is a multiple of the alignment of
-    ///   [`StackAlignment`](Self::StackAlignment); the guard starts
-    ///   aligned to `StackAlignment` and lies below the stack's
+    ///   [`StackMemory`](Self::StackMemory); the guard starts aligned to
+    ///   it and lies below the stack's
     ///   [`MIN_STACK_SIZE`](Self::MIN_STACK_SIZE) bytes, and the kernel
     ///   reads or writes none of its bytes.
     ///

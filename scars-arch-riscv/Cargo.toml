@@ -22,7 +22,6 @@ test = false
 defmt = "1.2.0"
 scars-khal.workspace = true
 riscv = "0.16.1"
-aligned = "0.4.3"
 scars-fault.workspace = true
 semihosting = { version = "0.1.25", optional = true }
 

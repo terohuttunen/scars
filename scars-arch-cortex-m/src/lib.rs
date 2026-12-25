@@ -21,14 +21,24 @@ pub const STACK_GUARD_SIZE: Option<usize> = Some(MPU_GUARD_SIZE);
 #[cfg(not(any(target_feature = "v8m.main", feature = "mpu-stack-guard")))]
 pub const STACK_GUARD_SIZE: Option<usize> = None;
 
-/// The stack alignment of a khal on this crate, its
-/// `CoreController::StackAlignment`: 8 bytes, the alignment of the AAPCS
-/// and of exception entry, or with an MPU guard the guard's size, the
-/// alignment of its region.
+/// The memory of a thread stack of a khal on this crate, its
+/// `CoreController::StackMemory`: `SIZE` bytes aligned to 8, the
+/// alignment of the AAPCS and of exception entry, or with an MPU guard
+/// to [`MPU_GUARD_SIZE`], the alignment of the guard's region.
+#[repr(C)]
+#[cfg_attr(
+    all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"),
+    repr(align(32))
+)]
+#[cfg_attr(
+    not(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard")),
+    repr(align(8))
+)]
+pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
+
+/// `StackMemory` aligns each thread stack's guard region to its size.
 #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
-pub type StackAlignment = A32;
-#[cfg(not(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard")))]
-pub type StackAlignment = A8;
+const _: () = assert!(core::mem::align_of::<StackMemory<0>>() == MPU_GUARD_SIZE);
 
 /// Bytes of the MPU stack guard: the smallest region of an ARMv7-M MPU.
 pub const MPU_GUARD_SIZE: usize = 32;
@@ -223,7 +233,7 @@ impl ContextInfo for Context {
         context: *mut Self,
     ) {
         // The low end of the stack: the `PSPLIM` value, or the base of the
-        // guard region, aligned to `MPU_GUARD_SIZE` by `StackAlignment`.
+        // guard region, aligned to `MPU_GUARD_SIZE` by `StackMemory`.
         let low = stack_ptr as usize - stack_size;
         #[cfg(not(any(target_feature = "v8m.main", feature = "mpu-stack-guard")))]
         let _ = low;
@@ -899,7 +909,7 @@ macro_rules! impl_core_controller {
         }
 
         impl ::scars_khal::CoreController for $struct_name {
-            type StackAlignment = $crate::StackAlignment;
+            type StackMemory<const SIZE: usize> = $crate::StackMemory<SIZE>;
             const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
             const STACK_GUARD_SIZE: Option<usize> = $crate::STACK_GUARD_SIZE;
             type Context = $crate::Context;

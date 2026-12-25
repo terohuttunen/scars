@@ -310,7 +310,7 @@ impl Esp32S3 {
 impl CoreController for Esp32S3 {
     type Context = <Xtensa as CoreController>::Context;
     type HardwareError = <Xtensa as CoreController>::HardwareError;
-    type StackAlignment = <Xtensa as CoreController>::StackAlignment;
+    type StackMemory<const SIZE: usize> = <Xtensa as CoreController>::StackMemory<SIZE>;
     const MIN_STACK_SIZE: usize = <Xtensa as CoreController>::MIN_STACK_SIZE;
     const SERVICE_CALL_PRIORITY: Option<u8> = <Xtensa as CoreController>::SERVICE_CALL_PRIORITY;
 

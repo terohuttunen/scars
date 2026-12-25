@@ -23,13 +23,18 @@ pub const STACK_GUARD_SIZE: Option<usize> = Some(PMP_GUARD_SIZE);
 #[cfg(not(feature = "pmp-stack-guard"))]
 pub const STACK_GUARD_SIZE: Option<usize> = None;
 
-/// The stack alignment of a khal on this crate, its
-/// `CoreController::StackAlignment`: 16 bytes, the psABI's, or with a PMP
-/// guard the guard's size, the alignment of its NAPOT region.
+/// The memory of a thread stack of a khal on this crate, its
+/// `CoreController::StackMemory`: `SIZE` bytes aligned to 16, the
+/// psABI's, or with a PMP guard to [`PMP_GUARD_SIZE`], the alignment of
+/// its NAPOT region.
+#[repr(C)]
+#[cfg_attr(feature = "pmp-stack-guard", repr(align(32)))]
+#[cfg_attr(not(feature = "pmp-stack-guard"), repr(align(16)))]
+pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
+
+/// `StackMemory` aligns each thread stack's guard region to its size.
 #[cfg(feature = "pmp-stack-guard")]
-pub type StackAlignment = A32;
-#[cfg(not(feature = "pmp-stack-guard"))]
-pub type StackAlignment = A16;
+const _: () = assert!(core::mem::align_of::<StackMemory<0>>() == PMP_GUARD_SIZE);
 
 /// The offset of `RISCVTrapFrame::stack_guard`, which `trap.S` writes into
 /// `pmpaddr1`; 0 without the field, where `trap.S` writes nothing.
@@ -245,7 +250,7 @@ impl ContextInfo for RISCVTrapFrame {
         context: *mut Self,
     ) {
         // The guard's base, the low end of the stack, aligned to
-        // `PMP_GUARD_SIZE` by `StackAlignment`.
+        // `PMP_GUARD_SIZE` by `StackMemory`.
         let low = stack_ptr as usize - stack_size;
         #[cfg(not(feature = "pmp-stack-guard"))]
         let _ = low;
@@ -609,7 +614,7 @@ pub fn report_fault<H: CoreController<HardwareError = RISCFault>>(report: &Fault
 static CURRENT_THREAD_CONTEXT: AtomicPtr<RISCVTrapFrame> = AtomicPtr::new(core::ptr::null_mut());
 
 impl CoreController for RISCV32 {
-    type StackAlignment = StackAlignment;
+    type StackMemory<const SIZE: usize> = StackMemory<SIZE>;
     const STACK_GUARD_SIZE: Option<usize> = STACK_GUARD_SIZE;
     /// `Context::init` writes the initial state into the context and
     /// nothing to the stack.

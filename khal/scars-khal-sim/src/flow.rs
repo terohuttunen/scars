@@ -10,8 +10,14 @@ use core::sync::atomic::Ordering;
 use scars_fault::*;
 use scars_khal::*;
 
+/// The memory of a thread stack, the simulator's
+/// `CoreController::StackMemory`: `SIZE` bytes aligned to 16, the host
+/// ABI's stack alignment.
+#[repr(C, align(16))]
+pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
+
 impl CoreController for Simulator {
-    type StackAlignment = A16;
+    type StackMemory<const SIZE: usize> = StackMemory<SIZE>;
     /// `Context::init` writes nothing to the stack, and faults for a
     /// stack below the host's thread stack minimum.
     const MIN_STACK_SIZE: usize = 0;

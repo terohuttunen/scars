@@ -46,6 +46,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- `CoreController::StackAlignment` is `CoreController::StackMemory<SIZE>`,
+  the khal's type of the memory of a thread stack: at least `SIZE` bytes,
+  at the alignment of each stack's low end. Each arch crate exports its
+  `StackMemory`. `scars-khal` drops its re-export of `aligned`, and the
+  crates drop the dependency.
 - The main stack of the STM32F0, STM32F1, STM32F4, STM32H7 and nRF52840
   takes the khal's size under `_stack_start` unless
   `SCARS_ISR_STACK_SIZE` sets it: 1 KiB on the STM32F0, 2 KiB on the

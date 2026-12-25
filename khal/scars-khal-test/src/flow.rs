@@ -4,8 +4,14 @@ use crate::{TestHal, hal};
 use core::sync::atomic::Ordering;
 use scars_khal::*;
 
+/// The memory of a thread stack, the test khal's
+/// `CoreController::StackMemory`: `SIZE` bytes aligned to 16, the host
+/// ABI's stack alignment.
+#[repr(C, align(16))]
+pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
+
 impl CoreController for TestHal {
-    type StackAlignment = A16;
+    type StackMemory<const SIZE: usize> = StackMemory<SIZE>;
     const MIN_STACK_SIZE: usize = 0;
     const DEFAULT_IDLE_THREAD_STACK_SIZE: usize = 16384;
     type Context = TestContext;

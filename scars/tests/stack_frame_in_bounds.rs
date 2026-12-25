@@ -17,7 +17,7 @@ use scars_khal::CoreController;
 type Hal = scars::khal::HAL;
 
 /// The khal's stack alignment, the unit of the usable stack's size.
-const ALIGN: usize = core::mem::align_of::<<Hal as CoreController>::StackAlignment>();
+const ALIGN: usize = core::mem::align_of::<<Hal as CoreController>::StackMemory<0>>();
 
 /// The span `Stack::init` splits off the front of the allocation: the
 /// khal's guard, or on a stack the khal does not check a canary of 16

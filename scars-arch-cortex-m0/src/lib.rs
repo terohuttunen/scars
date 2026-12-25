@@ -14,6 +14,12 @@ pub static CURRENT_THREAD_CONTEXT: AtomicPtr<Context> = AtomicPtr::new(core::ptr
 /// exception frame the thread's first exception return pops.
 pub const MIN_STACK_SIZE: usize = core::mem::size_of::<cortex_m_rt::ExceptionFrame>();
 
+/// The memory of a thread stack of a khal on this crate, its
+/// `CoreController::StackMemory`: `SIZE` bytes aligned to 8, the
+/// alignment of the AAPCS and of exception entry.
+#[repr(C, align(8))]
+pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
+
 /// ARMv6-M thread context. Smaller than the ARMv7-M cousin — no FPU
 /// register slots, and the per-thread interrupt-mask state is just
 /// the saved PRIMASK bit (M0 has no BASEPRI; PRIMASK is the whole
@@ -353,7 +359,7 @@ macro_rules! impl_core_controller {
         }
 
         impl ::scars_khal::CoreController for $struct_name {
-            type StackAlignment = ::scars_khal::A8;
+            type StackMemory<const SIZE: usize> = $crate::StackMemory<SIZE>;
             const MIN_STACK_SIZE: usize = $crate::MIN_STACK_SIZE;
             type Context = $crate::Context;
             type HardwareError = $crate::CortexMFault;

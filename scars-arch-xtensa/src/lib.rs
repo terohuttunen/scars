@@ -30,6 +30,12 @@ global_asm!(include_str!("vectors.S"));
 /// The cores the per-core state covers.
 pub const MAX_CORES: usize = 2;
 
+/// The memory of a thread stack, the Xtensa core's
+/// `CoreController::StackMemory`: `SIZE` bytes aligned to 16, the
+/// alignment of the windowed ABI's stack pointer.
+#[repr(C, align(16))]
+pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
+
 /// `PS.INTLEVEL`.
 pub const PS_INTLEVEL_MASK: u32 = 0xF;
 /// `PS.EXCM`: masks the interrupts of levels 1 to 3 and window
@@ -664,7 +670,7 @@ extern "C" fn _scars_thread_returned() -> ! {
 pub struct Xtensa {}
 
 impl CoreController for Xtensa {
-    type StackAlignment = A16;
+    type StackMemory<const SIZE: usize> = StackMemory<SIZE>;
     /// `Context::init` writes the initial state into the context and
     /// nothing to the stack.
     const MIN_STACK_SIZE: usize = 0;
