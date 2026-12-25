@@ -884,9 +884,39 @@ harness = false
 required-features = ["multithreading"]
 
 [[test]]
+name = "heap_start_outside_main_stack_guard"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
 name = "stack_guard_overflow"
 harness = false
 required-features = ["multithreading"]
+
+[[test]]
+name = "interrupt_stack_guard_overflow"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "interrupt_fault_keeps_stack"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "interrupt_guard_store_frame"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "interrupt_stack_guard_push"
+harness = false
+required-features = ["multithreading"]
+
+[[test]]
+name = "interrupt_nested_frame_into_guard"
+harness = false
+required-features = ["khal-e310x", "multithreading"]
 
 [[test]]
 name = "ceiling_section_holds_off_handler"
