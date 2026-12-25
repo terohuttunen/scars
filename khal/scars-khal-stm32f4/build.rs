@@ -3,6 +3,10 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 
+/// The main stack's size in bytes, above its guard, without
+/// `SCARS_ISR_STACK_SIZE`.
+const DEFAULT_ISR_STACK_SIZE: u32 = 4096;
+
 fn main() {
     let out = &PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
@@ -33,19 +37,52 @@ fn main() {
     }
     // The linker script, which a binary links as `-Tscars-khal.x`.
     fs::write(out.join("scars-khal.x"), include_bytes!("default.lds")).unwrap();
-    // The main stack's low end, which `default.lds` includes:
-    // `SCARS_ISR_STACK_SIZE` bytes below `_stack_start`. Unset,
-    // cortex-m-rt's `_stack_end`, the end of `.uninit`.
-    let isr_stack = match isr_stack_size() {
-        Some(size) => format!(
-            "_stack_end = _stack_start - {size};\n\
-             ASSERT(_stack_end >= __euninit || _stack_start <= __sdata, \"\n\
-             ERROR(scars-khal-stm32f4): the main stack of SCARS_ISR_STACK_SIZE = {size} bytes\n\
-             overlaps .bss, .data or .uninit.\");\n"
+    // The main stack's low end, `_stack_end`: the base of the main stack's
+    // MPU guard, its lowest 256 bytes (`MAIN_STACK_GUARD_SIZE` of
+    // `scars-arch-cortex-m`), aligned to their size. A `memory.x` that
+    // sets `_stack_end` places it. Otherwise the `PROVIDE` of
+    // `scars-isr-stack.x`, which `default.lds` includes ahead of
+    // cortex-m-rt's `link.x` and its `PROVIDE`, places the guard below
+    // `SCARS_ISR_STACK_SIZE` bytes under `_stack_start`, or unset
+    // `DEFAULT_ISR_STACK_SIZE`. The linker checks each `ASSERT` against the
+    // values its place in the script sees: `default.lds` includes
+    // `scars-isr-stack-check.x` behind `link.x`, which includes
+    // `memory.x`. A main stack that overlaps the statics fails the link
+    // with the linker's report of a region overflow, `will not fit in
+    // region`.
+    let size = isr_stack_size();
+    let low = format!(
+        "(_stack_start - {} - 256) & ~255",
+        size.unwrap_or(DEFAULT_ISR_STACK_SIZE)
+    );
+    let (stack, size_check) = match size {
+        Some(size) => (
+            format!("SCARS_ISR_STACK_SIZE = {size} bytes"),
+            format!(
+                "ASSERT(_stack_end == ({low}), \"\n\
+                 ERROR(scars-khal-stm32f4): memory.x sets _stack_end, which SCARS_ISR_STACK_SIZE = {size} places.\");\n"
+            ),
         ),
-        None => String::new(),
+        None => (
+            format!("{DEFAULT_ISR_STACK_SIZE} bytes, the size without SCARS_ISR_STACK_SIZE"),
+            String::new(),
+        ),
     };
-    fs::write(out.join("scars-isr-stack.x"), isr_stack).unwrap();
+    fs::write(
+        out.join("scars-isr-stack.x"),
+        format!("PROVIDE(_stack_end = {low});\n"),
+    )
+    .unwrap();
+    let check = format!(
+        "{size_check}\
+         ASSERT(_stack_end % 256 == 0, \"\n\
+         ERROR(scars-khal-stm32f4): _stack_end, the base of the main stack's guard, is not a multiple of 256.\");\n\
+         ASSERT(_stack_end + 256 < _stack_start, \"\n\
+         ERROR(scars-khal-stm32f4): the main stack's guard leaves the main stack no room.\");\n\
+         ASSERT(_stack_end >= __euninit || _stack_start <= __sdata, \"\n\
+         ERROR(scars-khal-stm32f4): the main stack of {stack} and its guard will not fit in region RAM above .bss, .data and .uninit.\");\n"
+    );
+    fs::write(out.join("scars-isr-stack-check.x"), check).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
 
     println!("cargo:rerun-if-changed=memory-f429.x");

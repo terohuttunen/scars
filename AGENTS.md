@@ -189,7 +189,15 @@ channel, so `test` and `bench` skip the board.
    It also installs `scars-isr-stack.x`, which the script includes: the
    size of each core's interrupt stack from `SCARS_ISR_STACK_SIZE`,
    rounded up to a multiple of 16, or the khal's default. A khal that
-   guards its interrupt stack places the guard below those bytes.
+   guards its interrupt stack places the guard below those bytes. A
+   Cortex-M khal whose guard lies at `_stack_end` includes the script
+   ahead of cortex-m-rt's `link.x`, whose `PROVIDE` of `_stack_end` it
+   takes precedence over, so a `memory.x` that sets `_stack_end` places
+   the guard; `scars-isr-stack-check.x` behind `link.x` checks the
+   result, since the linker checks an `ASSERT` against the values its
+   place in the script sees. A check that a stack overlaps the statics
+   reports that it `will not fit in region`, which `xtask` reads as an
+   image too large for a RAM layout.
    Under `SCARS_MEMORY=app` it installs no `memory.x`, and removes one an
    earlier run installed: the application provides its own.
 8. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every

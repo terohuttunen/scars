@@ -21,7 +21,7 @@ turns on `khal-stm32h7` and selects the chip's PAC.
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; `init` disables these handlers, and the core enables them with the trap on division by zero (CCR's `DIV_0_TRP`) when it starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; `init` stops SysTick |
-| MPU | The stack guard in the highest region: no access, privileged or not, and no execution over the 32 bytes at the low end of the running thread's stack. The context switch moves the region; the core enables the MPU with `PRIVDEFENA` when it starts its first thread |
+| MPU | The stack guards in the two highest regions, without access, privileged or not, or execution: the highest over the 32 bytes at the low end of the running thread's stack, which the context switch moves; the next over the main stack's lowest 256 bytes, from `_stack_end` up. The core enables the MPU with `PRIVDEFENA` when it starts its first thread |
 | RCC | Clock tree and Sleep-mode clock enables, set at `init` (see Configuration) |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
@@ -92,16 +92,22 @@ line preempts a syscall's kernel work.
   DMA reaches the AXI SRAM cleans and invalidates its buffers' cache
   lines, or places the buffers in DTCM, which is not cached.
   `__pre_init` disables the MPU. The core disables every region but the
-  stack guard's and enables the MPU when it starts its first thread. An
-  application configures its regions from `init` on, below the highest;
-  the guard overrides them over its 32 bytes. The context switch leaves
-  `MPU_RNR` as it found it, and contexts that program the MPU serialize
-  their accesses to RNR and the region registers among themselves.
-- **Interrupt stack.** Handlers run on the main stack, from the top of
-  RAM down. `SCARS_ISR_STACK_SIZE` bounds it to that many bytes, rounded
-  up to a multiple of 16, and the link fails when it overlaps `.bss`,
-  `.data` or `.uninit`; unset, it takes the RAM above `.uninit`. The
-  khal does not check it for overflow.
+  stack guards' and enables the MPU when it starts its first thread. An
+  application configures its regions from `init` on, below the two
+  highest; the guards override them over their bytes. The context
+  switch leaves `MPU_RNR` as it found it, and contexts that program the
+  MPU serialize their accesses to RNR and the region registers among
+  themselves.
+- **Interrupt stack.** Handlers run on the main stack, from
+  `_stack_start`, the top of RAM, down to its guard, the 256 bytes from
+  `_stack_end` up, aligned to 256. `SCARS_ISR_STACK_SIZE` sets the
+  stack's bytes above the guard, rounded up to a multiple of 16, 4096
+  unset, and the link fails when the stack and its guard overlap `.bss`,
+  `.data` or `.uninit`. A heap at cortex-m-rt's `heap_start()`, the end
+  of `.uninit`, takes the RAM below the guard. An access to the guard
+  raises MemManage; HardFault and NMI run on the default memory map and
+  stack into it. A frame larger than the guard can write below it
+  without an access to it.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 
@@ -121,8 +127,12 @@ application. cortex-m-rt's `set-vtor` feature points VTOR at the image's
 vector table at reset, so an image linked behind a bootloader takes its
 own vectors.
 
-`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
-own on its link search path, defining `FLASH` and `RAM`.
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its own
+on its link search path, defining `FLASH` and `RAM`. A `memory.x` that
+sets `_stack_end` places the main stack's guard there, a multiple of 256
+below `_stack_start`, and the link fails under `SCARS_ISR_STACK_SIZE`,
+which places the guard too. One that sets `_stack_start` alone moves the
+main stack, its guard the stack's size below `_stack_start`.
 
 ## Entry from a bootloader
 

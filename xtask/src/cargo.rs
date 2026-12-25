@@ -170,8 +170,8 @@ pub fn run_cargo(
 
 /// Build the release test targets `targets` of `package` for `board` with
 /// `cargo test --no-run`, and return those whose image does not fit the
-/// board's memory: the linker reports a section that will not fit in its
-/// region. Each target is the cargo arguments that select it, `--lib` or
+/// board's memory: the linker, or an `ASSERT` of the khal's linker script,
+/// reports that a section or a stack `will not fit in region`. Each target is the cargo arguments that select it, `--lib` or
 /// `--test NAME`. Cargo stops at the first target that fails, so one past
 /// it is neither built nor returned. Any other error fails.
 pub fn unfit_test_targets(

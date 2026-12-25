@@ -19,10 +19,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   on the simulator the size of each thread's signal stack. Unset, the
   size is the khal's: 4 KiB on the E310 and ESP32-C6, 8 KiB per core on
   the ESP32-S3, 1 KiB per core on the RP2350, 1 KiB on the STM32F0,
-  2 KiB on the STM32F1, 256 KiB on the simulator, and the RAM above
-  `.uninit` on the other Cortex-M khals. A value that is not a positive
-  decimal number fails the build, and a stack the RAM does not hold
-  fails to link.
+  2 KiB on the STM32F1, 4 KiB on the STM32F4, STM32H7 and nRF52840, and
+  256 KiB on the simulator. A value that is not a positive decimal
+  number fails the build, and a stack the RAM does not hold fails to
+  link.
 - `CoreController::STACK_GUARD_SIZE`, `None` unless the khal sets it:
   how the khal checks the low end of each thread stack. Under `None` the
   kernel keeps its canary; `Some(0)` is a stack limit, and `Some(n)` a
@@ -34,15 +34,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   32-byte PMP guard on the E310 (`pmp-stack-guard` of
   `scars-arch-riscv`), and the `PSPLIM` stack limit on the RP2350. A
   guarded khal aligns its stacks to 32 bytes.
-- An interrupt stack check on the RP2350: `MSPLIM` on each core, with
-  256 bytes below it for HardFault's frames.
+- Interrupt stack checks: a 256-byte MPU guard at the main stack's low
+  end on the STM32F4, STM32H7 and nRF52840, and `MSPLIM` on the RP2350
+  with 256 bytes below it for HardFault's frames. Under
+  `SCARS_MEMORY=app`, a `memory.x` that sets `_stack_end` places the MPU
+  guard.
 
 ### Changed
 
-- The main stack of the STM32F0 and STM32F1 takes 1 KiB and 2 KiB under
-  `_stack_start` unless `SCARS_ISR_STACK_SIZE` sets its size; the RAM
-  between `.uninit` and `_stack_end` is free for a heap at
-  `heap_start()`. It took the RAM above `.uninit`.
+- The main stack of the STM32F0, STM32F1, STM32F4, STM32H7 and nRF52840
+  takes the khal's size under `_stack_start` unless
+  `SCARS_ISR_STACK_SIZE` sets it: 1 KiB on the STM32F0, 2 KiB on the
+  STM32F1 and 4 KiB on the others. The RAM between `.uninit` and
+  `_stack_end` is free for a heap at `heap_start()`. It took the RAM
+  above `.uninit`.
 
 ### Removed
 

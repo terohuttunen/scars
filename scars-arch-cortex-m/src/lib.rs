@@ -35,33 +35,40 @@ pub const MPU_GUARD_SIZE: usize = 32;
 
 /// Bytes at the low end of each core's main stack that its check
 /// reserves, from the `main_stack_low` of [`start_first_thread`] up.
-/// ARMv8-M Mainline: the bytes below `MSPLIM`, which HardFault and NMI
-/// stack into past the limit. A main stack overflow stacks at most two
-/// exception frames there, 108 bytes each with floating-point state:
-/// the frame of the fault, which faults itself, and the frame of the
-/// HardFault it escalates to.
+/// ARMv7-M with `mpu-stack-guard`: an MPU region that faults every
+/// access outside HardFault and NMI. ARMv8-M Mainline: the bytes below
+/// `MSPLIM`, which HardFault and NMI stack into past the limit. A main
+/// stack overflow stacks at most two exception frames there, 108 bytes
+/// each with floating-point state: the frame of the fault, which faults
+/// itself, and the frame of the HardFault it escalates to.
 pub const MAIN_STACK_GUARD_SIZE: usize = 256;
 
-/// The stack guard in the MPU. The guard is the calling core's highest
-/// region, which takes priority over every region below it where they
-/// overlap. The region denies every access, privileged included, and
-/// execution. The MPU runs with `PRIVDEFENA`, the default memory map for
-/// privileged accesses outside its regions, and with `HFNMIENA` clear,
-/// which runs HardFault and NMI on the default map. `enable` disables
-/// every other region: the regions below the guard's are the
-/// application's from the first thread on. `_switch_context` leaves
-/// `MPU_RNR` as it found it, so a region selected ahead of a switch
-/// stays selected; contexts that program the MPU serialize their
+/// The stack guards in the MPU, in the calling core's two highest
+/// regions, which take priority over every region below them where they
+/// overlap: the running thread's guard in the highest, the main stack's
+/// guard in the next. Each region denies every access, privileged
+/// included, and execution. The MPU runs with `PRIVDEFENA`, the default
+/// memory map for privileged accesses outside its regions, and with
+/// `HFNMIENA` clear, which runs HardFault and NMI on the default map.
+/// `enable` disables every other region: the regions below the guards'
+/// are the application's from the first thread on. `_switch_context`
+/// leaves `MPU_RNR` as it found it, so a region selected ahead of a
+/// switch stays selected; contexts that program the MPU serialize their
 /// accesses to RNR and the region registers among themselves.
 #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
 mod mpu_guard {
-    use super::MPU_GUARD_SIZE;
+    use super::{MAIN_STACK_GUARD_SIZE, MPU_GUARD_SIZE};
     use cortex_m::peripheral::MPU;
 
     const RBAR_VALID: u32 = 1 << 4;
-    /// RASR of the guard: XN, AP 0b000 for no access, the SIZE field of a
-    /// `MPU_GUARD_SIZE` region, `2^(SIZE + 1)` bytes, and ENABLE.
+    /// RASR of the thread's guard: XN, AP 0b000 for no access, the SIZE
+    /// field of a `MPU_GUARD_SIZE` region, `2^(SIZE + 1)` bytes, and
+    /// ENABLE.
     const RASR_GUARD: u32 = (1 << 28) | ((MPU_GUARD_SIZE.trailing_zeros() - 1) << 1) | 1;
+    /// RASR of the main stack's guard: as `RASR_GUARD`, of a
+    /// `MAIN_STACK_GUARD_SIZE` region.
+    const RASR_MAIN_GUARD: u32 =
+        (1 << 28) | ((MAIN_STACK_GUARD_SIZE.trailing_zeros() - 1) << 1) | 1;
     const CTRL_ENABLE: u32 = 1 << 0;
     const CTRL_PRIVDEFENA: u32 = 1 << 2;
 
@@ -84,18 +91,26 @@ mod mpu_guard {
     }
 
     /// Disable the calling core's MPU and every region a bootloader or
-    /// the reset left enabled, place the guard region at `rbar`, a value
-    /// of `rbar`, and enable the MPU. O(n) in the MPU's regions.
+    /// the reset left enabled, place the thread's guard region at `rbar`,
+    /// a value of `rbar`, and the main stack's at `main_stack_low`, and
+    /// enable the MPU. O(n) in the MPU's regions. Panics on a core with
+    /// fewer than two MPU regions.
     ///
     /// # Safety
     /// The calling core runs no thread, and `rbar` places the guard of the
-    /// thread it starts.
-    pub unsafe fn enable(rbar: u32) {
+    /// thread it starts. `main_stack_low` is aligned to
+    /// `MAIN_STACK_GUARD_SIZE`, and the main stack's lowest
+    /// `MAIN_STACK_GUARD_SIZE` bytes from it up hold no data.
+    pub unsafe fn enable(rbar: u32, main_stack_low: usize) {
+        let main_region = regions()
+            .checked_sub(2)
+            .expect("MPU stack guards on a core with fewer than two MPU regions");
         // SAFETY: `MPU::PTR` is the MPU's fixed address. The core runs on
         // the default memory map while the MPU is disabled, and no thread
         // runs whose stack a region change moves away from. Each RNR write
-        // selects the region the following RASR write disables; the RBAR
-        // write selects the guard region, which the RASR write configures.
+        // selects the region the following RASR write disables; each RBAR
+        // write selects the guard region the following RASR write
+        // configures.
         unsafe {
             let mpu = &*MPU::PTR;
             mpu.ctrl.write(0);
@@ -105,6 +120,9 @@ mod mpu_guard {
                 mpu.rnr.write(region);
                 mpu.rasr.write(0);
             }
+            mpu.rbar
+                .write(main_stack_low as u32 | RBAR_VALID | main_region);
+            mpu.rasr.write(RASR_MAIN_GUARD);
             mpu.rbar.write(rbar);
             mpu.rasr.write(RASR_GUARD);
             mpu.ctrl.write(CTRL_ENABLE | CTRL_PRIVDEFENA);
@@ -509,13 +527,14 @@ macro_rules! fault_vector {
 /// thread. ARMv8-M Mainline: `MSPLIM` at
 /// [`MAIN_STACK_GUARD_SIZE`] bytes above `main_stack_low`, with CCR's
 /// `STKOFHFNMIGN` set, and `PSPLIM` at the idle thread's limit.
-/// ARMv7-M with `mpu-stack-guard`: the MPU guard of the idle thread's
-/// stack.
+/// ARMv7-M with `mpu-stack-guard`: the MPU guards of the main stack's
+/// lowest `MAIN_STACK_GUARD_SIZE` bytes and of the idle thread's stack.
 ///
 /// # Safety
-/// As `CoreController::start_first_thread`. On ARMv8-M Mainline,
-/// `main_stack_low` is the low end of the calling core's main stack,
-/// aligned to 8 bytes; the main stack's lowest `MAIN_STACK_GUARD_SIZE`
+/// As `CoreController::start_first_thread`. `main_stack_low` is the low
+/// end of the calling core's main stack, aligned to
+/// `MAIN_STACK_GUARD_SIZE` under `mpu-stack-guard` and to 8 bytes on
+/// ARMv8-M Mainline; the main stack's lowest `MAIN_STACK_GUARD_SIZE`
 /// bytes from it up hold no data, and MSP lies above them.
 pub unsafe fn start_first_thread(idle_context: *mut Context, main_stack_low: usize) -> ! {
     // The stack checks, armed ahead of the switch to the idle thread's
@@ -540,12 +559,12 @@ pub unsafe fn start_first_thread(idle_context: *mut Context, main_stack_low: usi
         asm!("msr psplim, {}", in(reg) (*idle_context).stack_guard, options(nomem, nostack));
     }
     #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
-    // SAFETY: the caller's contract: `idle_context` is initialized, and
-    // the core runs no thread.
+    // SAFETY: the caller's contract: `idle_context` is initialized, the
+    // core runs no thread, and `main_stack_low` bounds a guard of no data.
     unsafe {
-        mpu_guard::enable((*idle_context).stack_guard);
+        mpu_guard::enable((*idle_context).stack_guard, main_stack_low);
     }
-    #[cfg(not(target_feature = "v8m.main"))]
+    #[cfg(not(any(target_feature = "v8m.main", feature = "mpu-stack-guard")))]
     let _ = main_stack_low;
     unsafe {
         asm!(
@@ -849,11 +868,15 @@ macro_rules! impl_core_controller {
                 }
                 $crate::enable_fault_exceptions();
                 unsafe extern "C" {
-                    /// cortex-m-rt's low end of the main stack.
+                    /// cortex-m-rt's low end of the main stack. The khal's
+                    /// linker script places it, or checks the value a
+                    /// `memory.x` sets, aligned as `start_first_thread`
+                    /// requires, with the main stack's guard above it.
                     static _stack_end: u8;
                 }
-                // SAFETY: the caller's contract. On ARMv7-M,
-                // `start_first_thread` arms no check of the main stack.
+                // SAFETY: the caller's contract, and the khal's linker
+                // script checks that `_stack_end` and the guard above it
+                // lie below `_stack_start`, MSP's reset value.
                 unsafe { $crate::start_first_thread(idle_context, &raw const _stack_end as usize) }
             }
 
