@@ -16,9 +16,9 @@ machine (`khal-e310x` in the `scars` crate).
 | `mstatus.MIE` | The local lock, and the masking `set_wakeup` holds outside its count |
 | `mscratch` | The running thread's context; zero inside a trap and before the first thread |
 | `mtvec` | `_trap_vector`, the trap entry of `scars-arch-riscv` |
-| ISR stack | 4 KiB at the bottom of `.bss`, for traps from a thread and the traps that nest in them |
-| PMP entries 0 and 1 | The stack guard: entry 0 a NAPOT region without permissions over the 32 bytes at the low end of the running thread's stack, moved at each return to a thread; entry 1 every permission over the address space. Programmed when the core starts its first thread |
-| `mstatus.MPRV` | Set when the core starts its first thread: an `mret` into a thread leaves `MPP` at user mode, which checks the thread's loads and stores against the PMP entries. A trap from a thread sets `MPP` to machine mode, which the entries do not check; a handler a nested trap returns to runs with `MPP` at user mode, on the ISR stack |
+| ISR stack | 4 KiB at the bottom of `.bss`, above a 32-byte guard, for traps from a thread and the traps that nest in them |
+| PMP entries 0 to 2 | The stack guards: entry 0, locked, a NAPOT region without permissions over the ISR stack's lowest 32 bytes; entry 1 a NAPOT region without permissions over the 32 bytes at the low end of the running thread's stack, moved at each return to a thread; entry 2 every permission over the address space. Programmed when the core starts its first thread; the lock keeps entry 0 until the hart resets |
+| `mstatus.MPRV` | Set when the core starts its first thread: an `mret` into a thread leaves `MPP` at user mode, which checks the thread's loads and stores against the PMP entries. A trap from a thread sets `MPP` to machine mode, which the unlocked entries do not check; a handler a nested trap returns to runs with `MPP` at user mode, on the ISR stack |
 | Semihosting | Exit codes, and defmt output (`defmt-semihosting`); `println!` with the `semihosting` feature |
 
 `portable-atomic` takes `unsafe-assume-single-core`: its 64-bit atomics
@@ -83,7 +83,10 @@ thread's own.
   fault, `mcause` 5 or 7, with the address in `mtval`. A frame larger
   than the guard can write below it without an access to it.
 - **FPU.** RV32IMAC has none.
-- **Interrupt stack.** The ISR stack is 4 KiB, with no overflow check.
+- **Interrupt stack.** The ISR stack is 4 KiB, above its 32-byte guard
+  in PMP entry 0: a load or store to the guard raises a load or store
+  access fault, `mcause` 5 or 7, in machine mode. A frame larger than
+  the guard can write below it without an access to it.
   `SCARS_ISR_STACK_SIZE` sets its size in bytes, rounded up to a
   multiple of 16.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
@@ -95,10 +98,10 @@ thread's own.
 
 `memory.x`, copied to `OUT_DIR`: flash at `0x20400000` and RAM at
 `0x80000000`, 16 KiB. `default.lds` lays out `.text` and `.rodata` in
-flash, and `.data` and `.bss` in RAM, with the ISR stack at the start of
-`.bss`. It also provides `_plic_base`, `0x0C000000`, and
-`_int_threshold_addr`, `0x0C200000`, hart 0's machine-mode threshold
-register.
+flash, and `.data` and `.bss` in RAM, with the ISR stack and its guard
+at the start of `.bss`, aligned to 32 bytes. It also provides
+`_plic_base`, `0x0C000000`, and `_int_threshold_addr`, `0x0C200000`,
+hart 0's machine-mode threshold register.
 
 `SCARS_MEMORY=app` installs no `memory.x`: the application puts its
 own on its link search path, defining `flash` and `ram`.

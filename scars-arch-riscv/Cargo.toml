@@ -29,7 +29,9 @@ semihosting = { version = "0.1.25", optional = true }
 [features]
 default = ["semihosting"]
 semihosting = ["dep:semihosting"]
-# Guard each thread stack with PMP entries 0 and 1 and `mstatus.MPRV`.
-# The hart implements user mode and `MPRV`, and leaves both entries
-# unlocked and unused.
+# Guard the ISR stack and each thread stack with PMP entries 0 to 2 and
+# `mstatus.MPRV`. The hart implements user mode and `MPRV`, and leaves
+# the three entries unlocked and unused. The linker script aligns
+# `_isr_stack_start` to 32 bytes and reserves the ISR stack's lowest 32
+# bytes as its guard.
 pmp-stack-guard = []

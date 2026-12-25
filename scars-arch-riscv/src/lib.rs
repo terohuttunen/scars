@@ -16,7 +16,7 @@ pub const PMP_GUARD_SIZE: usize = 32;
 
 /// How a khal on this crate checks the low end of a thread stack, its
 /// `CoreController::STACK_GUARD_SIZE`: with `pmp-stack-guard`, a guard of
-/// [`PMP_GUARD_SIZE`] bytes in PMP entry 0; otherwise no check.
+/// [`PMP_GUARD_SIZE`] bytes in PMP entry 1; otherwise no check.
 #[cfg(feature = "pmp-stack-guard")]
 pub const STACK_GUARD_SIZE: Option<usize> = Some(PMP_GUARD_SIZE);
 #[cfg(not(feature = "pmp-stack-guard"))]
@@ -31,30 +31,47 @@ pub type StackAlignment = A32;
 pub type StackAlignment = A16;
 
 /// The offset of `RISCVTrapFrame::stack_guard`, which `trap.S` writes into
-/// `pmpaddr0`; 0 without the field, where `trap.S` writes nothing.
+/// `pmpaddr1`; 0 without the field, where `trap.S` writes nothing.
 #[cfg(feature = "pmp-stack-guard")]
 const STACK_GUARD_OFFSET: usize = core::mem::offset_of!(RISCVTrapFrame, stack_guard);
 #[cfg(not(feature = "pmp-stack-guard"))]
 const STACK_GUARD_OFFSET: usize = 0;
 
-/// The stack guard in the PMP. Threads run in machine mode with
+/// The stack guards in the PMP. Threads run in machine mode with
 /// `mstatus.MPRV` set: the `mret` into a thread leaves `mstatus.MPP` at
 /// user mode, so the thread's loads and stores are checked as user-mode
-/// accesses against the unlocked PMP entries. A trap from a thread sets
-/// `MPP` to machine mode, which the entries do not check; a handler that
-/// a nested trap's `mret` returns to runs with `MPP` at user mode, checked
-/// against them on the ISR stack. Entry 0 is the guard, a
-/// NAPOT region without permissions over the running thread's guard, which
-/// `trap.S` moves at each switch; entry 1 grants every permission over the
-/// whole address space. The lowest matching entry decides an access.
+/// accesses against the PMP entries. A trap from a thread sets `MPP` to
+/// machine mode, which the locked entry alone checks; a handler that a
+/// nested trap's `mret` returns to runs with `MPP` at user mode, checked
+/// against every entry on the ISR stack.
+///
+/// Entry 0 is the ISR stack's guard, a locked NAPOT region without
+/// permissions over the stack's lowest [`PMP_GUARD_SIZE`] bytes, from the
+/// linker script's `_isr_stack_start` up: the lock checks machine-mode
+/// accesses against it, and keeps the entry until the hart resets.
+/// Entry 1 is the running thread's guard, a NAPOT region without
+/// permissions, which `trap.S` moves at each switch. Entry 2 grants every
+/// permission over the whole address space. The lowest matching entry
+/// decides an access.
+///
+/// A handler that overflows the ISR stack takes an access fault in
+/// machine mode, a nested trap.
 #[cfg(feature = "pmp-stack-guard")]
 mod pmp_guard {
     use super::PMP_GUARD_SIZE;
     use core::arch::asm;
 
-    /// `pmpcfg0` byte 0: A = NAPOT, no permissions.
+    unsafe extern "C" {
+        /// The low end of the ISR stack, aligned to `PMP_GUARD_SIZE`; its
+        /// lowest `PMP_GUARD_SIZE` bytes hold no data.
+        static _isr_stack_start: u8;
+    }
+
+    /// `pmpcfg0` byte 0: L, A = NAPOT, no permissions.
+    const CFG_LOCKED_GUARD: usize = (1 << 7) | (0b11 << 3);
+    /// `pmpcfg0` byte 1: A = NAPOT, no permissions.
     const CFG_GUARD: usize = 0b11 << 3;
-    /// `pmpcfg0` byte 1: A = NAPOT, R, W and X.
+    /// `pmpcfg0` byte 2: A = NAPOT, R, W and X.
     const CFG_ALL: usize = (0b11 << 3) | 0b111;
     /// `mstatus.MPRV`.
     const MSTATUS_MPRV: usize = 1 << 17;
@@ -66,23 +83,33 @@ mod pmp_guard {
         (base >> 2) | ((PMP_GUARD_SIZE >> 3) - 1)
     }
 
-    /// Place the guard at `guard`, a value of `napot`, open the rest of
-    /// the address space through entry 1, and set `mstatus.MPRV`.
+    /// Lock the ISR stack's guard into entry 0, place the thread's guard
+    /// at `guard`, a value of `napot`, open the rest of the address space
+    /// through entry 2, and set `mstatus.MPRV`.
     ///
     /// # Safety
     /// The hart runs no thread, and `guard` places the guard of the thread
-    /// it starts. PMP entries 0 and 1 are unlocked and hold no region the
-    /// running image relies on.
+    /// it starts. PMP entries 0 to 2 are unlocked and hold no region the
+    /// running image relies on. `_isr_stack_start` is aligned to
+    /// `PMP_GUARD_SIZE`, and the ISR stack's lowest `PMP_GUARD_SIZE`
+    /// bytes hold no data.
     pub unsafe fn enable(guard: usize) {
-        // SAFETY: the caller's contract frees entries 0 and 1, and the
-        // writes leave entries 2 and 3 of `pmpcfg0` as they are. `MPRV`
-        // takes effect for machine-mode accesses once `MPP` holds user
-        // mode, and entry 1 then admits every access but the guard's.
+        let isr_guard = napot(&raw const _isr_stack_start as usize);
+        // SAFETY: the caller's contract frees entries 0 to 2, and the
+        // writes leave entry 3 of `pmpcfg0` as it is. The ISR stack's
+        // guard holds no data, and the trap entry sets `sp` above it.
+        // `MPRV` takes effect for machine-mode accesses once `MPP` holds
+        // user mode, and entry 2 then admits every access but the guards'.
         unsafe {
-            asm!("csrw pmpaddr0, {}", in(reg) guard, options(nomem, nostack));
-            asm!("csrw pmpaddr1, {}", in(reg) usize::MAX, options(nomem, nostack));
-            asm!("csrc pmpcfg0, {}", in(reg) 0xFFFF, options(nomem, nostack));
-            asm!("csrs pmpcfg0, {}", in(reg) CFG_GUARD | (CFG_ALL << 8), options(nomem, nostack));
+            asm!("csrw pmpaddr0, {}", in(reg) isr_guard, options(nomem, nostack));
+            asm!("csrw pmpaddr1, {}", in(reg) guard, options(nomem, nostack));
+            asm!("csrw pmpaddr2, {}", in(reg) usize::MAX, options(nomem, nostack));
+            asm!("csrc pmpcfg0, {}", in(reg) 0xFF_FFFF, options(nomem, nostack));
+            asm!(
+                "csrs pmpcfg0, {}",
+                in(reg) CFG_LOCKED_GUARD | (CFG_GUARD << 8) | (CFG_ALL << 16),
+                options(nomem, nostack)
+            );
             asm!("csrs mstatus, {}", in(reg) MSTATUS_MPRV, options(nomem, nostack));
         }
     }
@@ -181,7 +208,7 @@ pub struct RISCVTrapFrame {
     pub pc: usize,      // Offset 29
     pub mstatus: usize, // Offset 30
     pub interrupt_threshold: usize,
-    /// The `pmpaddr0` value of the thread's guard region, which `trap.S`
+    /// The `pmpaddr1` value of the thread's guard region, which `trap.S`
     /// writes on the switch to the thread.
     #[cfg(feature = "pmp-stack-guard")]
     stack_guard: usize,
@@ -606,7 +633,8 @@ impl CoreController for RISCV32 {
         #[cfg(feature = "pmp-stack-guard")]
         // SAFETY: the caller's contract: `idle_context` is initialized,
         // and the hart runs no thread. A khal enables `pmp-stack-guard`
-        // on a hart whose entries 0 and 1 are unlocked and unused.
+        // on a hart whose entries 0 to 2 are unlocked and unused, with a
+        // linker script that reserves the ISR stack's guard.
         unsafe {
             pmp_guard::enable((*idle_context).stack_guard);
         }

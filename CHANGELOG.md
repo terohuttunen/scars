@@ -34,11 +34,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   32-byte PMP guard on the E310 (`pmp-stack-guard` of
   `scars-arch-riscv`), and the `PSPLIM` stack limit on the RP2350. A
   guarded khal aligns its stacks to 32 bytes.
-- Interrupt stack checks: a 256-byte MPU guard at the main stack's low
-  end on the STM32F4, STM32H7 and nRF52840, and `MSPLIM` on the RP2350
-  with 256 bytes below it for HardFault's frames. Under
-  `SCARS_MEMORY=app`, a `memory.x` that sets `_stack_end` places the MPU
-  guard.
+- Interrupt stack checks in the same khals: a 256-byte MPU guard at the
+  main stack's low end on the STM32F4, STM32H7 and nRF52840, `MSPLIM` on
+  the RP2350 with 256 bytes below it for HardFault's frames, and a
+  locked 32-byte PMP guard on the E310. Under `SCARS_MEMORY=app`, a
+  `memory.x` that sets `_stack_end` places the MPU guard.
 
 ### Changed
 

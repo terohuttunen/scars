@@ -46,9 +46,13 @@ SECTIONS
     PROVIDE(_data_end = .);
   } >ram AT>ram :data
 
+  # The ISR stack: its 32-byte PMP guard (`PMP_GUARD_SIZE` of
+  # `scars-arch-riscv`) at its low end, aligned to the guard's size, and
+  # ISR_STACK_SIZE bytes above the outermost trap's 16-byte frame.
   .bss :{
+    . = ALIGN(32);
     PROVIDE(_isr_stack_start = .);
-    . = . + ISR_STACK_SIZE + 16;
+    . = . + 32 + ISR_STACK_SIZE + 16;
     . = ALIGN(16);
     PROVIDE(_isr_stack_end = .);
 
