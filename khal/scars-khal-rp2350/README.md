@@ -112,8 +112,11 @@ parks core 1 with interrupts disabled.
   1 KiB by default above a 256-byte guard (see Memory). MSP moving below
   `MSPLIM`, the guard's top, raises UsageFault with `STKOF` in CFSR, or
   HardFault where the UsageFault cannot run, which stacks into the
-  guard. An access below the limit through another register than SP
-  goes unchecked.
+  guard. A fault on the main stack with `STKOF`, `MSTKERR` or `STKERR`
+  in CFSR runs the kernel's fault path from the top of the core's main
+  stack, the interrupted handlers' frames discarded; every other fault
+  runs below its frame. An access below the limit through another
+  register than SP goes unchecked.
 - **Idle stack.** Each core's idle thread has its own stack of 1 KiB;
   core 0's runs `#[scars::init]`. `SCARS_IDLE_STACK_SIZE` sets the size
   in bytes.

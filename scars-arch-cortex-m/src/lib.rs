@@ -343,11 +343,20 @@ pub struct CortexMFault {
     pub bfar: Option<u32>,
 }
 
-const CFSR_MMARVALID: u32 = 1 << 7;
+#[doc(hidden)]
+pub const CFSR_MMARVALID: u32 = 1 << 7;
 const CFSR_BFARVALID: u32 = 1 << 15;
 /// CFSR's `MSTKERR`, `STKERR` and `STKOF`: the core faulted while stacking
 /// the exception frame.
-const CFSR_STACKING: u32 = (1 << 4) | (1 << 12) | (1 << 20);
+#[doc(hidden)]
+pub const CFSR_STACKING: u32 = (1 << 4) | (1 << 12) | (1 << 20);
+/// Whether the main stack's guard is an MPU region at cortex-m-rt's
+/// `_stack_end`: ARMv7-M with `mpu-stack-guard`.
+#[doc(hidden)]
+pub const MAIN_STACK_MPU_GUARD: bool = cfg!(all(
+    not(target_feature = "v8m.main"),
+    feature = "mpu-stack-guard"
+));
 
 /// The CFSR and HFSR bits the report names.
 const CFSR_BITS: [(u32, &str); 18] = [
@@ -434,11 +443,13 @@ impl CortexMFault {
 /// hardware exception path: a [`CortexMFault`] of the exception number in
 /// ICSR, with the registers stacked at `frame` and the fault status
 /// registers. Entered from a fault vector of `H` alone, which passes the
-/// stack pointer and the EXC_RETURN value of the exception entry.
+/// frame's address and the EXC_RETURN value of the exception entry.
 ///
 /// # Safety
-/// `frame` is the stack pointer the exception entry stacked its frame at,
-/// and `exc_return` the EXC_RETURN value of that entry.
+/// `frame` is the address the exception entry stacked its frame at, and
+/// `exc_return` the EXC_RETURN value of that entry. The frame lies at the
+/// stack pointer, or after a main stack overflow at the main stack's low
+/// end, below the stack pointer by more than this function's frame.
 pub unsafe extern "C" fn fault_exception<H>(frame: *const ExceptionFrame, exc_return: u32) -> !
 where
     H: CoreController<Context = Context, HardwareError = CortexMFault>,
@@ -458,7 +469,9 @@ where
         kind,
         frame: (cfsr & CFSR_STACKING == 0).then(|| {
             // SAFETY: the caller's contract, and the stacking completed:
-            // the frame's memory holds the stacked registers.
+            // the frame's memory holds the stacked registers. No call
+            // precedes the read that could write below this function's
+            // frame.
             unsafe { frame.read() }
         }),
         exc_return,
@@ -500,25 +513,76 @@ pub fn enable_fault_exceptions() {
 }
 
 /// The body of a naked fault vector: branches to `$entry`, a
-/// [`fault_exception`], with the stack pointer of the exception frame in r0
-/// and EXC_RETURN in r1.
+/// [`fault_exception`], with the exception frame in r0 and EXC_RETURN in
+/// r1.
 ///
 /// The vector runs on entry with LR holding EXC_RETURN, whose bit 2
 /// selects the stack the core stacked the frame on: the process stack
-/// when set, the main stack when clear. The vector pushes nothing before
-/// the branch, so the selected stack pointer is the frame's address.
+/// when set, the main stack when clear. The vector pushes nothing, so the
+/// selected stack pointer is the frame's address, and `$entry` runs on
+/// the stack the frame is on.
+///
+/// A fault that overflowed the main stack sets MSP to the top of the
+/// calling core's main stack, the frames below it discarded: a frame on
+/// the main stack with CFSR's `MSTKERR`, `STKERR` or `STKOF`, the
+/// stacking faulted or on ARMv8-M Mainline an instruction moved MSP below
+/// `MSPLIM`, or under `mpu-stack-guard` with `MMARVALID`, `MMFAR` in the
+/// main stack's guard, the [`MAIN_STACK_GUARD_SIZE`] bytes from
+/// cortex-m-rt's `_stack_end` up, and the frame less than
+/// `MAIN_STACK_GUARD_SIZE` bytes above the guard. The kernel's fault path
+/// does not return, so no handler resumes on the discarded frames. The
+/// frame stays at the main stack's low end, below MSP; `fault_exception`
+/// reads it before it calls into the kernel.
+///
+/// `stack_top`, assembly lines, load the top of the calling core's main
+/// stack into r2, aligned to 8 bytes, write no register but r2 and r3,
+/// and define no label; by default cortex-m-rt's `_stack_start`, the top
+/// of the main stack of a single core. The vector writes r0 to r3 and
+/// MSP; a fault vector does not return to the faulting context.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! fault_vector {
     ($entry:path) => {
+        $crate::fault_vector!($entry, stack_top = "ldr r2, =_stack_start")
+    };
+    ($entry:path, stack_top = $($stack_top:literal),+ $(,)?) => {
         ::core::arch::naked_asm!(
             "tst lr, #4",
-            "ite eq",
-            "mrseq r0, msp",
-            "mrsne r0, psp",
+            "bne 2f",
+            "mrs r0, msp",
+            "ldr r3, =0xe000ed28", // CFSR
+            "ldr r2, [r3]",
+            "ldr r1, ={stacking}",
+            "tst r2, r1",
+            "bne 1f",
+            ".if {mpu_guard}",
+            "tst r2, #{mmarvalid}",
+            "beq 3f",
+            "ldr r1, [r3, #12]", // MMFAR
+            "ldr r2, =_stack_end",
+            "subs r1, r1, r2",
+            "cmp r1, #{guard_size}",
+            "bhs 3f",
+            "add r2, r2, #{frame_bound}",
+            "cmp r0, r2",
+            "blo 1f",
+            ".endif",
+            "b 3f",
+            "1:",
+            $($stack_top,)+
+            "msr msp, r2",
+            "b 3f",
+            "2:",
+            "mrs r0, psp",
+            "3:",
             "mov r1, lr",
             "b {entry}",
             entry = sym $entry,
+            stacking = const $crate::CFSR_STACKING,
+            mpu_guard = const $crate::MAIN_STACK_MPU_GUARD as u32,
+            mmarvalid = const $crate::CFSR_MMARVALID,
+            guard_size = const $crate::MAIN_STACK_GUARD_SIZE,
+            frame_bound = const 2 * $crate::MAIN_STACK_GUARD_SIZE,
         )
     };
 }

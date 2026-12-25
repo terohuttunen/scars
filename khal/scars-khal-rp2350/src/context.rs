@@ -253,6 +253,23 @@ pub unsafe extern "C" fn _scars_rp2350_default_handler() {
     );
 }
 
+/// The body of a fault vector of this khal: `fault_vector!` with the top
+/// of the calling core's main stack, `_stack_start` on core 0 and
+/// `_core1_stack_top` on core 1, selected by SIO CPUID.
+macro_rules! fault_vector {
+    () => {
+        scars_arch_cortex_m::fault_vector!(
+            scars_arch_cortex_m::fault_exception::<RP2350>,
+            stack_top = "ldr r3, =0xd0000000", // SIO->CPUID
+            "ldr r3, [r3]",
+            "ldr r2, =_stack_start",
+            "cmp r3, #0",
+            "it ne",
+            "ldrne r2, =_core1_stack_top",
+        )
+    };
+}
+
 /// HardFault vector: passes the exception frame and EXC_RETURN to
 /// `fault_exception`, which reports the fault through the kernel's
 /// hardware exception path.
@@ -260,26 +277,26 @@ pub unsafe extern "C" fn _scars_rp2350_default_handler() {
 #[unsafe(link_section = ".HardFault.user")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_hard_fault() -> ! {
-    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
+    fault_vector!()
 }
 
 /// MemManage vector: as `_scars_rp2350_hard_fault`.
 #[unsafe(export_name = "MemoryManagement")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_mem_manage_fault() -> ! {
-    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
+    fault_vector!()
 }
 
 /// BusFault vector: as `_scars_rp2350_hard_fault`.
 #[unsafe(export_name = "BusFault")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_bus_fault() -> ! {
-    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
+    fault_vector!()
 }
 
 /// UsageFault vector: as `_scars_rp2350_hard_fault`.
 #[unsafe(export_name = "UsageFault")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn _scars_rp2350_usage_fault() -> ! {
-    scars_arch_cortex_m::fault_vector!(scars_arch_cortex_m::fault_exception::<RP2350>)
+    fault_vector!()
 }

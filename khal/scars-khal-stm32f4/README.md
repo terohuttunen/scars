@@ -96,8 +96,12 @@ line preempts a syscall's kernel work.
   `.data` or `.uninit`. A heap at cortex-m-rt's `heap_start()`, the end
   of `.uninit`, takes the RAM below the guard. An access to the guard
   raises MemManage; HardFault and NMI run on the default memory map and
-  stack into it. A frame larger than the guard can write below it
-  without an access to it.
+  stack into it. A fault on the main stack with `MSTKERR` or `STKERR` in
+  CFSR, or `DACCVIOL` with MMFAR in the guard and the fault's frame less
+  than 256 bytes above the guard, runs the kernel's fault path from the
+  top of the main stack, the interrupted handlers' frames discarded;
+  every other fault runs below its frame. A frame larger than the guard
+  can write below it without an access to it.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 
