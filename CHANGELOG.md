@@ -38,7 +38,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   main stack's low end on the STM32F4, STM32H7 and nRF52840, `MSPLIM` on
   the RP2350 with 256 bytes below it for HardFault's frames, and a
   locked 32-byte PMP guard on the E310. Under `SCARS_MEMORY=app`, a
-  `memory.x` that sets `_stack_end` places the MPU guard.
+  `memory.x` that sets `_stack_end` places the MPU guard. A fault that
+  overflowed the interrupt stack runs the kernel's fault path from the
+  stack's top; every other fault runs on the stack below its frame. On
+  the E310, an interrupt whose frame does not fit above the guard takes
+  a store access fault at the guard.
 
 ### Changed
 

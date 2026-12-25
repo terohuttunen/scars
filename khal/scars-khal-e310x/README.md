@@ -85,7 +85,12 @@ thread's own.
 - **FPU.** RV32IMAC has none.
 - **Interrupt stack.** The ISR stack is 4 KiB, above its 32-byte guard
   in PMP entry 0: a load or store to the guard raises a load or store
-  access fault, `mcause` 5 or 7, in machine mode. A frame larger than
+  access fault, `mcause` 5 or 7, in machine mode. A nested trap whose
+  80-byte frame does not fit above the guard saves none: a fault runs
+  the kernel's fault path from the top of the ISR stack, the
+  interrupted handlers' frames discarded, and an interrupt or
+  environment call takes a store access fault at the guard's low end,
+  `mtval` `_isr_stack_start`, which does the same. A frame larger than
   the guard can write below it without an access to it.
   `SCARS_ISR_STACK_SIZE` sets its size in bytes, rounded up to a
   multiple of 16.

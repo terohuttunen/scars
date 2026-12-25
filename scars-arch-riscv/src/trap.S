@@ -54,6 +54,43 @@ _trap_vector:
 	# If context address was null, then we are in nested trap, and
 	# current context is saved into ISR stack.
 save_context_to_stack:
+.if {stack_guard}
+	# The 80-byte frame fits above the ISR stack's PMP guard with `sp`
+	# at least 80 bytes above the guard's top. Below that, the ISR stack
+	# has overflowed, and the trap saves nothing: every load or store
+	# into the guard addresses `sp` or above, so a fault of the guard
+	# has `sp` below the guard's top. t6 is free: the interrupted t6 is
+	# in mscratch.
+	la		t6, _isr_stack_start + {isr_guard_size} + 20*4
+	bgeu	sp, t6, 1f
+	csrr	t6, mcause
+	bltz	t6, 2f
+	addi	t6, t6, -8
+	beqz	t6, 2f
+	addi	t6, t6, -1
+	beqz	t6, 2f
+	addi	t6, t6, -2
+	beqz	t6, 2f
+	# An exception other than an environment call (`mcause` 8, 9 and
+	# 11) is a fault, which the kernel does not return from. It runs
+	# from the top of the ISR stack, the interrupted handlers' frames
+	# discarded.
+	la		sp, _isr_stack_end
+	addi	sp, sp, -16
+	# kernel_trap_handler's `outermost`: 0, as for any nested trap.
+	li		a3, 0
+	j		enter_handler
+2:
+	# An interrupt or an environment call takes a store access fault at
+	# the guard's low end: `pmp_guard::enable` arms the guard ahead of
+	# the first thread, whose start unmasks interrupts. The null
+	# mscratch makes the fault's trap a nested one, which `sp` takes to
+	# the fault path.
+	csrw	mscratch, x0
+	la		t6, _isr_stack_start
+	sw		zero, 0(t6)
+1:
+.endif
 	# Frame of 20 words (80 bytes, keeps 16-byte stack alignment):
 	# marker, 16 caller-saved GPRs, mepc, mstatus, one pad word.
 	addi 	sp, sp, -(20*4)

@@ -9,6 +9,7 @@ global_asm!(
     include_str!("trap.S"),
     stack_guard = const STACK_GUARD_SIZE.is_some() as usize,
     stack_guard_offset = const STACK_GUARD_OFFSET,
+    isr_guard_size = const PMP_GUARD_SIZE,
 );
 
 /// Bytes of the PMP stack guard: a NAPOT region of 32 bytes.
@@ -55,7 +56,10 @@ const STACK_GUARD_OFFSET: usize = 0;
 /// decides an access.
 ///
 /// A handler that overflows the ISR stack takes an access fault in
-/// machine mode, a nested trap.
+/// machine mode, a nested trap. In `trap.S`, a nested trap whose frame
+/// does not fit above the guard saves none: a fault runs from the top of
+/// the ISR stack, and an interrupt or environment call takes a store
+/// access fault at the guard's low end, which does the same.
 #[cfg(feature = "pmp-stack-guard")]
 mod pmp_guard {
     use super::PMP_GUARD_SIZE;
