@@ -26,6 +26,7 @@ handlers and event handlers.
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
 | PSPLIM | Each core's stack limit: the low end of the running thread's stack, set ahead of its PSP at each context switch and when the core starts its first thread |
+| MSPLIM | Each core's main stack limit, at the top of the 256-byte guard below its main stack, set with CCR's `STKOFHFNMIGN` when the core starts its first thread: HardFault and NMI stack into the guard past the limit |
 | Image definition block | `.start_block`, the boot ROM's executable image definition |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
 
@@ -108,8 +109,11 @@ parks core 1 with interrupts disabled.
   frame: the exception entry stacks s0–s15 and FPSCR lazily, and the
   context switch saves s16–s31 into the thread's context.
 - **Interrupt stacks.** Each core's handlers run on its own main stack,
-  1 KiB by default (see Memory), which the khal does not check for
-  overflow.
+  1 KiB by default above a 256-byte guard (see Memory). MSP moving below
+  `MSPLIM`, the guard's top, raises UsageFault with `STKOF` in CFSR, or
+  HardFault where the UsageFault cannot run, which stacks into the
+  guard. An access below the limit through another register than SP
+  goes unchecked.
 - **Idle stack.** Each core's idle thread has its own stack of 1 KiB;
   core 0's runs `#[scars::init]`. `SCARS_IDLE_STACK_SIZE` sets the size
   in bytes.
@@ -128,13 +132,14 @@ two main stacks at the top of RAM:
 
 | Region | Size |
 | --- | --- |
-| Core 0's main stack, ending at the top of RAM | `_core0_isr_stack_size`, 1024 bytes by default |
-| Core 1's main stack, below core 0's | `_core1_isr_stack_size`, 1024 bytes by default |
+| Core 0's main stack, ending at the top of RAM | `_core0_isr_stack_size`, 1024 bytes by default, above a 256-byte guard |
+| Core 1's main stack, below core 0's guard | `_core1_isr_stack_size`, 1024 bytes by default, above a 256-byte guard |
 
 `SCARS_ISR_STACK_SIZE` in the build environment sets both sizes in
 bytes, rounded up to a multiple of 16. Both are linker symbols, and a
 `--defsym` in the board's rustflags overrides either. The link fails
-when the two stacks overlap `.bss`, `.data` or `.uninit`.
+when the two stacks and their guards overlap `.bss`, `.data` or
+`.uninit`.
 
 `SCARS_MEMORY=app` installs no `memory.x`: the application puts its
 own on its link search path, defining `FLASH` and `RAM`.

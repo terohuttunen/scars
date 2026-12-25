@@ -33,6 +33,15 @@ pub type StackAlignment = A8;
 /// Bytes of the MPU stack guard: the smallest region of an ARMv7-M MPU.
 pub const MPU_GUARD_SIZE: usize = 32;
 
+/// Bytes at the low end of each core's main stack that its check
+/// reserves, from the `main_stack_low` of [`start_first_thread`] up.
+/// ARMv8-M Mainline: the bytes below `MSPLIM`, which HardFault and NMI
+/// stack into past the limit. A main stack overflow stacks at most two
+/// exception frames there, 108 bytes each with floating-point state:
+/// the frame of the fault, which faults itself, and the frame of the
+/// HardFault it escalates to.
+pub const MAIN_STACK_GUARD_SIZE: usize = 256;
+
 /// The stack guard in the MPU. The guard is the calling core's highest
 /// region, which takes priority over every region below it where they
 /// overlap. The region denies every access, privileged included, and
@@ -446,6 +455,9 @@ where
 }
 
 const CCR_DIV_0_TRP: u32 = 1 << 4;
+/// CCR's `STKOFHFNMIGN`: HardFault and NMI ignore the stack limits.
+#[cfg(target_feature = "v8m.main")]
+const CCR_STKOFHFNMIGN: u32 = 1 << 10;
 const SHCSR_MEMFAULTENA: u32 = 1 << 16;
 const SHCSR_BUSFAULTENA: u32 = 1 << 17;
 const SHCSR_USGFAULTENA: u32 = 1 << 18;
@@ -493,16 +505,38 @@ macro_rules! fault_vector {
     };
 }
 
+/// Arm the stack checks of the calling core and switch to the idle
+/// thread. ARMv8-M Mainline: `MSPLIM` at
+/// [`MAIN_STACK_GUARD_SIZE`] bytes above `main_stack_low`, with CCR's
+/// `STKOFHFNMIGN` set, and `PSPLIM` at the idle thread's limit.
+/// ARMv7-M with `mpu-stack-guard`: the MPU guard of the idle thread's
+/// stack.
+///
 /// # Safety
-/// As `CoreController::start_first_thread`.
-pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
-    // The stack check of the idle thread, armed ahead of the switch to its
+/// As `CoreController::start_first_thread`. On ARMv8-M Mainline,
+/// `main_stack_low` is the low end of the calling core's main stack,
+/// aligned to 8 bytes; the main stack's lowest `MAIN_STACK_GUARD_SIZE`
+/// bytes from it up hold no data, and MSP lies above them.
+pub unsafe fn start_first_thread(idle_context: *mut Context, main_stack_low: usize) -> ! {
+    // The stack checks, armed ahead of the switch to the idle thread's
     // stack. `PSPLIM` takes the limit while PSP is unused: the asm writes
-    // PSP above it.
+    // PSP above it. `MSPLIM` takes a limit below MSP, the caller's
+    // contract.
     #[cfg(target_feature = "v8m.main")]
-    // SAFETY: the caller's contract: `idle_context` is initialized, and
-    // the core runs no thread on PSP.
+    // SAFETY: the caller's contract: `idle_context` is initialized, the
+    // core runs no thread on PSP, and MSP lies above the main stack's
+    // limit. `SCB::PTR` is the System Control Block's fixed address; the
+    // CCR write sets a bit of the calling core's own register.
     unsafe {
+        asm!(
+            "msr msplim, {}",
+            in(reg) main_stack_low + MAIN_STACK_GUARD_SIZE,
+            options(nomem, nostack)
+        );
+        let scb = &*cortex_m::peripheral::SCB::PTR;
+        scb.ccr.modify(|ccr| ccr | CCR_STKOFHFNMIGN);
+        cortex_m::asm::dsb();
+        cortex_m::asm::isb();
         asm!("msr psplim, {}", in(reg) (*idle_context).stack_guard, options(nomem, nostack));
     }
     #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
@@ -511,6 +545,8 @@ pub unsafe fn start_first_thread(idle_context: *mut Context) -> ! {
     unsafe {
         mpu_guard::enable((*idle_context).stack_guard);
     }
+    #[cfg(not(target_feature = "v8m.main"))]
+    let _ = main_stack_low;
     unsafe {
         asm!(
             // Stash idle_context in r6 so the basepri load below can
@@ -812,8 +848,13 @@ macro_rules! impl_core_controller {
                     <Self as ::scars_khal::CoreController>::set_current_thread_context(idle_context);
                 }
                 $crate::enable_fault_exceptions();
-                // SAFETY: the caller's contract.
-                unsafe { $crate::start_first_thread(idle_context) }
+                unsafe extern "C" {
+                    /// cortex-m-rt's low end of the main stack.
+                    static _stack_end: u8;
+                }
+                // SAFETY: the caller's contract. On ARMv7-M,
+                // `start_first_thread` arms no check of the main stack.
+                unsafe { $crate::start_first_thread(idle_context, &raw const _stack_end as usize) }
             }
 
             #[inline(always)]

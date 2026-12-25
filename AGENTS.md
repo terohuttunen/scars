@@ -188,7 +188,8 @@ channel, so `test` and `bench` skip the board.
    the board manifest names the script, `[linker] script = "scars-khal.x"`.
    It also installs `scars-isr-stack.x`, which the script includes: the
    size of each core's interrupt stack from `SCARS_ISR_STACK_SIZE`,
-   rounded up to a multiple of 16, or the khal's default.
+   rounded up to a multiple of 16, or the khal's default. A khal that
+   guards its interrupt stack places the guard below those bytes.
    Under `SCARS_MEMORY=app` it installs no `memory.x`, and removes one an
    earlier run installed: the application provides its own.
 8. A khal lists in `InterruptController::KERNEL_INTERRUPTS` every

@@ -20,13 +20,13 @@ use scars_khal::{AlarmClockController, InterruptController, KernelCallbacks};
 use crate::{RP2350, pac};
 
 unsafe extern "C" {
-    /// Linker-provided top of core 1's MSP region. The region's size
-    /// is `_core1_isr_stack_size` (`SCARS_ISR_STACK_SIZE`, 1024 B unset)
-    /// and it sits at the very top of RAM, immediately above core 0's
-    /// cortex-m-rt boot/ISR stack. See `default.lds` for the layout.
-    /// We pass `&_core1_stack_top as u32` as the SP word in the
-    /// boot-ROM hand-off; core 1 then uses this region for every
-    /// exception entry for the lifetime of the program.
+    /// Linker-provided top of core 1's MSP region. The region holds
+    /// `_core1_isr_stack_size` bytes (`SCARS_ISR_STACK_SIZE`, 1024 B
+    /// unset) above a 256-byte guard, directly below core 0's
+    /// cortex-m-rt boot/ISR stack at the top of RAM. See `default.lds`
+    /// for the layout. `launch_core1` passes `&_core1_stack_top as u32`
+    /// as the SP word in the boot-ROM hand-off; core 1 then uses this
+    /// region for every exception entry for the lifetime of the program.
     static _core1_stack_top: u8;
 }
 

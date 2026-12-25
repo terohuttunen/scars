@@ -96,8 +96,21 @@ impl CoreController for RP2350 {
         }
 
         scars_arch_cortex_m::enable_fault_exceptions();
-        // SAFETY: the caller's contract.
-        unsafe { scars_arch_cortex_m::start_first_thread(idle_context) }
+        unsafe extern "C" {
+            /// The low ends of core 0's and core 1's main stacks, the
+            /// guards' included; see `default.lds`.
+            static _stack_end: u8;
+            static _core1_stack_bottom: u8;
+        }
+        let main_stack_low = if sio_cpuid() == 0 {
+            &raw const _stack_end
+        } else {
+            &raw const _core1_stack_bottom
+        };
+        // SAFETY: the caller's contract. `default.lds` aligns each core's
+        // low end to 8 bytes and reserves the guard above it, and the
+        // core's MSP lies in its own region, above the guard.
+        unsafe { scars_arch_cortex_m::start_first_thread(idle_context, main_stack_low as usize) }
     }
 
     /// On core 1, exits with code 134 through core 0; see `on_exit`.

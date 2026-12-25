@@ -34,6 +34,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   32-byte PMP guard on the E310 (`pmp-stack-guard` of
   `scars-arch-riscv`), and the `PSPLIM` stack limit on the RP2350. A
   guarded khal aligns its stacks to 32 bytes.
+- An interrupt stack check on the RP2350: `MSPLIM` on each core, with
+  256 bytes below it for HardFault's frames.
 
 ### Changed
 
