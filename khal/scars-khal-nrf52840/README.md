@@ -19,7 +19,7 @@ DK (`chip-nrf52840`, which turns on `khal-nrf52840` in the `scars` crate).
 | HardFault | Reported through the kernel's fault path and the fault hook, with the registers the core stacked and the fault status registers |
 | MemManage, BusFault, UsageFault | Reported as HardFault is; enabled with the trap on division by zero (CCR's `DIV_0_TRP`) when the core starts its first thread. A fault before that, under PRIMASK, in a priority-0 handler or during another fault escalates to HardFault |
 | SysTick, NMI, DebugMonitor | Defined by the arch crate as an endless loop; the kernel does not use SysTick |
-| MPU | The stack guards in the two highest regions, without access, privileged or not, or execution: the highest over the 32 bytes at the low end of the running thread's stack, which the context switch moves; the next over the main stack's lowest 256 bytes, from `_stack_end` up. The core enables the MPU with `PRIVDEFENA` when it starts its first thread |
+| MPU | The stack guards in the two highest regions, without access, privileged or not, or execution: the highest over the 128 bytes at the low end of the running thread's stack, 32 built without the FPU, which the context switch moves; the next over the main stack's lowest 256 bytes, from `_stack_end` up. The core enables the MPU with `PRIVDEFENA` when it starts its first thread |
 | CLOCK | HFCLK on the 32 MHz crystal oscillator, started by the default clock tree at `init` (see Configuration) |
 | NVMC | The flash instruction cache, enabled at `init`, and the write of UICR.APPROTECT (see Debug access) |
 | RTT | defmt output (`defmt-rtt`), the channel `println!` and the test framework write to |
@@ -83,13 +83,16 @@ line preempts a syscall's kernel work.
   masking interrupts for any length leaves `clock_ticks` correct. The
   kernel alarm runs once the masking ends.
 - **Thread stacks.** `MIN_STACK_SIZE` is 32 bytes, the basic exception
-  frame `Context::init` writes below a new thread's stack pointer. Stacks
-  are 32-byte aligned, the alignment of an MPU region. The lowest 32
-  bytes of each `Stack` are its guard (`STACK_GUARD_SIZE` is
-  `Some(32)`): an access to it raises MemManage, with `MSTKERR` in CFSR
-  for an exception's stacking or `DACCVIOL` and the address in MMFAR for
-  a load or store. A frame larger than the guard can write below it
-  without an access to it.
+  frame `Context::init` writes below a new thread's stack pointer. The
+  lowest 128 bytes of each `Stack` are its guard (`STACK_GUARD_SIZE` is
+  `Some(128)`), one MPU region, and stacks are 128-byte aligned, the
+  alignment of that region. An exception frame, 104 bytes with
+  floating-point state, that does not fit above the guard stacks into it.
+  Built without the FPU, the guard and the alignment are 32 bytes, a
+  basic frame's size. An access to the guard raises MemManage, with
+  `MSTKERR` in CFSR for an exception's stacking or `DACCVIOL` and the
+  address in MMFAR for a load or store. A function's stack frame larger
+  than the guard can write below it without an access to it.
 - **MPU regions.** The core disables every region but the guards' when
   it starts its first thread. An application configures its regions
   from `init` on, below the two highest; the guards override them over

@@ -27,7 +27,19 @@ pub const STACK_GUARD_SIZE: Option<usize> = None;
 /// to [`MPU_GUARD_SIZE`], the alignment of the guard's region.
 #[repr(C)]
 #[cfg_attr(
-    all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"),
+    all(
+        not(target_feature = "v8m.main"),
+        feature = "mpu-stack-guard",
+        target_feature = "fpregs"
+    ),
+    repr(align(128))
+)]
+#[cfg_attr(
+    all(
+        not(target_feature = "v8m.main"),
+        feature = "mpu-stack-guard",
+        not(target_feature = "fpregs")
+    ),
     repr(align(32))
 )]
 #[cfg_attr(
@@ -40,7 +52,17 @@ pub struct StackMemory<const SIZE: usize>([u8; SIZE]);
 #[cfg(all(not(target_feature = "v8m.main"), feature = "mpu-stack-guard"))]
 const _: () = assert!(core::mem::align_of::<StackMemory<0>>() == MPU_GUARD_SIZE);
 
-/// Bytes of the MPU stack guard: the smallest region of an ARMv7-M MPU.
+/// Bytes of the MPU stack guard, one MPU region. An exception frame lies
+/// within its size below the stack pointer, from an 8-byte aligned base,
+/// and the core writes the frame's basic part at its low end. A guard at
+/// least that size holds the low end of every frame that does not fit
+/// above it, so the stacking faults and writes nothing below the guard:
+/// with a floating-point unit 128 bytes, past the 104 of an extended
+/// frame; otherwise 32, a basic frame's and the smallest region of an
+/// ARMv7-M MPU.
+#[cfg(target_feature = "fpregs")]
+pub const MPU_GUARD_SIZE: usize = 128;
+#[cfg(not(target_feature = "fpregs"))]
 pub const MPU_GUARD_SIZE: usize = 32;
 
 /// Bytes at the low end of each core's main stack that its check

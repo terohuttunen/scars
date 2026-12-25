@@ -29,11 +29,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   guard of `n` bytes the khal makes inaccessible while the stack's
   thread runs, which `Stack` reserves below the stack proper. A stack
   the khal checks has no canary.
-- Stack checks in the khals: a 32-byte MPU guard on the STM32F4,
-  STM32H7 and nRF52840 (`mpu-stack-guard` of `scars-arch-cortex-m`), a
-  32-byte PMP guard on the E310 (`pmp-stack-guard` of
-  `scars-arch-riscv`), and the `PSPLIM` stack limit on the RP2350. A
-  guarded khal aligns its stacks to 32 bytes.
+- Stack checks in the khals: an MPU guard on the STM32F4, STM32H7 and
+  nRF52840 (`mpu-stack-guard` of `scars-arch-cortex-m`), 128 bytes, past
+  an extended exception frame, or 32 without the FPU; a 32-byte PMP
+  guard on the E310 (`pmp-stack-guard` of `scars-arch-riscv`); and the
+  `PSPLIM` stack limit on the RP2350. A guarded khal aligns its stacks
+  to the size of its guard.
 - Interrupt stack checks in the same khals: a 256-byte MPU guard at the
   main stack's low end on the STM32F4, STM32H7 and nRF52840, `MSPLIM` on
   the RP2350 with 256 bytes below it for HardFault's frames, and a
