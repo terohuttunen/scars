@@ -78,11 +78,13 @@ line preempts a syscall's kernel work.
 - **Idle.** The idle thread's default hook is a `nop`, which keeps the
   core awake: while the core waits in `wfi`, probe-rs's RTT polling does
   not observe the kernel's output until the next halt.
-- **Interrupt stack.** Handlers run on the main stack, from the top of
-  RAM down. `SCARS_ISR_STACK_SIZE` bounds it to that many bytes, rounded
-  up to a multiple of 16, and the link fails when it overlaps `.bss`,
-  `.data` or `.uninit`; unset, it takes the RAM above `.uninit`. The
-  khal does not check it for overflow.
+- **Interrupt stack.** Handlers run on the main stack, from
+  `_stack_start`, the top of RAM, down to `_stack_end`.
+  `SCARS_ISR_STACK_SIZE` sets its size in bytes, rounded up to a
+  multiple of 16, 2048 unset, and the link fails when it overlaps
+  `.bss`, `.data` or `.uninit`. A heap at cortex-m-rt's `heap_start()`,
+  the end of `.uninit`, takes the RAM below `_stack_end`. The khal does
+  not check the stack for overflow.
 - **Idle stack.** The kernel's idle thread runs `#[scars::init]` on its
   own stack of 1 KiB; `SCARS_IDLE_STACK_SIZE` sets its size in bytes.
 - **Flash.** The image of the `scars` lib unit tests does not fit the
@@ -95,8 +97,12 @@ line preempts a syscall's kernel work.
 `0x08000000`, 128 KiB, and RAM at `0x20000000`, 20 KiB. There is no RAM
 image layout.
 
-`SCARS_MEMORY=app` installs no `memory.x`: the application puts its
-own on its link search path, defining `FLASH` and `RAM`.
+`SCARS_MEMORY=app` installs no `memory.x`: the application puts its own
+on its link search path, defining `FLASH` and `RAM`. A `memory.x` that
+sets `_stack_end` places the main stack's low end, and the link fails
+under `SCARS_ISR_STACK_SIZE`, which places it too. One that sets
+`_stack_start` alone moves the main stack, its low end the stack's size
+below `_stack_start`.
 
 ## Configuration
 

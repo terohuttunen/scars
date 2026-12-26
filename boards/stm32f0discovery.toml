@@ -34,3 +34,6 @@ args = [
 SCARS_TEST_STACK_SMALL = "512"
 SCARS_TEST_STACK_MEDIUM = "768"
 SCARS_TEST_STACK_LARGE = "1024"
+# The main stack's size: `ready_order`'s statics leave 940 bytes of the
+# 8 KB RAM, below the khal's 1 KiB default.
+SCARS_ISR_STACK_SIZE = "768"
